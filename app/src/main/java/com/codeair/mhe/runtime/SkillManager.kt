@@ -741,7 +741,7 @@ class SkillManager(
                 name = "browser-automation",
                 description = "Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromium via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.",
                 source = "built-in",
-                version = 2,
+                version = 3,
                 content = """---
 name: browser-automation
 description: Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromium via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.
@@ -756,6 +756,7 @@ Two modes. Prefer SYNCED mode whenever the user asks you to act on a page they c
 `pocket-browser attach` connects your commands to the browser tab the user is looking at inside the app. Every navigate, click, and keystroke appears on their screen in real time.
 
 - `pocket-browser attach`: attach to the visible browser tab. The user watches everything live and can take over instantly by tapping the tab or the Take over button.
+- Each project has its own browser tab state: `attach` defaults to your own project (the name of your working directory). Only use `pocket-browser attach --project <slug>` when you are explicitly working in a different project's tab.
 - Once attached, `open`, `click`, `type`, `press`, `screenshot`, `get-text`, `eval`, and `status` all drive the visible tab.
 - `pocket-browser detach`: release the tab when you are done. The user gets full control back immediately.
 - Rules: attach ONLY when the user explicitly asked you in chat to do something in the browser. Never attach silently, speculatively, or on your own initiative. When you attach, tell the user in chat that you are now driving their visible tab and they can take over at any moment. You cannot open, close, or switch the user's tabs. Every action is logged to the session transcript automatically.

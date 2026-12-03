@@ -65,15 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
 import com.codeair.mhe.browser.AgentBrowserAttachState
-import com.codeair.mhe.browser.clearAgentBrowserAttachState
-import com.codeair.mhe.browser.readAgentBrowserAttachState
-import com.codeair.mhe.browser.refreshWebViewTargetFile
 import com.codeair.mhe.data.AppPreferences
-import com.codeair.mhe.runtime.RuntimeInstaller
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import com.codeair.mhe.visual.*
 import com.codeair.mhe.visual.ui.VisualComparisonViewer
 import com.codeair.mhe.visual.ui.VisualDevToolsSheet
@@ -338,6 +330,11 @@ fun PreviewTab(
     onSetComparisonSnapshot: (VisualSnapshot) -> Unit = {},
     onDispatchAiVisualBugReport: (String, String, VisualSnapshot?, () -> Unit) -> Unit = { _, _, _, cb -> cb() },
     onRequestSwitchToChat: () -> Unit = {},
+    // CDP live tab: the discovery refresh loop and attach state now live
+    // in MainViewModel (app level), so they keep running while the user is
+    // in the Chat tab. This tab only renders the state and takes over.
+    agentDrive: AgentBrowserAttachState? = null,
+    onTakeOverBrowserTab: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val effectiveOnSaveVisualSnapshot: (android.graphics.Bitmap, String, String, (VisualSnapshot) -> Unit) -> Unit =
@@ -393,32 +390,9 @@ fun PreviewTab(
 
     val appPrefs = remember { AppPreferences(context) }
     val agentDriveAllowed = remember { appPrefs.agentBrowserDriveEnabled }
-    val browserRootfsTmp = remember {
-        runCatching { RuntimeInstaller(context).installedRuntime().rootfs }.getOrNull()
-            ?.let { java.io.File(it, "tmp") }
-    }
-    var agentDrive by remember { mutableStateOf<AgentBrowserAttachState?>(null) }
     val takeOverBrowserTab: () -> Unit = {
-        browserRootfsTmp?.let { clearAgentBrowserAttachState(it) }
-        agentDrive = null
+        onTakeOverBrowserTab()
         Toast.makeText(context, "You took over the browser tab", Toast.LENGTH_SHORT).show()
-    }
-    LaunchedEffect(agentDriveAllowed, currentTab.activeUrl) {
-        while (isActive) {
-            try {
-                withContext(Dispatchers.IO) {
-                    browserRootfsTmp?.let { tmp ->
-                        if (agentDriveAllowed) {
-                            tmp.mkdirs()
-                            refreshWebViewTargetFile(tmp, currentTab.activeUrl)
-                        }
-                        agentDrive = readAgentBrowserAttachState(tmp)
-                    }
-                }
-            } catch (_: Exception) {
-            }
-            delay(2500)
-        }
     }
 
     // Find in Page state
@@ -972,7 +946,10 @@ fun PreviewTab(
                                 },
                             )
 
-                            // CDP Port 9222 status shortcut
+                            // CDP Port 9222 status shortcut: open the CDP
+                            // listing in a NEW tab. Navigating the attached
+                            // tab there would drive the user's live tab away
+                            // from the page the agent is working on.
                             DropdownMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -982,7 +959,7 @@ fun PreviewTab(
                                 },
                                 onClick = {
                                     showMoreMenu = false
-                                    navigateTo("http://127.0.0.1:9222")
+                                    openNewTab("http://127.0.0.1:9222")
                                 },
                             )
 
@@ -1183,6 +1160,22 @@ fun PreviewTab(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // A new tab has no URL yet, but the agent still needs a live
+                // devtools socket to attach to: keep a 1px WebView on
+                // about:blank behind the start page. The socket is
+                // per-process, so it exists as long as any WebView is alive.
+                AndroidView(
+                    factory = { ctx ->
+                        if (agentDriveAllowed) {
+                            runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+                        }
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            loadUrl("about:blank")
+                        }
+                    },
+                    modifier = Modifier.size(1.dp),
+                )
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),

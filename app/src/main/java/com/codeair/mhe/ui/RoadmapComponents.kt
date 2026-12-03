@@ -473,15 +473,20 @@ fun RoadmapCard(
                 }
             }
 
-            if (isExpanded) {
+            // Summary always visible in the header: it carries the
+            // explain-first prose (PLAN mode), not just the step list.
             if (roadmap.summary.isNotBlank()) {
                 Text(
                     text = roadmap.summary,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 16.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            if (isExpanded) {
 
             // Steps Checklist
             Column(

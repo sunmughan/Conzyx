@@ -20,6 +20,10 @@ import androidx.core.content.IntentCompat
 import androidx.documentfile.provider.DocumentFile
 import com.codeair.mhe.files.SharedExport
 import com.codeair.mhe.agent.AgentChatController
+import com.codeair.mhe.browser.AgentBrowserAttachState
+import com.codeair.mhe.browser.clearAgentBrowserAttachState
+import com.codeair.mhe.browser.readAgentBrowserAttachState
+import com.codeair.mhe.browser.refreshWebViewTargetFile
 import com.codeair.mhe.agent.SharedContent
 import com.codeair.mhe.agent.ShareIntentParser
 import com.codeair.mhe.BuildConfig
@@ -1126,9 +1130,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshProjectFiles()
             }
         }
+        // CDP live tab (Fix 3c): the WebView discovery refresh used to live
+        // in PreviewTab composition, so it stopped the moment the user left
+        // for the Chat tab and the agent could no longer find the tab. It
+        // now runs here, at app level, for the active project.
+        viewModelScope.launch { agentBrowserDiscoveryLoop() }
     }
 
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+
+    /** Latest agent-attach state for the active project's browser tab; PreviewTab renders the banner from this. */
+    private val _agentBrowserDrive = MutableStateFlow<AgentBrowserAttachState?>(null)
+    val agentBrowserDrive: StateFlow<AgentBrowserAttachState?> = _agentBrowserDrive.asStateFlow()
+
+    private var agentBrowserRootfsTmp: java.io.File? = null
+
+    private fun agentBrowserTmpDir(): java.io.File? {
+        agentBrowserRootfsTmp?.takeIf { it.isDirectory }?.let { return it }
+        val rootfs = runCatching { installer.installedRuntimeOrNull()?.rootfs }.getOrNull() ?: return null
+        return java.io.File(rootfs, "tmp").also { agentBrowserRootfsTmp = it }
+    }
+
+    private suspend fun agentBrowserDiscoveryLoop() {
+        while (isActive) {
+            try {
+                val projectKey = _state.value.activeProject?.slug
+                if (preferences.agentBrowserDriveEnabled && projectKey != null) {
+                    withContext(Dispatchers.IO) {
+                        agentBrowserTmpDir()?.let { tmp ->
+                            refreshWebViewTargetFile(tmp, null, projectKey)
+                            _agentBrowserDrive.value = readAgentBrowserAttachState(tmp, projectKey)
+                        }
+                    }
+                } else {
+                    _agentBrowserDrive.value = null
+                }
+            } catch (_: Exception) {
+            }
+            delay(2_500L)
+        }
+    }
+
+    /** User takes the browser tab back: clear this project's attach state so the agent lets go. */
+    fun takeOverBrowserTab() {
+        val projectKey = _state.value.activeProject?.slug
+        runCatching {
+            agentBrowserTmpDir()?.let { tmp ->
+                clearAgentBrowserAttachState(tmp, projectKey)
+                clearAgentBrowserAttachState(tmp, null)
+            }
+        }
+        _agentBrowserDrive.value = null
+    }
 
     // ---- Milestone 1: domain coordinators extracted from this ViewModel. ----
     // Each coordinator owns one domain's operations and state machine;
@@ -4886,7 +4939,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         liveProcess: List<ActivityItem>,
     ): ActiveRoadmap? {
         if (roadmap == null || roadmap.steps.isEmpty()) return roadmap
-        if (!wasApproved && liveProcess.none { it.title == "Files changed" }) return roadmap
+        if (!sessionDidWork(wasApproved, liveProcess)) return roadmap
         if (roadmap.steps.all { it.status == StepStatus.COMPLETED || it.status == StepStatus.SKIPPED }) return roadmap
         return roadmap.copy(
             steps = roadmap.steps.map { step ->
@@ -5080,8 +5133,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         formatDurationText(((finishedAt - start) / 1000L).coerceAtLeast(1L))
                     } ?: "a few seconds"
                     sessionRecoveryStates.remove(event.sessionId)
+                    // A plain question changes no files and runs no approved
+                    // plan: it is answered, not completed. Only a segment
+                    // that did implementation work gets the COMPLETED
+                    // transition, the completion line, and the outcome banner.
+                    val didWork = sessionDidWork(
+                        wasApproved = current.activeRoadmap?.isApproved == true,
+                        liveProcess = current.liveProcess,
+                    )
                     val segmentFinishedState = finishWorkSegment(current, finishedAt)
-                    val stateWithResponse = ensureCompletionMessage(segmentFinishedState, totalDurationText)
+                    val stateWithResponse = if (didWork) {
+                        ensureCompletionMessage(segmentFinishedState, totalDurationText)
+                    } else {
+                        segmentFinishedState
+                    }
                     val completedActiveRoadmap = current.activeRoadmap?.let { rm ->
                         if (rm.isApproved) {
                             rm.copy(steps = rm.steps.map { if (it.status != StepStatus.SKIPPED) it.copy(status = StepStatus.COMPLETED) else it })
@@ -5130,13 +5195,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         messagesWithRoadmap
                     }
                     val scratchpad = deriveScratchpadItems(executedRoadmap, emptyList(), false)
-                    agentSessionController.completeSession(event.sessionId, "Task completed successfully")
-                    if (isActiveProject) {
-                        agentOrchestrator.transition(com.codeair.mhe.session.EngineeringState.COMPLETED, "Task completed successfully")
+                    agentSessionController.completeSession(
+                        event.sessionId,
+                        if (didWork) "Task completed successfully" else "Answered",
+                    )
+                    if (didWork) {
+                        if (isActiveProject) {
+                            agentOrchestrator.transition(com.codeair.mhe.session.EngineeringState.COMPLETED, "Task completed successfully")
+                        } else {
+                            backgroundTransition = OrchestratorTransition(
+                                com.codeair.mhe.session.EngineeringState.COMPLETED,
+                                "Task completed successfully",
+                            )
+                        }
+                    } else if (isActiveProject) {
+                        agentOrchestrator.transition(com.codeair.mhe.session.EngineeringState.IDLE, "Answered")
                     } else {
                         backgroundTransition = OrchestratorTransition(
-                            com.codeair.mhe.session.EngineeringState.COMPLETED,
-                            "Task completed successfully",
+                            com.codeair.mhe.session.EngineeringState.IDLE,
+                            "Answered",
                         )
                     }
                     attachTaskDuration(stateWithResponse.copy(messages = trimMessages(completedMessages)), finishedAt).copy(
@@ -5146,18 +5223,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         pendingApproval = null,
                         activeRoadmap = executedRoadmap,
                         scratchpadItems = scratchpad,
-                        activity = listOf(ActivityItem("Task completed", "${current.agentKind.title} finished successfully in $totalDurationText")) +
+                        activity = listOf(
+                            if (didWork) {
+                                ActivityItem("Task completed", "${current.agentKind.title} finished successfully in $totalDurationText")
+                            } else {
+                                ActivityItem("Answered", "${current.agentKind.title} answered in $totalDurationText")
+                            },
+                        ) +
                             current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
                         taskFinishedAtMillis = finishedAt,
                         currentTaskRequest = null,
                         runtimeRecoveryStatus = null,
                         runtimeRecoveryAttempt = 0,
                         runtimeRecoveryCanResume = false,
-                        lastTaskOutcome = TaskOutcome(
-                            state = com.codeair.mhe.session.EngineeringState.COMPLETED,
-                            title = "Task completed successfully",
-                            finishedAtMillis = finishedAt,
-                        ),
+                        lastTaskOutcome = if (didWork) {
+                            TaskOutcome(
+                                state = com.codeair.mhe.session.EngineeringState.COMPLETED,
+                                title = "Task completed successfully",
+                                finishedAtMillis = finishedAt,
+                            )
+                        } else {
+                            null
+                        },
                     )
                 }
                 is RuntimeEvent.SessionFailed -> {
@@ -5229,6 +5316,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             messagesWithRoadmap
                         }
                         val scratchpad = deriveScratchpadItems(executedRoadmap, emptyList(), false)
+                        // Same question-vs-task gate as SessionCompleted: a
+                        // trailing failure after an already-delivered answer
+                        // must not turn a plain answer into "Task completed".
+                        val failedDidWork = sessionDidWork(
+                            wasApproved = current.activeRoadmap?.isApproved == true,
+                            liveProcess = current.liveProcess,
+                        )
                         attachTaskDuration(segmentFinishedState.copy(messages = trimMessages(completedMessages)), finishedAt).copy(
                             isRunning = false,
                             streamingMessageId = null,
@@ -5236,18 +5330,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             pendingApproval = null,
                             activeRoadmap = executedRoadmap,
                             scratchpadItems = scratchpad,
-                            activity = listOf(ActivityItem("Task completed", "${current.agentKind.title} finished successfully in $totalDurationText")) +
+                            activity = listOf(
+                                if (failedDidWork) {
+                                    ActivityItem("Task completed", "${current.agentKind.title} finished successfully in $totalDurationText")
+                                } else {
+                                    ActivityItem("Answered", "${current.agentKind.title} answered in $totalDurationText")
+                                },
+                            ) +
                                 current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
                             taskFinishedAtMillis = finishedAt,
                             currentTaskRequest = null,
                             runtimeRecoveryStatus = null,
                             runtimeRecoveryAttempt = 0,
                             runtimeRecoveryCanResume = false,
-                            lastTaskOutcome = TaskOutcome(
-                                state = com.codeair.mhe.session.EngineeringState.COMPLETED,
-                                title = "Task completed successfully",
-                                finishedAtMillis = finishedAt,
-                            ),
+                            lastTaskOutcome = if (failedDidWork) {
+                                TaskOutcome(
+                                    state = com.codeair.mhe.session.EngineeringState.COMPLETED,
+                                    title = "Task completed successfully",
+                                    finishedAtMillis = finishedAt,
+                                )
+                            } else {
+                                null
+                            },
                         )
                     } else {
                         val finishedAt = System.currentTimeMillis()
@@ -5345,7 +5449,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (next == null) return
         if (!shouldDrainPromptQueue(
                 isRunning = scoped.isRunning,
-                hasCompletedOutcome = scoped.lastTaskOutcome?.state == com.codeair.mhe.session.EngineeringState.COMPLETED,
+                // A finished turn drains the queue: a COMPLETED outcome, or
+                // a question turn, which sets taskFinishedAtMillis but no
+                // outcome (Fix 2). A failed/stopped turn still sets an
+                // outcome, so it never drains here.
+                hasCompletedOutcome = scoped.lastTaskOutcome?.state == com.codeair.mhe.session.EngineeringState.COMPLETED ||
+                    (scoped.lastTaskOutcome == null && scoped.taskFinishedAtMillis != null),
                 hasPendingApproval = scoped.pendingApproval != null,
                 canResume = scoped.runtimeRecoveryCanResume,
                 queue = scoped.queuedPrompts,
@@ -5590,6 +5699,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 <execution_mode name="PLAN">
 You are running in PLAN mode.
 Your objective: Inspect the project workspace and formulate a comprehensive, actionable execution plan without making any changes to files or code yet.
+Start with a short explanation before the roadmap: at most 3 short bullets naming the main issues or risks, plus 1-2 lines on what to do first.
 </execution_mode>
 """.trimIndent()
             mode == ExecutionMode.BUILD -> """
@@ -5602,8 +5712,8 @@ Your objective: Directly understand the user request, plan internally, and immed
 """.trimIndent()
             mode == ExecutionMode.UNIFIED -> """
 <execution_mode name="UNIFIED">
-You are running in UNIFIED mode (Phase 1: Roadmap & Planning).
-Your objective: Analyze the request and workspace, formulate the plan, and provide an interactive roadmap for user review and approval before any implementation begins.
+You are running in UNIFIED mode (Plan and Build).
+Your objective: Work directly on the request end-to-end. Do NOT output a roadmap first and do NOT ask the user to review or click 'Approve & Build'. Once finished, report a short summary of what was done.
 </execution_mode>
 """.trimIndent()
             else -> ""

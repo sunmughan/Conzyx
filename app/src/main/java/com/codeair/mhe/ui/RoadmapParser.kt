@@ -146,6 +146,11 @@ object RoadmapParser {
             } else if (foundHeader && steps.isEmpty() && trimmed.isNotBlank() && !trimmed.startsWith("#")) {
                 if (summaryBuilder.isNotEmpty()) summaryBuilder.append(" ")
                 summaryBuilder.append(trimmed)
+            } else if (!foundHeader && steps.isEmpty() && trimmed.isNotBlank() && !trimmed.startsWith("#")) {
+                // Explain-first prose before the roadmap header (PLAN mode):
+                // the short explanation is the card summary, capped at 300 chars below.
+                if (summaryBuilder.isNotEmpty()) summaryBuilder.append(" ")
+                summaryBuilder.append(trimmed)
             }
         }
         commitCurrentStep()
@@ -206,6 +211,26 @@ object RoadmapParser {
      */
     fun isRoadmapTextComplete(text: String): Boolean =
         text.contains("Approve & Build", ignoreCase = true)
+
+    /**
+     * The explain-first prose before the roadmap itself: everything up to
+     * the roadmap header (or the first checklist step when there is no
+     * header). The chat bubble hides the roadmap section when a card is
+     * attached, but this intro is shown above the card.
+     */
+    fun preRoadmapText(markdown: String): String {
+        val lines = markdown.lines()
+        val intro = StringBuilder()
+        for (line in lines) {
+            val trimmed = line.trim()
+            val headerMatch = HEADER_REGEX.find(trimmed)
+            if (headerMatch != null && isRoadmapHeader(headerMatch.groupValues[1].trim())) return intro.toString().trim()
+            if (CHECKLIST_REGEX.find(trimmed) != null) return intro.toString().trim()
+            if (intro.isNotEmpty()) intro.append("\n")
+            intro.append(line)
+        }
+        return intro.toString().trim()
+    }
 
     fun roadmapActionsEnabled(
         messages: List<ChatMessage>,

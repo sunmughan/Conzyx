@@ -165,7 +165,7 @@ class AgentBrowserDriveTest {
         val now = System.currentTimeMillis()
         val state = AgentBrowserAttachState("ws://127.0.0.1:9223/devtools/page/A", "https://a.com", "A", now)
         tmp.root.resolve(AGENT_BROWSER_ATTACH_FILE).writeText(state.toJson())
-        assertEquals(state, readAgentBrowserAttachState(tmp.root, now))
+        assertEquals(state, readAgentBrowserAttachState(tmp.root, nowMs = now))
     }
 
     @Test
@@ -179,7 +179,7 @@ class AgentBrowserDriveTest {
         )
         val file = tmp.root.resolve(AGENT_BROWSER_ATTACH_FILE)
         file.writeText(stale.toJson())
-        assertNull(readAgentBrowserAttachState(tmp.root, now))
+        assertNull(readAgentBrowserAttachState(tmp.root, nowMs = now))
         assertFalse(file.exists())
     }
 
@@ -196,5 +196,50 @@ class AgentBrowserDriveTest {
         clearAgentBrowserAttachState(tmp.root)
         assertFalse(file.exists())
         clearAgentBrowserAttachState(tmp.root)
+    }
+
+    @Test
+    fun `per-project file names are keyed, legacy names kept for blank key`() {
+        assertEquals("pocket-browser-webview.json", discoveryFileNameFor(null))
+        assertEquals("pocket-browser-webview.json", discoveryFileNameFor("  "))
+        assertEquals("pocket-browser-webview-my-app.json", discoveryFileNameFor("my-app"))
+        assertEquals("pocket-browser-attach.json", attachFileNameFor(null))
+        assertEquals("pocket-browser-attach-my-app.json", attachFileNameFor("my-app"))
+    }
+
+    @Test
+    fun `sanitizeProjectKey strips unsafe characters`() {
+        assertEquals("my-app", sanitizeProjectKey("my-app"))
+        assertEquals("a-b-c", sanitizeProjectKey("a/b c"))
+        assertEquals("", sanitizeProjectKey(null))
+        assertEquals("", sanitizeProjectKey("   "))
+    }
+
+    @Test
+    fun `bridgePortForProject is stable, in range, and distinct per project`() {
+        assertEquals(9223, bridgePortForProject(null))
+        assertEquals(9223, bridgePortForProject(""))
+        // Golden vectors for the FNV-1a hash shared with pocket-browser.
+        assertEquals(9232, bridgePortForProject("my-app"))
+        assertEquals(9274, bridgePortForProject("other-app"))
+        assertEquals(9237, bridgePortForProject("demo"))
+        assertEquals(bridgePortForProject("my-app"), bridgePortForProject("my-app"))
+        val port = bridgePortForProject("my-app")
+        assertTrue(port in 9224..9322)
+    }
+
+    @Test
+    fun `readAttachState with project key reads only that project file`() {
+        val now = System.currentTimeMillis()
+        val state = AgentBrowserAttachState("ws://127.0.0.1:9232/devtools/page/A", "https://a.com", "A", now)
+        tmp.root.resolve("pocket-browser-attach-my-app.json").writeText(state.toJson())
+        tmp.root.resolve(AGENT_BROWSER_ATTACH_FILE).writeText(
+            AgentBrowserAttachState("ws://127.0.0.1:9223/devtools/page/B", "https://b.com", "B", now).toJson(),
+        )
+        assertEquals(state, readAgentBrowserAttachState(tmp.root, "my-app", nowMs = now))
+        assertNull(readAgentBrowserAttachState(tmp.root, "other-app", nowMs = now))
+        clearAgentBrowserAttachState(tmp.root, "my-app")
+        assertFalse(tmp.root.resolve("pocket-browser-attach-my-app.json").exists())
+        assertTrue(tmp.root.resolve(AGENT_BROWSER_ATTACH_FILE).exists())
     }
 }

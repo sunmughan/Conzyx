@@ -1005,7 +1005,11 @@ fun SettingsScreen(
                                         runCatching {
                                             runtimeInstaller.installedRuntime().rootfs
                                         }.getOrNull()?.let { rootfs ->
-                                            java.io.File(rootfs, "tmp/pocket-browser-attach.json").delete()
+                                            val tmp = java.io.File(rootfs, "tmp")
+                                            tmp.listFiles { f ->
+                                                f.name == "pocket-browser-attach.json" ||
+                                                    (f.name.startsWith("pocket-browser-attach-") && f.name.endsWith(".json"))
+                                            }?.forEach { it.delete() }
                                         }
                                     }
                                 },

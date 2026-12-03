@@ -127,4 +127,42 @@ class RoadmapParserTest {
         )
         assertFalse(RoadmapParser.isRoadmapTextComplete(""))
     }
+
+    @Test
+    fun testPreRoadmapExplanationBecomesSummary() {
+        val markdown = """
+            - The login flow crashes on a null token.
+            - The retry loop has no backoff.
+            Fix the token handling first, then the retry loop.
+
+            ### Implementation Roadmap
+
+            1. [ ] Guard the null token
+            2. [ ] Add retry backoff
+        """.trimIndent()
+
+        val roadmap = RoadmapParser.parseFromText(markdown, ExecutionMode.PLAN)
+        assertNotNull(roadmap)
+        assertTrue(roadmap!!.summary.startsWith("- The login flow crashes on a null token."))
+        assertTrue(roadmap.summary.contains("Fix the token handling first"))
+        assertTrue(roadmap.summary.length <= 300)
+        assertEquals(2, roadmap.steps.size)
+    }
+
+    @Test
+    fun testPreRoadmapTextReturnsOnlyTheIntro() {
+        val markdown = """
+            - The login flow crashes on a null token.
+            Fix the token handling first.
+
+            ### Implementation Roadmap
+
+            1. [ ] Guard the null token
+        """.trimIndent()
+
+        val intro = RoadmapParser.preRoadmapText(markdown)
+        assertTrue(intro.contains("The login flow crashes"))
+        assertFalse(intro.contains("Implementation Roadmap"))
+        assertFalse(intro.contains("Guard the null token"))
+    }
 }

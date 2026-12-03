@@ -29,6 +29,16 @@ fun EngineeringState.isTerminalBannerState(): Boolean =
         this == EngineeringState.FAILED ||
         this == EngineeringState.ROLLED_BACK
 
+/**
+ * Whether a finishing segment did implementation work: it ran under an
+ * approved plan or changed workspace files ("Files changed" fires only
+ * when files really change). A plain question does neither, so it must
+ * never be reported COMPLETED — no banner, no injected completion line.
+ * Same signal completeExecutedRoadmap uses for executed roadmaps.
+ */
+fun sessionDidWork(wasApproved: Boolean, liveProcess: List<ActivityItem>): Boolean =
+    wasApproved || liveProcess.any { it.title == "Files changed" }
+
 private fun EngineeringState.isWorkingBannerState(): Boolean =
     this != EngineeringState.IDLE &&
         this != EngineeringState.ANALYZING &&

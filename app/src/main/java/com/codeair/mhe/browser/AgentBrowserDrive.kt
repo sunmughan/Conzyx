@@ -8,6 +8,50 @@ const val AGENT_BROWSER_ATTACH_FILE = "pocket-browser-attach.json"
 const val AGENT_BROWSER_DISCOVERY_MAX_AGE_MS = 60_000L
 const val AGENT_BROWSER_ATTACH_MAX_AGE_MS = 15 * 60_000L
 
+/**
+ * Multi-project keying: discovery/attach files and the devtools bridge
+ * port are per project, so two projects' browser tabs never share one
+ * file or one bridge. The key is the guest-side project key — the project
+ * slug. The guest runtime addresses projects by slug
+ * (`/workspace/<slug>`, DshRuntimeBridge passes the slug as projectId),
+ * and the agent knows it as its working-directory name; the app-side UUID
+ * is invisible inside the guest, so it cannot be the key. A null/blank
+ * key keeps the legacy unkeyed filenames.
+ */
+fun sanitizeProjectKey(projectKey: String?): String {
+    if (projectKey.isNullOrBlank()) return ""
+    return projectKey.trim().map { c ->
+        if (c.isLetterOrDigit() || c == '-' || c == '_' || c == '.') c else '-'
+    }.joinToString("").trim('.', '-').take(120)
+}
+
+fun discoveryFileNameFor(projectKey: String?): String {
+    val key = sanitizeProjectKey(projectKey)
+    return if (key.isBlank()) AGENT_BROWSER_DISCOVERY_FILE else "pocket-browser-webview-$key.json"
+}
+
+fun attachFileNameFor(projectKey: String?): String {
+    val key = sanitizeProjectKey(projectKey)
+    return if (key.isBlank()) AGENT_BROWSER_ATTACH_FILE else "pocket-browser-attach-$key.json"
+}
+
+/** FNV-1a 32-bit over UTF-8 bytes; kept identical to pocket-browser's JS copy. */
+internal fun fnv1a32(text: String): Long {
+    var hash = 0x811c9dc5L
+    for (byte in text.toByteArray(Charsets.UTF_8)) {
+        hash = hash xor (byte.toLong() and 0xffL)
+        hash = (hash * 0x01000193L) and 0xffffffffL
+    }
+    return hash
+}
+
+/** Per-project bridge port: 9223 for the legacy unkeyed case, else 9223 + (hash % 100). */
+fun bridgePortForProject(projectKey: String?): Int {
+    val key = sanitizeProjectKey(projectKey)
+    if (key.isBlank()) return AGENT_BROWSER_BRIDGE_PORT
+    return AGENT_BROWSER_BRIDGE_PORT + (fnv1a32(key) % 100L).toInt()
+}
+
 data class DevToolsTarget(
     val id: String,
     val type: String,
@@ -109,8 +153,8 @@ fun selectWebViewPageTarget(targets: List<DevToolsTarget>, preferredUrl: String?
     return (loaded.ifEmpty { candidates }).last()
 }
 
-fun readAgentBrowserAttachState(rootfsTmp: File, nowMs: Long = System.currentTimeMillis()): AgentBrowserAttachState? {
-    val file = File(rootfsTmp, AGENT_BROWSER_ATTACH_FILE)
+fun readAgentBrowserAttachState(rootfsTmp: File, projectKey: String? = null, nowMs: Long = System.currentTimeMillis()): AgentBrowserAttachState? {
+    val file = File(rootfsTmp, attachFileNameFor(projectKey))
     if (!file.isFile) return null
     val raw = runCatching { file.readText() }.getOrNull() ?: return null
     val state = AgentBrowserAttachState.fromJson(raw) ?: return null
@@ -121,11 +165,11 @@ fun readAgentBrowserAttachState(rootfsTmp: File, nowMs: Long = System.currentTim
     return state
 }
 
-fun clearAgentBrowserAttachState(rootfsTmp: File) {
-    runCatching { File(rootfsTmp, AGENT_BROWSER_ATTACH_FILE).delete() }
+fun clearAgentBrowserAttachState(rootfsTmp: File, projectKey: String? = null) {
+    runCatching { File(rootfsTmp, attachFileNameFor(projectKey)).delete() }
 }
 
-fun refreshWebViewTargetFile(rootfsTmp: File, preferredUrl: String?): Boolean {
+fun refreshWebViewTargetFile(rootfsTmp: File, preferredUrl: String?, projectKey: String? = null): Boolean {
     return try {
         rootfsTmp.mkdirs()
         val socketName = devToolsSocketName(android.os.Process.myPid())
@@ -138,7 +182,7 @@ fun refreshWebViewTargetFile(rootfsTmp: File, preferredUrl: String?): Boolean {
             tabTitle = selected.title,
             discoveredAt = System.currentTimeMillis(),
         )
-        File(rootfsTmp, AGENT_BROWSER_DISCOVERY_FILE).writeText(info.toJson())
+        File(rootfsTmp, discoveryFileNameFor(projectKey)).writeText(info.toJson())
         true
     } catch (_: Exception) {
         false

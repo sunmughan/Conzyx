@@ -3413,11 +3413,50 @@ const path = require('path');
 
 const PORT = 9222;
 const PID_FILE = '/tmp/pocket-chromium.pid';
-const ATTACH_FILE = '/tmp/pocket-browser-attach.json';
-const WEBVIEW_FILE = '/tmp/pocket-browser-webview.json';
-const BRIDGE_PORT = 9223;
 const AGENT_LOG = '/tmp/pocket-browser-agent.log';
 const DISCOVERY_MAX_AGE_MS = 60000;
+
+// Multi-project: discovery/attach files, the bridge port, and the
+// headless Chromium profile are keyed by project. The key is the project
+// slug: the agent runs from /workspace/<slug>, so --project defaults to
+// the working-directory name and the agent never needs the app-side
+// project UUID. Bridge port is 9223 + (FNV-1a(slug) % 100), the same hash
+// the app uses (AgentBrowserDrive.bridgePortForProject).
+// shortcut: the headless Chromium port 9222 is still shared, so the
+// first project to start it wins and a second project's --user-data-dir
+// only takes effect after a stop. Per-project attach still works,
+// because the bridge port and the files are per project.
+function sanitizeProjectKey(key) {
+  if (!key) return '';
+  return String(key).replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 120);
+}
+function projectKeyFromArgs(args) {
+  const i = args.indexOf('--project');
+  if (i >= 0 && args[i + 1]) return sanitizeProjectKey(args[i + 1]);
+  return sanitizeProjectKey(path.basename(process.cwd()));
+}
+function fnv1a32(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+function bridgePortForProject(key) {
+  if (!key) return 9223;
+  return 9223 + (fnv1a32(key) % 100);
+}
+function discoveryFileFor(key) {
+  return key ? `/tmp/pocket-browser-webview-${'$'}{key}.json` : '/tmp/pocket-browser-webview.json';
+}
+function attachFileFor(key) {
+  return key ? `/tmp/pocket-browser-attach-${'$'}{key}.json` : '/tmp/pocket-browser-attach.json';
+}
+const PROJECT_KEY = projectKeyFromArgs(process.argv.slice(3));
+const ATTACH_FILE = attachFileFor(PROJECT_KEY);
+const WEBVIEW_FILE = discoveryFileFor(PROJECT_KEY);
+const BRIDGE_PORT = bridgePortForProject(PROJECT_KEY);
 
 function getPuppeteer() {
   try {
@@ -3520,6 +3559,7 @@ async function ensureChromium() {
     : [];
 
   const bin = findChromium();
+  const userDataDir = PROJECT_KEY ? `--user-data-dir=/tmp/pocket-chromium-${'$'}{PROJECT_KEY}` : null;
   const args = [
     '--headless',
     '--no-sandbox',
@@ -3529,6 +3569,7 @@ async function ensureChromium() {
     `--remote-debugging-port=${'$'}{PORT}`,
     '--remote-debugging-address=127.0.0.1',
     '--window-size=1280,800',
+    ...(userDataDir ? [userDataDir] : []),
     ...extArgs,
     'about:blank'
   ];
@@ -3928,6 +3969,9 @@ async function main() {
 
     default:
       console.log(`PocketBrowser CLI - Automated Chromium & Puppeteer control
+
+Options:
+  --project <slug>          Use another project's browser tab (default: current directory name)
 
 Commands:
   start                     Start headless Chromium on port ${'$'}{PORT}

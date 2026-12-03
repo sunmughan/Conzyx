@@ -50,6 +50,23 @@ class AgentChatControllerTest {
     }
 
     @Test
+    fun `PLAN mode explains first before the roadmap header`() {
+        val plan = controller.buildModeInstruction(ExecutionMode.PLAN, "Build a feature")
+        assertTrue(plan.contains("BEFORE the '### Implementation Roadmap' header"))
+        assertTrue(plan.contains("at most 3 short bullets"))
+        assertFalse(plan.contains("Output ONLY the roadmap"))
+    }
+
+    @Test
+    fun `UNIFIED mode works directly with no roadmap first`() {
+        val unified = controller.buildModeInstruction(ExecutionMode.UNIFIED, "Do something")
+        assertTrue(unified.contains("Work directly"))
+        assertTrue(unified.contains("do NOT output a roadmap first"))
+        assertFalse(unified.contains("Approve & Build"))
+        assertFalse(unified.contains("Phase 1"))
+    }
+
+    @Test
     fun `buildEnrichedPrompt includes mentioned and attached files`() {
         val prompt = controller.buildEnrichedPrompt(
             requestText = "Refactor this code",

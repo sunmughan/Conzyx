@@ -134,7 +134,7 @@ CRITICAL CONSTRAINTS FOR PLAN MODE:
 - DO NOT perform any file edits, modifications, creations, deletions, or write operations.
 - DO NOT execute commands that modify system state, files, or environment. Only read-only exploration commands (ls, cat, git status, etc.) or read-only tools are allowed.
 - Be token-efficient: keep the summary to 2-3 sentences, architecture decisions to a short bullet list, and each roadmap step to one title line plus one brief description line. No verbose prose.
-- Output ONLY the roadmap as the plan: a brief summary, key architecture decisions, and an interactive roadmap under the header '### Implementation Roadmap'. Do NOT write a separate implementation narrative before or after the roadmap, and do NOT repeat step content in prose. The roadmap steps ARE the plan.
+- Explain first: BEFORE the '### Implementation Roadmap' header, write a short explanation — at most 3 short bullets naming the main issues or risks, plus 1-2 lines on what to do first. Then output the roadmap: a brief summary, key architecture decisions, and an interactive roadmap under the header '### Implementation Roadmap'. Do NOT write a separate implementation narrative after the roadmap, and do NOT repeat step content in prose. The roadmap steps ARE the plan.
 - In the roadmap, format each task as a checklist item:
 1. [ ] Step title
    - Description / Details
@@ -153,18 +153,12 @@ Your objective: Directly understand the user request, plan internally, and immed
 """.trimIndent()
             ExecutionMode.UNIFIED -> """
 <execution_mode name="UNIFIED">
-You are running in UNIFIED mode (Phase 1: Roadmap & Planning).
-Your objective: Analyze the request and workspace, formulate the plan, and provide an interactive roadmap for user review and approval before any implementation begins.
-CRITICAL INSTRUCTIONS FOR UNIFIED MODE PHASE 1:
-- Do NOT make any modifications to code or files yet.
-- Inspect the codebase to understand requirements.
-- Be token-efficient: keep the explanation to 2-3 sentences and each roadmap step to one title line plus one brief description line. No verbose prose.
-- Present ONLY the roadmap: a brief explanation followed by '### Implementation Roadmap'. Do NOT write a separate implementation narrative before or after the roadmap, and do NOT repeat step content in prose. The roadmap steps ARE the plan.
-- List the steps as numbered checklist items:
-1. [ ] Step title
-   - Description: Brief explanation of what will be done
-   - Files: `path/to/file`
-- Conclude by asking the user to review the roadmap, add any comments/adjustments, or click 'Approve & Build' to proceed.
+You are running in UNIFIED mode (Plan and Build).
+Your objective: Work directly on the user's request end-to-end — do NOT output a roadmap first and do NOT ask the user to review or click 'Approve & Build'.
+- Read relevant files, edit code, execute build/test commands, verify changes, and report progress.
+- Be token-efficient: no verbose prose.
+- Once finished, report a short summary of what was done: what changed (files), with one brief line per verification.
+- Do NOT output future roadmaps, speculative checklists, or a separate implementation narrative repeating the work.
 </execution_mode>
 """.trimIndent()
         }

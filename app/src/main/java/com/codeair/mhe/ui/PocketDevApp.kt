@@ -5735,6 +5735,8 @@ private fun WorkspaceScreen(
                     onSetComparisonSnapshot = { viewModel?.setAfterComparisonSnapshot(it) },
                     onDispatchAiVisualBugReport = { u, notes, snap, cb -> viewModel?.dispatchAiVisualBugReport(u, notes, snap, cb) },
                     onRequestSwitchToChat = { selectedTab = WorkspaceTab.CHAT },
+                    agentDrive = viewModel?.agentBrowserDrive?.collectAsStateWithLifecycle()?.value,
+                    onTakeOverBrowserTab = { viewModel?.takeOverBrowserTab() },
                 )
                 }
             }
@@ -7754,10 +7756,16 @@ private fun MessageBubble(
                 // for roadmap messages: it sat at the card header's top-right
                 // and wasted space; regular messages keep their copy button.
                 val roadmapOnly = !message.fromUser && message.roadmap != null
-                if (!roadmapOnly) {
+                // Explain-first intro (PLAN mode): the prose before the
+                // roadmap header is shown above the card; only the roadmap
+                // section itself stays hidden to avoid duplicating steps.
+                val roadmapIntro = if (roadmapOnly) remember(message) {
+                    RoadmapParser.preRoadmapText(message.text)
+                } else ""
+                if (!roadmapOnly || roadmapIntro.isNotBlank()) {
                 if (hugeText) {
                     MarkdownText(
-                        markdown = displayText,
+                        markdown = if (roadmapOnly) roadmapIntro else displayText,
                         modifier = Modifier.padding(start = 14.dp, end = 44.dp),
                         color = if (message.fromUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         onOpenUri = fileLinkHandler,
@@ -7784,7 +7792,7 @@ private fun MessageBubble(
                         )
                     } else {
                         MarkdownText(
-                            markdown = message.text,
+                            markdown = if (roadmapOnly) roadmapIntro else message.text,
                             modifier = Modifier.padding(start = 14.dp, end = 44.dp),
                             color = MaterialTheme.colorScheme.onSurface,
                             onRunCode = onRunInTerminal,
