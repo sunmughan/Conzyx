@@ -91,6 +91,26 @@ internal enum class StackVerifyFailureOutcome { FAIL_INSTALL, KEEP_UNVERIFIED }
 internal fun resolveStackVerifyFailure(binariesPresent: Boolean): StackVerifyFailureOutcome =
     if (binariesPresent) StackVerifyFailureOutcome.KEEP_UNVERIFIED else StackVerifyFailureOutcome.FAIL_INSTALL
 
+/**
+ * The old apt Chromium is removed only once the new Chromix engine has
+ * been verified working: a failed Chromix keeps the old browser as
+ * fallback, and an absent apt Chromium is a silent no-op.
+ */
+internal fun shouldRemoveLegacyChromium(chromixVerified: Boolean, legacyChromiumInstalled: Boolean): Boolean =
+    chromixVerified && legacyChromiumInstalled
+
+/**
+ * One-shot migration for pre-Chromix installs: the old browser stack is
+ * present (pocket-browser script or the installed flag) but no Chromix
+ * launcher exists. Offline builds can never download Chromix, so they
+ * never migrate.
+ */
+internal fun shouldMigrateLegacyBrowser(
+    chromixPresent: Boolean,
+    legacyBrowserPresent: Boolean,
+    offlineBuild: Boolean,
+): Boolean = !offlineBuild && !chromixPresent && legacyBrowserPresent
+
 internal class RuntimeExtractionBudget {
     var entries = 0
         private set
@@ -1430,6 +1450,35 @@ class RuntimeInstaller(private val context: Context) {
         if (hasWorkingStack(stack)) return
         applyStack(runtime.proot, stack, 0.05f, 0.95f, onProgress)
         onProgress(RuntimeInstallProgress("${stack.label} tools are ready", 1f))
+    }
+
+    /**
+     * True when the guest still runs the pre-Chromix browser stack:
+     * legacy markers are present but no Chromix launcher exists.
+     * Cheap disk check, safe to call on every launch.
+     */
+    fun needsBrowserMigration(): Boolean = shouldMigrateLegacyBrowser(
+        chromixPresent = File(rootfs, CHROMIX_GUEST_PATH.removePrefix("/")).isFile,
+        legacyBrowserPresent = File(rootfs, "usr/local/bin/pocket-browser").isFile ||
+            readDevStackState()[DevStack.BROWSER.name] == true,
+        offlineBuild = BuildConfig.OFFLINE_RUNTIME_BUNDLES,
+    )
+
+    /**
+     * Automatic one-shot migration for pre-Chromix installs: installs
+     * Chromix and removes the old apt Chromium, with zero taps. Returns
+     * true only when a migration actually ran and succeeded. Never
+     * throws: a failure leaves the old browser in place and the next
+     * launch retries.
+     */
+    suspend fun migrateLegacyBrowserIfNeeded(
+        onProgress: suspend (RuntimeInstallProgress) -> Unit = {},
+    ): Boolean {
+        if (!needsBrowserMigration()) return false
+        return runCatching {
+            updateStack(DevStack.BROWSER, onProgress)
+            true
+        }.getOrDefault(false)
     }
 
     /**
@@ -3432,6 +3481,47 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
             runCatching { Os.chmod(File(destination, name).absolutePath, 0b111101101) }
         }
         archive.delete()
+        removeLegacyAptChromium(proot, to, onProgress)
+    }
+
+    /**
+     * Removes the old apt chromium-browser, but only after the new Chromix
+     * engine has proven it launches: a failed Chromix keeps the old browser
+     * as fallback, an absent apt Chromium is a silent no-op, and a purge
+     * failure never fails the Chromix install itself. Purge removes the
+     * package and its config; the system libraries Chromix needs stay.
+     */
+    private suspend fun removeLegacyAptChromium(
+        proot: File,
+        fraction: Float,
+        onProgress: suspend (RuntimeInstallProgress) -> Unit,
+    ) {
+        val chromixVerified = runCatching {
+            verifyGuest(proot, "$CHROMIX_GUEST_PATH --version", "Chromix could not be verified")
+        }.isSuccess
+        val legacyInstalled = runGuestExitCode(proot, "dpkg -s chromium-browser >/dev/null 2>&1") == 0
+        if (!shouldRemoveLegacyChromium(chromixVerified, legacyInstalled)) {
+            if (!chromixVerified && legacyInstalled) {
+                onProgress(
+                    RuntimeInstallProgress(
+                        "Chromix verification failed; keeping the old Chromium browser as fallback",
+                        fraction,
+                    ),
+                )
+            }
+            return
+        }
+        onProgress(RuntimeInstallProgress("Removing old Chromium browser", fraction))
+        runCatching {
+            aptRemove(proot, listOf("chromium-browser"), fraction, onProgress)
+        }.onFailure {
+            onProgress(
+                RuntimeInstallProgress(
+                    "Could not remove the old Chromium browser; it stays installed as fallback",
+                    fraction,
+                ),
+            )
+        }
     }
 
     fun installPocketBrowserScript() {

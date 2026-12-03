@@ -318,6 +318,7 @@ class RuntimeCoordinator(
             pingApi()
             checkForAppUpdate()
             autoUpdateToolsAndSkills()
+            migrateLegacyBrowser()
             if (!isWarmBoot || host.state().activeProject == null) {
                 preferences.lastActiveProjectId?.let { lastId ->
                     host.state().projects.firstOrNull { it.id == lastId }?.let { lastProject ->
@@ -327,6 +328,29 @@ class RuntimeCoordinator(
             }
         } else {
             showStartupError(result.exceptionOrNull() ?: IllegalStateException("Claude Code initialization failed"))
+        }
+    }
+
+    /**
+     * Automatic one-shot Chromix migration: a pre-Chromix install gets
+     * Chromix installed and the old apt Chromium removed on first launch
+     * after the app update, with zero taps. Runs in the background so
+     * startup is never blocked; a failure retries on the next launch.
+     * Never runs while a task, the terminal, or a stack install is active.
+     */
+    private fun migrateLegacyBrowser() {
+        if (host.state().isRunning || host.state().projectTerminalRunning || host.state().devStackInstalling != null) return
+        host.scope.launch(Dispatchers.IO) {
+            runCatching { installer.migrateLegacyBrowserIfNeeded {} }.onSuccess { migrated ->
+                if (migrated) {
+                    host.updateState {
+                        it.copy(
+                            installedDevStacks = installer.installedStacks(),
+                            toastMessage = "Browser tools updated to Chromix",
+                        )
+                    }
+                }
+            }
         }
     }
 

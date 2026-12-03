@@ -429,4 +429,51 @@ class RuntimeRecoveryMatrixTest {
             resolveStackVerifyFailure(binariesPresent = true),
         )
     }
+
+    // ------------------------------------------------------------------
+    // (g) Legacy apt Chromium removal (2026-12-03: the old apt Chromium
+    // must go once Chromix is in, but only after Chromix is proven to
+    // launch, so a broken Chromix never leaves the device browserless).
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `legacy Chromium is removed once Chromix is verified working`() {
+        assertTrue(shouldRemoveLegacyChromium(chromixVerified = true, legacyChromiumInstalled = true))
+    }
+
+    @Test
+    fun `failed Chromix verify keeps the old Chromium as fallback`() {
+        assertFalse(shouldRemoveLegacyChromium(chromixVerified = false, legacyChromiumInstalled = true))
+    }
+
+    @Test
+    fun `absent apt Chromium is a silent skip`() {
+        assertFalse(shouldRemoveLegacyChromium(chromixVerified = true, legacyChromiumInstalled = false))
+    }
+
+    // ------------------------------------------------------------------
+    // (h) Automatic Chromix migration (2026-12-03: everything automated,
+    // zero manual steps; a pre-Chromix install migrates on first launch
+    // after the app update, never via a Settings tap).
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `legacy browser without Chromix migrates automatically`() {
+        assertTrue(shouldMigrateLegacyBrowser(chromixPresent = false, legacyBrowserPresent = true, offlineBuild = false))
+    }
+
+    @Test
+    fun `no migration once Chromix is present`() {
+        assertFalse(shouldMigrateLegacyBrowser(chromixPresent = true, legacyBrowserPresent = true, offlineBuild = false))
+    }
+
+    @Test
+    fun `no migration when no browser was ever installed`() {
+        assertFalse(shouldMigrateLegacyBrowser(chromixPresent = false, legacyBrowserPresent = false, offlineBuild = false))
+    }
+
+    @Test
+    fun `no migration on offline builds that cannot download Chromix`() {
+        assertFalse(shouldMigrateLegacyBrowser(chromixPresent = false, legacyBrowserPresent = true, offlineBuild = true))
+    }
 }
