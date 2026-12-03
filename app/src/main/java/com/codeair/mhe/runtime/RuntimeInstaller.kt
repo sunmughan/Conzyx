@@ -659,7 +659,7 @@ class RuntimeInstaller(private val context: Context) {
             }.getOrNull()
         }
         val browser = async(Dispatchers.IO) {
-            runCatching { JSONObject(fetchText("https://registry.npmjs.org/puppeteer-core/latest")).getString("version") }.getOrNull()
+            runCatching { JSONObject(fetchText("https://api.github.com/repos/xiaozhou26/Chromix/releases/latest")).getString("tag_name").removePrefix("v") }.getOrNull()
         }
 
         buildMap {
@@ -677,7 +677,7 @@ class RuntimeInstaller(private val context: Context) {
             // C/C++ GCC & build tools upstream
             put("cpp", "10.2")
 
-            // Chromium & Puppeteer upstream
+            // Chromix & Puppeteer upstream
             browser.await()?.let { put("browser", it) } ?: put("browser", "1.0")
 
             val composerVer = composer.await()
@@ -1600,24 +1600,20 @@ class RuntimeInstaller(private val context: Context) {
                 onProgress(RuntimeInstallProgress("PHP and Composer updated to latest ($phpVer)", 1f, event = RuntimeInstallEvent.COMPLETED))
             }
             DevStack.BROWSER -> {
-                onProgress(RuntimeInstallProgress("Updating Chromium and Puppeteer tools", 0.1f))
-                aptInstall(
-                    runtime.proot,
-                    listOf("chromium-browser", "fonts-liberation", "fonts-noto-color-emoji"),
-                    "Updating Chromium browser packages",
-                    0.2f,
-                    onProgress,
-                )
+                onProgress(RuntimeInstallProgress("Updating Chromix and Puppeteer tools", 0.1f))
+                if (!hasWorkingStack(DevStack.BROWSER)) {
+                    // Phantom entry or never installed: repair with a full install.
+                    applyStack(runtime.proot, DevStack.BROWSER, 0.1f, 0.95f, onProgress)
+                    return
+                }
+                installChromix(runtime.proot, 0.1f, 0.6f, onProgress)
                 onProgress(RuntimeInstallProgress("Updating Puppeteer automation core via npm", 0.6f))
                 runCatching {
                     runGuest(runtime.proot, "npm install -g puppeteer-core@latest", 180_000L)
                 }
                 installPocketBrowserScript()
-                val puppetVer = runCatching {
-                    runGuest(runtime.proot, "node -e 'try { console.log(require(require(\"child_process\").execSync(\"npm root -g\").toString().trim() + \"/puppeteer-core/package.json\").version); } catch { console.log(\"latest\"); }'")
-                }.getOrNull()?.trim() ?: "latest"
-                File(rootfs, ".pocket-browser-tools-version").writeText(puppetVer)
-                onProgress(RuntimeInstallProgress("Browser automation tools updated (v$puppetVer)", 1f, event = RuntimeInstallEvent.COMPLETED))
+                File(rootfs, ".pocket-browser-tools-version").writeText(CHROMIX_VERSION)
+                onProgress(RuntimeInstallProgress("Browser automation tools updated (Chromix $CHROMIX_VERSION)", 1f, event = RuntimeInstallEvent.COMPLETED))
             }
             DevStack.WEB -> error("Web tools are part of the core runtime")
         }
@@ -1666,6 +1662,7 @@ class RuntimeInstaller(private val context: Context) {
                     0.45f,
                     onProgress,
                 )
+                removePath(File(rootfs, CHROMIX_GUEST_DIR.removePrefix("/")))
                 removePath(File(rootfs, "usr/local/bin/pocket-browser"))
                 removePath(File(rootfs, ".pocket-browser-tools-version"))
             }
@@ -1861,13 +1858,7 @@ class RuntimeInstaller(private val context: Context) {
                     onProgress(RuntimeInstallProgress("Browser tools are online-only (skipped in offline APK)", to))
                     return
                 }
-                aptInstall(
-                    proot,
-                    listOf("chromium-browser", "fonts-liberation", "fonts-noto-color-emoji"),
-                    "Installing Chromium browser and fonts",
-                    from,
-                    onProgress,
-                )
+                installChromix(proot, from, (from + to) / 2f, onProgress)
                 onProgress(RuntimeInstallProgress("Installing Puppeteer automation core", (from + to) / 2f))
                 runCatching {
                     runGuest(proot, "npm install -g puppeteer-core", 180_000L)
@@ -1875,13 +1866,10 @@ class RuntimeInstaller(private val context: Context) {
                 installPocketBrowserScript()
                 verifyGuest(
                     proot,
-                    "chromium-browser --version || chromium --version || test -f /usr/local/bin/pocket-browser",
-                    "Chromium tools could not be verified",
+                    "$CHROMIX_GUEST_PATH --version",
+                    "Chromix tools could not be verified",
                 )
-                val puppetVer = runCatching {
-                    runGuest(proot, "node -e 'try { console.log(require(require(\"child_process\").execSync(\"npm root -g\").toString().trim() + \"/puppeteer-core/package.json\").version); } catch { console.log(\"1.0\"); }'")
-                }.getOrNull()?.trim() ?: "1.0"
-                if (verified) File(rootfs, ".pocket-browser-tools-version").writeText(puppetVer)
+                if (verified) File(rootfs, ".pocket-browser-tools-version").writeText(CHROMIX_VERSION)
             }
         }
         if (!verified) return
@@ -2338,10 +2326,8 @@ class RuntimeInstaller(private val context: Context) {
             File(rootfs, "usr/local/bin/composer").isFile ||
             File(rootfs, "usr/bin/composer").isFile ||
             File(rootfs, "usr/local/bin/php").exists()
-        DevStack.BROWSER -> guestExecutableFile("/usr/bin/chromium-browser") != null ||
-            guestExecutableFile("/usr/bin/chromium") != null ||
-            File(rootfs, "usr/bin/chromium-browser").exists() ||
-            File(rootfs, "usr/bin/chromium").exists() ||
+        DevStack.BROWSER -> File(rootfs, CHROMIX_GUEST_PATH.removePrefix("/")).exists() ||
+            File(rootfs, "opt/chromix/chrome").exists() ||
             File(rootfs, "usr/local/bin/pocket-browser").exists()
     }
 
@@ -3397,6 +3383,57 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    /**
+     * Downloads the pinned Chromix release, verifies its SHA-256, and
+     * extracts it to /opt/chromix in the guest. The zip carries a
+     * top-level chromix/ directory (launcher, chrome binary, bundled
+     * fonts); the 243 MB archive is never committed and is deleted after
+     * extraction. System libraries Chrome needs come from apt first.
+     */
+    private suspend fun installChromix(
+        proot: File,
+        from: Float,
+        to: Float,
+        onProgress: suspend (RuntimeInstallProgress) -> Unit,
+    ) {
+        aptInstall(
+            proot,
+            CHROMIX_SYSTEM_PACKAGES,
+            "Installing Chromix system libraries",
+            from,
+            onProgress,
+        )
+        downloads.mkdirs()
+        val archive = File(downloads, "chromix-linux-arm64.zip")
+        downloadVerified(CHROMIX_RELEASE_URL, archive, CHROMIX_RELEASE_SHA256) { downloaded, total ->
+            val ratio = if (total > 0L) downloaded.toFloat() / total else 0f
+            onProgress(
+                RuntimeInstallProgress(
+                    message = "Downloading Chromix $CHROMIX_VERSION",
+                    fraction = from + ratio * (to - from) * 0.7f,
+                    downloadedBytes = downloaded,
+                    totalBytes = total.takeIf { it > 0L },
+                    event = RuntimeInstallEvent.DOWNLOAD,
+                ),
+            )
+        }
+        onProgress(RuntimeInstallProgress("Extracting Chromix $CHROMIX_VERSION", to, indeterminate = true))
+        val staging = File(rootfs, "opt/.chromix.installing")
+        staging.deleteRecursively()
+        staging.mkdirs()
+        withTimeout(EXTRACTION_TIMEOUT_MS) { extractZipArchive(archive, staging) }
+        val extracted = File(staging, "chromix")
+        check(extracted.isDirectory && File(extracted, "chromix").isFile) { "Chromix archive did not contain the expected launcher" }
+        val destination = File(rootfs, CHROMIX_GUEST_DIR.removePrefix("/"))
+        destination.deleteRecursively()
+        check(extracted.renameTo(destination)) { "Could not activate Chromix" }
+        staging.deleteRecursively()
+        listOf("chromix", "chrome", "chrome-sandbox").forEach { name ->
+            runCatching { Os.chmod(File(destination, name).absolutePath, 0b111101101) }
+        }
+        archive.delete()
+    }
+
     fun installPocketBrowserScript() {
         val target = File(rootfs, "usr/local/bin/pocket-browser")
         target.parentFile?.mkdirs()
@@ -3417,12 +3454,12 @@ const AGENT_LOG = '/tmp/pocket-browser-agent.log';
 const DISCOVERY_MAX_AGE_MS = 60000;
 
 // Multi-project: discovery/attach files, the bridge port, and the
-// headless Chromium profile are keyed by project. The key is the project
+// headless Chromix profile are keyed by project. The key is the project
 // slug: the agent runs from /workspace/<slug>, so --project defaults to
 // the working-directory name and the agent never needs the app-side
 // project UUID. Bridge port is 9223 + (FNV-1a(slug) % 100), the same hash
 // the app uses (AgentBrowserDrive.bridgePortForProject).
-// shortcut: the headless Chromium port 9222 is still shared, so the
+// shortcut: the headless Chromix port 9222 is still shared, so the
 // first project to start it wins and a second project's --user-data-dir
 // only takes effect after a stop. Per-project attach still works,
 // because the bridge port and the files are per project.
@@ -3533,6 +3570,8 @@ async function ensureBridge(socketName, port) {
 
 function findChromium() {
   const candidates = [
+    '/opt/chromix/chromix',
+    '/opt/chromix/chrome',
     '/usr/bin/chromium-browser',
     '/usr/bin/chromium',
     'chromium-browser',
@@ -3560,12 +3599,16 @@ async function ensureChromium() {
 
   const bin = findChromium();
   const userDataDir = PROJECT_KEY ? `--user-data-dir=/tmp/pocket-chromium-${'$'}{PROJECT_KEY}` : null;
+  // Chromix fingerprint seed: stable per project (FNV-1a of the slug),
+  // so each project's browser identity stays the same across launches.
+  const fingerprintSeed = fnv1a32(PROJECT_KEY || 'chromix');
   const args = [
     '--headless',
     '--no-sandbox',
     '--disable-setuid-sandbox',
     '--disable-dev-shm-usage',
     '--disable-gpu',
+    `--fingerprint=${'$'}{fingerprintSeed}`,
     `--remote-debugging-port=${'$'}{PORT}`,
     '--remote-debugging-address=127.0.0.1',
     '--window-size=1280,800',
@@ -3588,7 +3631,7 @@ async function ensureChromium() {
     await new Promise((r) => setTimeout(r, 500));
     if (await isPortOpen(PORT)) return;
   }
-  throw new Error('Chromium failed to start on port ' + PORT);
+  throw new Error('Chromix failed to start on port ' + PORT);
 }
 
 async function getBrowserAndPage() {
@@ -3628,7 +3671,7 @@ async function main() {
     case 'start':
     case 'launch': {
       await ensureChromium();
-      console.log(`Chromium running on http://127.0.0.1:${'$'}{PORT}`);
+      console.log(`Chromix running on http://127.0.0.1:${'$'}{PORT}`);
       process.exit(0);
       break;
     }
@@ -3734,7 +3777,7 @@ async function main() {
         }
       } catch (e) {}
       try { execSync('pkill -f "remote-debugging-port=9222" || true'); } catch (e) {}
-      console.log('Chromium stopped');
+      console.log('Chromix stopped');
       process.exit(0);
       break;
     }
@@ -3968,14 +4011,14 @@ async function main() {
     }
 
     default:
-      console.log(`PocketBrowser CLI - Automated Chromium & Puppeteer control
+      console.log(`PocketBrowser CLI - Automated Chromix & Puppeteer control
 
 Options:
   --project <slug>          Use another project's browser tab (default: current directory name)
 
 Commands:
-  start                     Start headless Chromium on port ${'$'}{PORT}
-  stop                      Stop Chromium process (also detaches from browser tab)
+  start                     Start headless Chromix on port ${'$'}{PORT}
+  stop                      Stop Chromix process (also detaches from browser tab)
   attach [--cdp <wsUrl>]    Attach to the visible in-app browser tab (user watches live)
   detach                    Release the browser tab back to the user
   status                    Show active page URL, title, tab count, mode, and port
@@ -4018,6 +4061,36 @@ main().catch((err) => {
         private const val GITHUB_CLI_VERSION = "2.100.0"
         private const val GITHUB_CLI_RELEASE_URL = "https://github.com/cli/cli/releases/download/v2.100.0/gh_2.100.0_linux_arm64.tar.gz"
         private const val GITHUB_CLI_RELEASE_SHA256 = "ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961"
+        /** Pinned Chromix release (BSD-3, https://github.com/xiaozhou26/Chromix): the headless browser engine. */
+        const val CHROMIX_VERSION = "157.0.8103.78"
+        private const val CHROMIX_RELEASE_URL = "https://github.com/xiaozhou26/Chromix/releases/download/v157.0.8103.78/chromix-linux-arm64.zip"
+        private const val CHROMIX_RELEASE_SHA256 = "418b30380eacdd32b013147b6eecf0ca89901b3182feb9648cbea723f2b68ccf"
+        /** Guest path of the Chromix launcher script (sets up fonts, then execs chrome). */
+        const val CHROMIX_GUEST_PATH = "/opt/chromix/chromix"
+        const val CHROMIX_GUEST_DIR = "/opt/chromix"
+        /** System libraries Chromix needs at runtime (apt resolves the rest); replaces the old chromium-browser package deps. */
+        private val CHROMIX_SYSTEM_PACKAGES = listOf(
+            "fonts-liberation",
+            "fonts-noto-color-emoji",
+            "libnss3",
+            "libatk1.0-0",
+            "libatk-bridge2.0-0",
+            "libatspi2.0-0",
+            "libdrm2",
+            "libxkbcommon0",
+            "libxcomposite1",
+            "libxdamage1",
+            "libxrandr2",
+            "libgbm1",
+            "libasound2",
+            "libpango-1.0-0",
+            "libcairo2",
+            "libx11-6",
+            "libxext6",
+            "libxi6",
+            "libxtst6",
+            "libxrender1",
+        )
 
         private const val LEGACY_README = "# Pocket Dev project\n\nThis project is managed locally on Android.\n"
         private const val LEGACY_INDEX = "<!doctype html><title>Pocket Dev</title><h1>Hello from Android</h1>\n"

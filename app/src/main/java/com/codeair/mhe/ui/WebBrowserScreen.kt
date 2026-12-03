@@ -987,7 +987,7 @@ fun PreviewTab(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Chromium CDP (Port 9222)")
+                                        Text("Chromix CDP (Port 9222)")
                                     }
                                 },
                                 onClick = {
@@ -1246,7 +1246,7 @@ fun PreviewTab(
                     }
                 }
                 Text(
-                    text = "Chromium Browser & Preview",
+                    text = "Chromix Browser & Preview",
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     textAlign = TextAlign.Center,

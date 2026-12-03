@@ -1192,7 +1192,7 @@ private fun getDevStackVisuals(stack: DevStack): DevStackVisuals = when (stack) 
     DevStack.BROWSER -> DevStackVisuals(
         icon = Icons.Default.Language,
         accentColor = Color(0xFF60A5FA),
-        tag = "Chromium + Puppeteer",
+        tag = "Chromix + Puppeteer",
     )
 }
 
@@ -1696,7 +1696,7 @@ private fun DevStackChoiceRow(
         DevStack.ANDROID -> "Java and Kotlin build tools"
         DevStack.CPP -> "Native apps and command-line tools"
         DevStack.PHP -> "PHP sites and Laravel projects"
-        DevStack.BROWSER -> "Chromium & Puppeteer automation"
+        DevStack.BROWSER -> "Chromix & Puppeteer automation"
     }
 
     val context = LocalContext.current

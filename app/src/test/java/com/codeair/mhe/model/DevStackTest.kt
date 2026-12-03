@@ -11,8 +11,8 @@ class DevStackTest {
     fun devStackEntriesIncludeBrowserAutomation() {
         val browser = DevStack.BROWSER
         assertNotNull(browser)
-        assertEquals("Browser Automation (Chromium & Puppeteer)", browser.label)
-        assertTrue(browser.label.contains("Chromium"))
+        assertEquals("Browser Automation (Chromix & Puppeteer)", browser.label)
+        assertTrue(browser.label.contains("Chromix"))
         assertTrue(browser.description.contains("Automated browser"))
         assertTrue(browser.installsSummary.contains("pocket-browser"))
     }

@@ -300,9 +300,9 @@ enum class DevStack(
         "php-cli, common extensions, and Composer",
     ),
     BROWSER(
-        "Browser Automation (Chromium & Puppeteer)",
+        "Browser Automation (Chromix & Puppeteer)",
         "Automated browser control, live preview inspection, and web interaction.",
-        "chromium-browser, puppeteer-core, and pocket-browser CLI",
+        "chromix, puppeteer-core, and pocket-browser CLI",
     ),
 }
 

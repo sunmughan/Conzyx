@@ -739,12 +739,12 @@ class SkillManager(
     private fun defaultSkillSpecs(): List<DefaultSkillSpec> = listOf(
             DefaultSkillSpec(
                 name = "browser-automation",
-                description = "Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromium via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.",
+                description = "Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromix via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.",
                 source = "built-in",
-                version = 3,
+                version = 4,
                 content = """---
 name: browser-automation
-description: Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromium via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.
+description: Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromix via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.
 ---
 
 # Browser Automation Skill
@@ -764,10 +764,10 @@ Two modes. Prefer SYNCED mode whenever the user asks you to act on a page they c
 
 ## Headless mode: background automation
 
-For work the user does not need to watch:
+For work the user does not need to watch. The headless engine is Chromix (pinned release 157.0.8103.78). Each project gets its own profile (`/tmp/pocket-chromium-<slug>`) and its own fingerprint seed, so a project's browser identity stays stable across launches.
 
-- `pocket-browser start`: Start headless Chromium daemon on port 9222.
-- `pocket-browser stop`: Terminate Chromium (also detaches from the browser tab).
+- `pocket-browser start`: Start headless Chromix daemon on port 9222.
+- `pocket-browser stop`: Terminate Chromix (also detaches from the browser tab).
 - `pocket-browser status`: Check active URL, title, tab count, mode, and connection state.
 - `pocket-browser tabs`: List open tabs. `new-tab [url]`, `switch-tab <index>`, `close-tab <index>`: manage headless tabs.
 
