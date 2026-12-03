@@ -219,13 +219,66 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /** Stops any workers, deletes the guest install, back to a fresh Install. */
+    fun uninstall() {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, message = "Uninstalling…") }
+            runner.uninstall()
+                .onSuccess {
+                    clearRunSession()
+                    _state.update {
+                        it.copy(
+                            phase = MetaAutomationPhase.NOT_INSTALLED,
+                            config = MetaAutomationConfig(),
+                            busy = false,
+                            message = "Uninstalled. Tap Install for a fresh install.",
+                            status = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    clearRunSession()
+                    _state.update { it.copy(busy = false, message = "Uninstall failed: ${error.message}") }
+                }
+        }
+    }
+
+    /** Stops any workers, clears the saved answers to the prefilled defaults, restarts the wizard. */
+    fun reset() {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, message = "Resetting…") }
+            runner.resetConfig()
+                .onSuccess {
+                    clearRunSession()
+                    _state.update {
+                        it.copy(
+                            phase = MetaAutomationPhase.CONFIGURING,
+                            config = MetaAutomationConfig(),
+                            questionIndex = 0,
+                            busy = false,
+                            message = null,
+                            status = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    clearRunSession()
+                    _state.update { it.copy(busy = false, message = "Reset failed: ${error.message}") }
+                }
+        }
+    }
+
     private fun finishStop() {
+        clearRunSession()
+        _state.update { it.copy(phase = MetaAutomationPhase.READY, busy = false, message = "Stopped.") }
+        viewModelScope.launch { pollStatusOnce() }
+    }
+
+    private fun clearRunSession() {
         pollJob?.cancel()
         pollJob = null
         RuntimeTaskController.unregisterStop(MetaAutomationRunner.SESSION_ID)
         cancelForegroundSession()
-        _state.update { it.copy(phase = MetaAutomationPhase.READY, busy = false, message = "Stopped.") }
-        viewModelScope.launch { pollStatusOnce() }
     }
 
     private suspend fun pollStatusOnce() {

@@ -1,5 +1,6 @@
 package com.codeair.mhe.runtime
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,6 +8,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MetaAutomationRunnerTest {
+
+    @Test
+    fun `reset config files are the answers only, never the code`() {
+        val names = metaAutomationConfigFiles(File("meta-automation")).map { it.name }
+        assertTrue(names.contains(".env"))
+        assertTrue(names.contains("user-profile.json"))
+        assertTrue(names.contains("conzyx-onboard-answers.json"))
+        assertTrue(names.contains("conzyx-job-answers.json"))
+        assertFalse(names.contains("package.json"))
+        assertFalse(names.contains("node_modules"))
+    }
 
     @Test
     fun `bridge url uses the per-project port`() {

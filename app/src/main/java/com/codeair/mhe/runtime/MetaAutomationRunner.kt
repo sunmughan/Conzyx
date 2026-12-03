@@ -179,6 +179,24 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
         return AuthResult(authenticated, result.output)
     }
 
+    /** Stops the workers (best effort), then deletes the whole guest install. */
+    suspend fun uninstall(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { stop() }
+        val dir = guestDir() ?: return@withContext Result.success(Unit)
+        if (dir.deleteRecursively()) Result.success(Unit)
+        else Result.failure(IllegalStateException("Could not delete the install"))
+    }
+
+    /** Stops the workers (best effort), then clears saved config answers only. */
+    suspend fun resetConfig(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { stop() }
+        val dir = guestDir() ?: return@withContext Result.failure(
+            IllegalStateException("Core runtime is not installed"),
+        )
+        metaAutomationConfigFiles(dir).forEach { it.delete() }
+        Result.success(Unit)
+    }
+
     private fun upsertEnv(dir: File, values: Map<String, String>) {
         val envFile = File(dir, ".env")
         val current = if (envFile.isFile) envFile.readText() else ""
@@ -197,6 +215,14 @@ data class MetaAutomationStatus(
 data class AuthResult(
     val authenticated: Boolean,
     val detail: String,
+)
+
+/** Saved config answers only: the generated profile, .env and the dialog answer files. Never the code. */
+internal fun metaAutomationConfigFiles(dir: File): List<File> = listOf(
+    File(dir, ".env"),
+    File(dir, "private/user-profile.json"),
+    File(dir, "private/conzyx-onboard-answers.json"),
+    File(dir, "private/conzyx-job-answers.json"),
 )
 
 /** Parses the `threads-agent:running:<pid>` / `job-agent:stopped` status lines. */

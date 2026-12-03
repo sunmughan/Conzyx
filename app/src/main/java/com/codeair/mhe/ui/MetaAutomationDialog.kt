@@ -1,16 +1,21 @@
 package com.codeair.mhe.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,9 +42,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeair.mhe.runtime.MetaAutomationMode
 import com.codeair.mhe.runtime.MetaQuestionKind
@@ -58,11 +65,21 @@ fun MetaAutomationDialog(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
+    Dialog(
+        onDismissRequest = onDismiss,
+        // Outside taps never close it; only the Close button does. Back press still dismisses.
+        properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
+    ) {
+        // Extra dim over the Dialog scrim so the background reads clearly dimmed.
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center,
         ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.padding(horizontal = 24.dp).fillMaxWidth().widthIn(max = 560.dp).heightIn(max = 560.dp),
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -232,6 +249,11 @@ fun MetaAutomationDialog(
                             TextButton(onClick = { viewModel.reconfigure() }) { Text("Change setup") }
                             TextButton(onClick = { viewModel.refresh() }) { Text("Refresh") }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { viewModel.uninstall() }, enabled = !state.busy) { Text("Uninstall") }
+                            TextButton(onClick = { viewModel.reset() }, enabled = !state.busy) { Text("Reset") }
+                        }
                     }
 
                     MetaAutomationPhase.WAITING_LOGIN -> {
@@ -313,6 +335,7 @@ fun MetaAutomationDialog(
                     }
                 }
             }
+        }
         }
     }
 }
