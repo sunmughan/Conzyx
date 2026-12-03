@@ -6103,21 +6103,24 @@ private fun FilesTab(
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                 ),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+                // Single header row: title left, all actions right on
+                // the same row. The icon cluster scrolls only if it
+                // overflows the remaining width on narrow phones; the
+                // cap keeps room for the title.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         "Files",
-                        modifier = Modifier.padding(start = 14.dp),
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                     )
                     Row(
-                        // Medium: 7 buttons + Collapse-all overflowed on
-                        // narrow phones; the row now scrolls horizontally.
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.widthIn(max = 250.dp).horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = { targetParentDir = null; showCreateFileDialog = true }) {
