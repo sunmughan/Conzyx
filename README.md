@@ -37,12 +37,15 @@ A platform that does not exist on mobile devices. Run a real Linux development e
 - [Security and Privacy](#-security-and-privacy)
 - [Contributing](#-contributing)
 - [License](#-license)
+- [Author](#-author)
 
 ---
 
 ## 📖 What is Conzyx?
 
 Conzyx is an AI-powered software engineering environment that runs natively on Android. It combines a rootless Linux userspace (Ubuntu 20.04 on ARM64 via PRoot) with a full mobile IDE, multi-agent AI engineering teams, autonomous GitHub workflows, an Android app factory, and hybrid cloud execution.
+
+In short: Conzyx is an AI mobile IDE and Android IDE for on-device coding, a pocket IDE with an AI coding agent, a code editor, a rootless Linux terminal, and on-device browser automation via CDP, so you can build, test, and ship Android apps entirely from your phone.
 
 The app ships in two editions:
 
@@ -453,3 +456,9 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 This project is licensed under the [MIT License](LICENSE).
 Copyright (c) 2024-2026 Conzyx Contributors.
+
+---
+
+## 👤 Author
+
+**Sunmughan Swamy**, Founder and CEO, [Codeair Software Solutions](https://codeair.tech)
