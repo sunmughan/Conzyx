@@ -5461,17 +5461,6 @@ private fun WorkspaceScreen(
                             ) {
                                 Icon(Icons.Default.Dashboard, "Command", modifier = Modifier.size(20.dp))
                             }
-                            // Meta Automation: one-click social + job harness.
-                            // Opens the setup wizard / Start / Stop dialog.
-                            IconButton(
-                                onClick = {
-                                    metaAutomationViewModel.bind(state.activeProject?.slug, state.activeProject?.name)
-                                    showMetaAutomation = true
-                                },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(Icons.Default.Groups, "Meta Automation", modifier = Modifier.size(20.dp))
-                            }
                             IconButton(
                                 onClick = { showChats = true },
                                 modifier = Modifier.size(40.dp),
@@ -5503,9 +5492,10 @@ private fun WorkspaceScreen(
         },
         bottomBar = {
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                // Bottom nav is Chat, Files, Browser only. Command moved to
-                // the top bar (left of History); Terminal lives in the
-                // command palette; Home duplicates the top-bar back arrow.
+                // Bottom nav is Chat, Files, Browser, plus Meta Automation.
+                // Command moved to the top bar (left of History); Terminal
+                // lives in the command palette; Home duplicates the top-bar
+                // back arrow.
                 WorkspaceTab.entries.filter { it == WorkspaceTab.CHAT || it == WorkspaceTab.FILES || it == WorkspaceTab.PREVIEW }.forEach { tab ->
                     NavigationBarItem(
                         selected = tab != WorkspaceTab.HOME && selectedTab == tab,
@@ -5526,6 +5516,21 @@ private fun WorkspaceScreen(
                         ),
                     )
                 }
+                // Meta Automation is a dialog, not a workspace tab.
+                NavigationBarItem(
+                    selected = false,
+                    onClick = {
+                        metaAutomationViewModel.bind(state.activeProject?.slug, state.activeProject?.name)
+                        showMetaAutomation = true
+                    },
+                    icon = { Icon(Icons.Default.SmartToy, "Meta Automation") },
+                    label = { Text("Automation", fontSize = 10.sp) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    ),
+                )
             }
         },
     ) { padding ->
