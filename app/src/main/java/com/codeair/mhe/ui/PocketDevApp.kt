@@ -5470,7 +5470,7 @@ private fun WorkspaceScreen(
                                 },
                                 modifier = Modifier.size(40.dp),
                             ) {
-                                Icon(Icons.Default.Hub, "Meta Automation", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Groups, "Meta Automation", modifier = Modifier.size(20.dp))
                             }
                             IconButton(
                                 onClick = { showChats = true },
