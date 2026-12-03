@@ -448,12 +448,12 @@ fun PreviewTab(
         }
     }
 
-    val navigateTo: (String) -> Unit = { targetInput ->
+    val navigateTo: (String) -> Unit = nav@{ targetInput ->
         // Guard: while the agent drives the live tab, no navigation away
         // from it. The user takes over from the banner first, then drives.
         if (agentDrive != null) {
             Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
-            return@navigateTo
+            return@nav
         }
         val normalized = normalizePreviewUrl(targetInput)
         if (normalized == null) {
