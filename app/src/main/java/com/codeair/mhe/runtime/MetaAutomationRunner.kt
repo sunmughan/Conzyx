@@ -226,7 +226,9 @@ internal fun parseMetaAutomationStatus(output: String): MetaAutomationStatus {
 /** Replaces existing KEY= lines, appends missing ones, keeps the rest. */
 internal fun upsertEnvValues(content: String, values: Map<String, String>): String {
     val remaining = values.toMutableMap()
-    val out = content.lines().map { line ->
+    // "".lines() is [""] (one phantom blank); an empty file has no lines.
+    val base = if (content.isEmpty()) emptyList() else content.lines()
+    val out = base.map { line ->
         val key = line.substringBefore("=", "").trim()
         if (key.isNotEmpty() && remaining.containsKey(key)) {
             "$key=${remaining.remove(key)}"
