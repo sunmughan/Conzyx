@@ -334,6 +334,10 @@ fun PreviewTab(
     // in MainViewModel (app level), so they keep running while the user is
     // in the Chat tab. This tab only renders the state and takes over.
     agentDrive: AgentBrowserAttachState? = null,
+    // Bumped by the floating live-browser button / bottom Browser nav to
+    // focus the attached tab. The screen selects the tab whose URL matches
+    // agentDrive.tabUrl; it never navigates the attached page itself.
+    focusAttachedTabTick: Int = 0,
     onTakeOverBrowserTab: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -445,6 +449,12 @@ fun PreviewTab(
     }
 
     val navigateTo: (String) -> Unit = { targetInput ->
+        // Guard: while the agent drives the live tab, no navigation away
+        // from it. The user takes over from the banner first, then drives.
+        if (agentDrive != null) {
+            Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
+            return@navigateTo
+        }
         val normalized = normalizePreviewUrl(targetInput)
         if (normalized == null) {
             addressError = "Enter a valid URL or port (e.g. 3000, localhost:8080, google.com)"
@@ -458,6 +468,21 @@ fun PreviewTab(
     }
 
     val navigate = { navigateTo(address) }
+
+    // CDP live entry: focus the attached tab when the user jumps in from the
+    // floating button or the bottom Browser nav. Selecting the tab only; the
+    // WebView update loads that tab's own URL, never a new navigation.
+    LaunchedEffect(focusAttachedTabTick) {
+        if (focusAttachedTabTick == 0) return@LaunchedEffect
+        val target = agentDrive?.tabUrl.orEmpty()
+        if (target.isBlank()) return@LaunchedEffect
+        val match = tabs.find { isAttachedTab(it.url, it.activeUrl, target) }
+        if (match != null && match.id != activeTabId) {
+            activeTabId = match.id
+            address = match.url
+            addressError = null
+        }
+    }
 
     val toggleDesktopSite: () -> Unit = {
         val newDesktop = !currentTab.isDesktopMode
@@ -541,9 +566,17 @@ fun PreviewTab(
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Embedded Reload button on the left (2.2.2 layout)
+                            // Embedded Reload button on the left (2.2.2 layout).
+                            // Blocked while the agent drives the live tab: a
+                            // reload would reset the page it is working on.
                             IconButton(
-                                onClick = { webView?.reload() ?: navigate() },
+                                onClick = {
+                                    if (agentDrive != null) {
+                                        Toast.makeText(context, "Agent is driving this tab — take over first to reload", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        webView?.reload() ?: navigate()
+                                    }
+                                },
                                 modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
@@ -1014,9 +1047,17 @@ fun PreviewTab(
                                     if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                                 ),
                                 modifier = Modifier.clickable {
-                                    activeTabId = tab.id
-                                    address = tab.url
-                                    addressError = null
+                                    // Guard: while the agent drives the live tab, switching
+                                    // to another tab would navigate its page away. The
+                                    // attached tab itself stays selectable.
+                                    val attachedUrl = agentDrive?.tabUrl.orEmpty()
+                                    if (agentDrive != null && !isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
+                                        Toast.makeText(context, "Agent is driving the live tab — take over first to switch tabs", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        activeTabId = tab.id
+                                        address = tab.url
+                                        addressError = null
+                                    }
                                 },
                             ) {
                                 Row(
@@ -1040,7 +1081,14 @@ fun PreviewTab(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     IconButton(
-                                        onClick = { closeTab(tab.id) },
+                                        onClick = {
+                                            val attachedUrl = agentDrive?.tabUrl.orEmpty()
+                                            if (agentDrive != null && isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
+                                                Toast.makeText(context, "Agent is driving this tab — take over first to close it", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                closeTab(tab.id)
+                                            }
+                                        },
                                         modifier = Modifier.size(48.dp),
                                     ) {
                                         Icon(
@@ -1054,9 +1102,16 @@ fun PreviewTab(
                             }
                         }
 
-                        // Add new tab '+' button
+                        // Add new tab '+' button (blocked while the agent drives
+                        // the live tab: a new tab would navigate its page away).
                         IconButton(
-                            onClick = { openNewTab(null) },
+                            onClick = {
+                                if (agentDrive != null) {
+                                    Toast.makeText(context, "Agent is driving the live tab — take over first to open a new tab", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    openNewTab(null)
+                                }
+                            },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Default.Add, "New Tab", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
@@ -1968,6 +2023,10 @@ fun PreviewTab(
         }
     }
 }
+
+/** True when a browser tab shows the page the agent attached to (CDP live tab). */
+internal fun isAttachedTab(tabUrl: String, tabActiveUrl: String?, attachedUrl: String): Boolean =
+    attachedUrl.isNotBlank() && (tabUrl == attachedUrl || tabActiveUrl == attachedUrl)
 
 private fun normalizePreviewUrl(input: String): String? {
     val raw = input.trim()

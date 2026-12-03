@@ -23,6 +23,7 @@ import com.codeair.mhe.BuildConfig
 import com.codeair.mhe.R
 import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.agent.AgentChatController
+import com.codeair.mhe.browser.AgentBrowserAttachState
 import com.codeair.mhe.ui.navigation.OverlayScreen
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -5197,6 +5198,18 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
+    // CDP live entry (Phase A): the agent's attached browser tab, if any.
+    // Null when no attach file exists. The floating live-browser button and
+    // the bottom Browser nav both land on the attached tab through this.
+    val agentDrive by (viewModel?.agentBrowserDrive?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf<AgentBrowserAttachState?>(null) })
+    // Bumped every time the user asks to jump to the live browser tab; the
+    // browser screen focuses the tab whose URL matches agentDrive.tabUrl.
+    var focusAttachedTabTick by remember { mutableIntStateOf(0) }
+    val openLiveBrowserTab: () -> Unit = {
+        focusAttachedTabTick++
+        selectedTab = WorkspaceTab.PREVIEW
+    }
     // Medium: the recovery + interrupted-session banners truncate their
     // status text; tapping a banner expands it to the full message.
     var recoveryExpanded by remember { mutableStateOf(false) }
@@ -5427,6 +5440,12 @@ private fun WorkspaceScreen(
                                 }
                             }
                             IconButton(
+                                onClick = { selectedTab = WorkspaceTab.COMMAND },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(Icons.Default.Dashboard, "Command", modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
                                 onClick = { showChats = true },
                                 modifier = Modifier.size(40.dp),
                             ) {
@@ -5457,16 +5476,18 @@ private fun WorkspaceScreen(
         },
         bottomBar = {
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                WorkspaceTab.entries.filter { it != WorkspaceTab.CHANGES }.forEach { tab ->
+                // Bottom nav is Chat, Files, Browser only. Command moved to
+                // the top bar (left of History); Terminal lives in the
+                // command palette; Home duplicates the top-bar back arrow.
+                WorkspaceTab.entries.filter { it == WorkspaceTab.CHAT || it == WorkspaceTab.FILES || it == WorkspaceTab.PREVIEW }.forEach { tab ->
                     NavigationBarItem(
                         selected = tab != WorkspaceTab.HOME && selectedTab == tab,
                         onClick = {
-                            if (tab == WorkspaceTab.HOME) {
-                                onBack()
+                            if (tab == WorkspaceTab.PREVIEW && agentDrive != null) {
+                                openLiveBrowserTab()
                             } else {
                                 selectedTab = tab
                                 if (tab == WorkspaceTab.FILES) onRefreshFiles()
-                                if (tab == WorkspaceTab.TERMINAL) onTerminalOpened()
                             }
                         },
                         icon = { Icon(tab.icon, tab.label) },
@@ -5736,8 +5757,35 @@ private fun WorkspaceScreen(
                     onDispatchAiVisualBugReport = { u, notes, snap, cb -> viewModel?.dispatchAiVisualBugReport(u, notes, snap, cb) },
                     onRequestSwitchToChat = { selectedTab = WorkspaceTab.CHAT },
                     agentDrive = viewModel?.agentBrowserDrive?.collectAsStateWithLifecycle()?.value,
+                    focusAttachedTabTick = focusAttachedTabTick,
                     onTakeOverBrowserTab = { viewModel?.takeOverBrowserTab() },
                 )
+                }
+                // CDP live entry (Phase A): floating button at the top of the
+                // tab content while the agent drives a browser tab. Tap jumps
+                // straight to the live tab. Hidden on PREVIEW itself, where
+                // the attached tab is already showing.
+                if (agentDrive != null && selectedTab != WorkspaceTab.PREVIEW) {
+                    Surface(
+                        onClick = openLiveBrowserTab,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shadowElevation = 6.dp,
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Default.Language,
+                                contentDescription = "Live browser",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 9.dp).size(8.dp)
+                                    .background(PocketGreen, CircleShape),
+                            )
+                        }
+                    }
                 }
             }
         }
