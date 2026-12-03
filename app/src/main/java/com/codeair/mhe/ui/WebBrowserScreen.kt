@@ -1345,6 +1345,9 @@ fun PreviewTab(
             }
         } else {
             val isCustomViewport = activeViewportPreset.widthDp > 0
+            // Hoisted so the scroll state is remembered on every
+            // composition; it is only attached below for custom viewports.
+            val customViewportScrollState = rememberScrollState()
             Column(Modifier.fillMaxSize()) {
                 if (agentDrive != null) {
                     AgentDriveBanner(
@@ -1379,9 +1382,12 @@ fun PreviewTab(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        // Medium: a custom viewport wider than the screen used
-                        // to be clipped with no way to pan to it.
-                        .horizontalScroll(rememberScrollState())
+                        // Only a custom viewport wider than the screen needs
+                        // horizontal panning. An unconditional horizontalScroll
+                        // measures the WebView with unbounded width, so the
+                        // page lays out in a narrow strip, and its touch
+                        // handling fights the WebView's own scrolling.
+                        .then(if (isCustomViewport) Modifier.horizontalScroll(customViewportScrollState) else Modifier)
                         .then(
                         if (isCustomViewport) Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                         else Modifier
