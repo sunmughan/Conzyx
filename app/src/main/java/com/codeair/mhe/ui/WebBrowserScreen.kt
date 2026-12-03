@@ -207,46 +207,11 @@ private data class StandaloneSystemShortcut(
 
 private val STANDALONE_SYSTEM_SHORTCUTS = listOf(
     StandaloneSystemShortcut(
-        name = "Hermes 3D",
-        tag = "Virtual Office",
-        description = "3D AI Agent office simulator & spatial standups",
-        url = "https://github.com/iamlukethedev/Hermes3D",
-        icon = Icons.Default.ViewInAr,
-    ),
-    StandaloneSystemShortcut(
-        name = "OpenGym",
-        tag = "Fitness Tracker",
-        description = "Self-hosted private workout & bodyweight logger",
-        url = "https://github.com/DuarteSantos8/openGym",
-        icon = Icons.Default.FitnessCenter,
-    ),
-    StandaloneSystemShortcut(
-        name = "TikTok 5.6B",
-        tag = "Video Dataset",
-        description = "5.6B video metadata & ClickHouse analytics",
-        url = "https://huggingface.co/datasets/datasocial/tiktok-5.6B-videos",
-        icon = Icons.Default.Analytics,
-    ),
-    StandaloneSystemShortcut(
-        name = "GitFrames",
-        tag = "WebGPU VFX",
-        description = "Code-first video compositing natively on WebGPU",
-        url = "https://github.com/gatewai-dev/gitframes",
-        icon = Icons.Default.MovieFilter,
-    ),
-    StandaloneSystemShortcut(
-        name = "AutoSocial",
+        name = "Meta Automation",
         tag = "Automation",
-        description = "Local multi-account short-form video publisher",
-        url = "https://github.com/Katzca/AutoSocial",
-        icon = Icons.Default.RocketLaunch,
-    ),
-    StandaloneSystemShortcut(
-        name = "Munder Difflin",
-        tag = "Office Harness",
-        description = "Local-first desktop multi-agent harness",
-        url = "https://github.com/chaitanyagiri/munder-difflin",
-        icon = Icons.Default.Groups,
+        description = "Multi-agent social automation harness",
+        url = "https://github.com/sunmughan/meta-automation",
+        icon = Icons.Default.Hub,
     ),
 )
 
@@ -1286,7 +1251,7 @@ fun PreviewTab(
                         }
 
                         Text(
-                            text = "Explore self-hosted systems, multi-agent harnesses, and big data datasets:",
+                            text = "Run your social automation from one self-hosted harness:",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 15.sp,
@@ -1298,8 +1263,8 @@ fun PreviewTab(
                                     .fillMaxWidth()
                                     .clickable { navigateTo(item.url) },
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                color = PocketOrange.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.65f)),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1308,14 +1273,14 @@ fun PreviewTab(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                        color = PocketOrange.copy(alpha = 0.22f),
                                         modifier = Modifier.size(34.dp),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = item.icon,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
+                                                tint = PocketOrange,
                                                 modifier = Modifier.size(18.dp),
                                             )
                                         }
