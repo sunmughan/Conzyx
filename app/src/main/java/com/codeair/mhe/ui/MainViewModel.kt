@@ -5714,7 +5714,7 @@ Your objective: Directly understand the user request, plan internally, and immed
             mode == ExecutionMode.UNIFIED -> """
 <execution_mode name="UNIFIED">
 You are running in UNIFIED mode (Plan and Build).
-Your objective: Work directly on the request end-to-end. Do NOT output a roadmap first and do NOT ask the user to review or click 'Approve & Build'. Once finished, report a short summary of what was done.
+Your objective: Work directly on the request end-to-end. Do NOT output a roadmap first and do NOT ask the user to review or approve anything before building. Once finished, report a short summary of what was done.
 </execution_mode>
 """.trimIndent()
             else -> ""

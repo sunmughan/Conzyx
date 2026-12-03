@@ -154,7 +154,7 @@ Your objective: Directly understand the user request, plan internally, and immed
             ExecutionMode.UNIFIED -> """
 <execution_mode name="UNIFIED">
 You are running in UNIFIED mode (Plan and Build).
-Your objective: Work directly on the user's request end-to-end — do NOT output a roadmap first and do NOT ask the user to review or click 'Approve & Build'.
+Your objective: Work directly on the user's request end-to-end — do NOT output a roadmap first and do NOT ask the user to review or approve anything before building.
 - Read relevant files, edit code, execute build/test commands, verify changes, and report progress.
 - Be token-efficient: no verbose prose.
 - Once finished, report a short summary of what was done: what changed (files), with one brief line per verification.
