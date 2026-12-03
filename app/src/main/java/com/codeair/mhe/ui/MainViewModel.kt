@@ -117,6 +117,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -1151,7 +1152,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return java.io.File(rootfs, "tmp").also { agentBrowserRootfsTmp = it }
     }
 
-    private suspend fun agentBrowserDiscoveryLoop() {
+    private suspend fun CoroutineScope.agentBrowserDiscoveryLoop() {
         while (isActive) {
             try {
                 val projectKey = _state.value.activeProject?.slug
