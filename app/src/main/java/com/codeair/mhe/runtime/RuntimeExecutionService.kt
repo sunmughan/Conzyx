@@ -204,6 +204,9 @@ class RuntimeExecutionService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.codeair.mhe:active-coding-task")
                 .apply { acquire(MAX_WAKE_LOCK_MS) }
         }
+        // Multi-hour runs (Meta Automation) outlive the 90 minute cap:
+        // renew before it expires while any session is still active.
+        scheduleWakeLockRenewal()
         if (wifiLock?.isHeld != true) {
             runCatching {
                 val wifiManager = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
@@ -227,6 +230,31 @@ class RuntimeExecutionService : Service() {
         }
     }
 
+    // Wake lock renewal: Android caps one acquire at MAX_WAKE_LOCK_MS, so
+    // a run longer than 90 minutes would lose its lock mid-run. Five
+    // minutes before the cap, release and re-acquire while sessions are
+    // still active. A plain re-acquire on a held non-reference-counted lock
+    // is a no-op, so the release-then-acquire order is the whole trick.
+    private val wakeLockHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val wakeLockRenewal = Runnable {
+        if (sessions.isNotEmpty()) {
+            runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.codeair.mhe:active-coding-task")
+                .apply { acquire(MAX_WAKE_LOCK_MS) }
+            runCatching {
+                wifiLockHandler.removeCallbacks(wifiLockTimeoutRelease)
+                wifiLockHandler.postDelayed(wifiLockTimeoutRelease, MAX_WAKE_LOCK_MS)
+            }
+            scheduleWakeLockRenewal()
+        }
+    }
+
+    private fun scheduleWakeLockRenewal() {
+        wakeLockHandler.removeCallbacks(wakeLockRenewal)
+        wakeLockHandler.postDelayed(wakeLockRenewal, MAX_WAKE_LOCK_MS - 5 * 60 * 1_000L)
+    }
+
     private val wifiLockHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val wifiLockTimeoutRelease = Runnable {
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
@@ -234,6 +262,7 @@ class RuntimeExecutionService : Service() {
     }
 
     private fun releaseLocks() {
+        wakeLockHandler.removeCallbacks(wakeLockRenewal)
         wakeLock?.takeIf { it.isHeld }?.release()
         wakeLock = null
         wifiLockHandler.removeCallbacks(wifiLockTimeoutRelease)

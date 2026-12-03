@@ -5233,6 +5233,12 @@ private fun WorkspaceScreen(
     }
     var showChats by rememberSaveable { mutableStateOf(false) }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
+    // Meta Automation dialog + its view model (one per workspace).
+    var showMetaAutomation by rememberSaveable { mutableStateOf(false) }
+    val metaAutomationViewModel: MetaAutomationViewModel = viewModel()
+    // Login-page request for the Meta Automation flow: the browser tab
+    // navigates to it once (consumed by PreviewTab, then cleared).
+    var metaAutomationUrlRequest by remember { mutableStateOf<String?>(null) }
 
     // If a file is open, switch to the production code editor surface
     if (state.openedFilePath != null) {
@@ -5319,6 +5325,16 @@ private fun WorkspaceScreen(
             },
             onRename = onRenameChat,
             onDelete = onDeleteChat,
+        )
+    }
+    if (showMetaAutomation) {
+        MetaAutomationDialog(
+            viewModel = metaAutomationViewModel,
+            onOpenLoginPage = { url ->
+                metaAutomationUrlRequest = url
+                selectedTab = WorkspaceTab.PREVIEW
+            },
+            onDismiss = { showMetaAutomation = false },
         )
     }
     if (showCommandPalette) {
@@ -5444,6 +5460,17 @@ private fun WorkspaceScreen(
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.Dashboard, "Command", modifier = Modifier.size(20.dp))
+                            }
+                            // Meta Automation: one-click social + job harness.
+                            // Opens the setup wizard / Start / Stop dialog.
+                            IconButton(
+                                onClick = {
+                                    metaAutomationViewModel.bind(state.activeProject?.slug, state.activeProject?.name)
+                                    showMetaAutomation = true
+                                },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(Icons.Default.Hub, "Meta Automation", modifier = Modifier.size(20.dp))
                             }
                             IconButton(
                                 onClick = { showChats = true },
@@ -5759,6 +5786,10 @@ private fun WorkspaceScreen(
                     agentDrive = viewModel?.agentBrowserDrive?.collectAsStateWithLifecycle()?.value,
                     focusAttachedTabTick = focusAttachedTabTick,
                     onTakeOverBrowserTab = { viewModel?.takeOverBrowserTab() },
+                    // Meta Automation login flow: navigate once to the login
+                    // page, then clear the request.
+                    openUrlRequest = metaAutomationUrlRequest,
+                    onOpenUrlRequestConsumed = { metaAutomationUrlRequest = null },
                 )
                 }
                 // CDP live entry (Phase A): floating button at the top of the

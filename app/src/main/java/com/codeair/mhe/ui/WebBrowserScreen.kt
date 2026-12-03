@@ -304,6 +304,10 @@ fun PreviewTab(
     // agentDrive.tabUrl; it never navigates the attached page itself.
     focusAttachedTabTick: Int = 0,
     onTakeOverBrowserTab: () -> Unit = {},
+    // Meta Automation login flow: a one-shot URL to open in the active tab
+    // (e.g. the Threads / Freelancer login page). Consumed exactly once.
+    openUrlRequest: String? = null,
+    onOpenUrlRequestConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val effectiveOnSaveVisualSnapshot: (android.graphics.Bitmap, String, String, (VisualSnapshot) -> Unit) -> Unit =
@@ -446,6 +450,15 @@ fun PreviewTab(
             activeTabId = match.id
             address = match.url
             addressError = null
+        }
+    }
+
+    // Meta Automation login flow: open the requested URL once in the active
+    // tab. No-op while the agent drives the tab (navigateTo guards that).
+    LaunchedEffect(openUrlRequest) {
+        if (!openUrlRequest.isNullOrBlank()) {
+            navigateTo(openUrlRequest!!)
+            onOpenUrlRequestConsumed()
         }
     }
 

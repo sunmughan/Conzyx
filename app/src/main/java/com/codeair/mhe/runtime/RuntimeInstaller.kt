@@ -41,6 +41,12 @@ data class InstalledRuntime(
     val rootfs: File,
 )
 
+/** Result of a one-shot guest command: exit code plus trimmed stdout/stderr. */
+data class GuestCommandResult(
+    val exitCode: Int,
+    val output: String,
+)
+
 data class RuntimeInstallProgress(
     val message: String,
     val fraction: Float,
@@ -2829,6 +2835,38 @@ class RuntimeInstaller(private val context: Context) {
             ?.let(::readProcessOutputSafely)
             .orEmpty()
             .trim()
+    }
+
+    /**
+     * One-shot guest command for the Meta Automation runner: runs a command
+     * inside the guest and returns its exit code plus trimmed output.
+     * Unlike [runGuest] it never throws on a non-zero exit; the caller
+     * decides what a failure means. Returns exit code -1 when the core
+     * runtime is not installed.
+     */
+    suspend fun execGuest(command: String, timeoutMs: Long = 120_000L): GuestCommandResult {
+        val installed = installedRuntimeOrNull()
+            ?: return GuestCommandResult(-1, "Core runtime is not installed")
+        val proc = process(
+            proot = installed.proot,
+            rootfs = rootfs,
+            workspace = File(rootfs, "root"),
+            environment = emptyMap(),
+            guestCommand = listOf("/usr/bin/env", "bash", "-lc", command),
+        )
+        try {
+            withTimeout(timeoutMs) {
+                while (proc.isAlive) delay(50)
+            }
+        } finally {
+            if (proc.isAlive) proc.destroy()
+        }
+        proc.waitFor()
+        val output = (proc as? NativeSpawnProcess)?.outputFile
+            ?.let(::readProcessOutputSafely)
+            .orEmpty()
+            .trim()
+        return GuestCommandResult(proc.exitValue(), output)
     }
 
     private suspend fun runGuestExitCode(root: File, command: String, timeoutMs: Long = 60_000L): Int {
