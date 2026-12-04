@@ -46,7 +46,6 @@ data class MetaAutomationUiState(
     val status: MetaAutomationStatus? = null,
     val loginUrl: String? = null,
     val loginHint: String? = null,
-    val onSharedTab: Boolean = false,
 ) {
     val questions get() = config.questions()
     val currentQuestion get() = questions.getOrNull(questionIndex)
@@ -253,7 +252,6 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
                 busy = false,
                 loginUrl = loginUrl,
                 loginHint = loginHint,
-                onSharedTab = it.config.autopilotMode == MetaAutomationMode.JOB,
             )
         }
     }
@@ -310,7 +308,7 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
         runner.start(config, bridgeUrl)
             .onSuccess {
                 lastFailedStep = null
-                _state.update { it.copy(phase = MetaAutomationPhase.RUNNING, busy = false, onSharedTab = config.autopilotMode == MetaAutomationMode.JOB, message = null) }
+                _state.update { it.copy(phase = MetaAutomationPhase.RUNNING, busy = false, message = null) }
                 startForegroundSession()
                 RuntimeTaskController.registerStop(MetaAutomationRunner.SESSION_ID) { stopFromNotification() }
                 startPolling()

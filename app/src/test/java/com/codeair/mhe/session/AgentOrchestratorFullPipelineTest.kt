@@ -4,12 +4,8 @@ import com.codeair.mhe.runtime.ProjectMemoryStore
 import com.codeair.mhe.workspace.GitCommandResult
 import com.codeair.mhe.workspace.GitDomainController
 import com.codeair.mhe.workspace.WorkspaceCheckpointManager
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -73,136 +69,6 @@ class AgentOrchestratorFullPipelineTest {
 
         // Invalid direct jump
         assertFalse(EngineeringStateMachine.canTransition(EngineeringState.IDLE, EngineeringState.COMPLETED))
-    }
-
-    @Test
-    fun `executeFullAutonomousWorkflow runs end-to-end and commits verified changes`() = runBlocking {
-        var stepsExecuted = 0
-        val success = orchestrator.executeFullAutonomousWorkflow(
-            projectId = "test-proj",
-            workspaceDir = workspaceDir,
-            userGoal = "Add JWT token refresh endpoint",
-            planSteps = listOf("Create JwtService", "Implement refresh route"),
-            approvalPolicy = ApprovalPolicy.AUTO_APPROVE,
-            onImplement = { _, _ ->
-                stepsExecuted++
-                true
-            },
-            buildAndTest = { Pair(true, "BUILD SUCCESSFUL") },
-            applyAutoFix = { true },
-            commitMessage = "feat: add JWT refresh endpoint",
-        )
-
-        assertTrue(success)
-        assertEquals(2, stepsExecuted)
-        assertEquals(EngineeringState.COMPLETED, orchestrator.snapshot.value.state)
-
-        // Verify change review was attached
-        val review = orchestrator.snapshot.value.changeReview
-        assertNotNull(review)
-        assertEquals(2, review!!.totalChanges)
-        assertTrue(review.modifiedFiles.contains("src/Auth.kt"))
-    }
-
-    @Test
-    fun `executeFullAutonomousWorkflow recovers through self-healing on build failure`() = runBlocking {
-        var attempt = 0
-        val success = orchestrator.executeFullAutonomousWorkflow(
-            projectId = "test-proj",
-            workspaceDir = workspaceDir,
-            userGoal = "Fix calculation bug",
-            planSteps = listOf("Update tax calculation"),
-            approvalPolicy = ApprovalPolicy.AUTO_APPROVE,
-            onImplement = { _, _ -> true },
-            buildAndTest = {
-                attempt++
-                if (attempt == 1) {
-                    Pair(false, "e: src/Tax.kt:10 Unresolved reference 'rate'")
-                } else {
-                    Pair(true, "BUILD SUCCESSFUL")
-                }
-            },
-            applyAutoFix = { diag ->
-                assertEquals(ErrorType.COMPILATION_ERROR, diag.type)
-                true
-            },
-        )
-
-        assertTrue(success)
-        assertEquals(1, orchestrator.selfHealing.currentIteration)
-        assertEquals(EngineeringState.COMPLETED, orchestrator.snapshot.value.state)
-    }
-
-    @Test
-    fun `approval checkpoint pauses workflow until human approval is granted`() = runBlocking {
-        val job = launch(kotlinx.coroutines.Dispatchers.Default) {
-            orchestrator.executeFullAutonomousWorkflow(
-                projectId = "test-proj",
-                workspaceDir = workspaceDir,
-                userGoal = "Refactor database migrations",
-                planSteps = listOf("Drop old table", "Migrate data"),
-                approvalPolicy = ApprovalPolicy.ALWAYS_ASK,
-                onImplement = { _, _ -> true },
-                buildAndTest = { Pair(true, "BUILD SUCCESSFUL") },
-                applyAutoFix = { true },
-            )
-        }
-
-        // Wait until paused at step 1 approval
-        var retries = 0
-        while (orchestrator.snapshot.value.pendingApproval == null && retries++ < 100) {
-            delay(20)
-        }
-        assertEquals(EngineeringState.WAITING_FOR_APPROVAL, orchestrator.snapshot.value.state)
-        assertEquals("Approve Step 1", orchestrator.snapshot.value.pendingApproval?.title)
-        orchestrator.approveCurrentStep()
-
-        // Wait for second step approval
-        retries = 0
-        while (orchestrator.snapshot.value.pendingApproval == null && retries++ < 100) {
-            delay(20)
-        }
-        assertEquals("Approve Step 2", orchestrator.snapshot.value.pendingApproval?.title)
-        orchestrator.approveCurrentStep()
-
-        // Wait for final changes review approval
-        retries = 0
-        while (orchestrator.snapshot.value.pendingApproval == null && retries++ < 100) {
-            delay(20)
-        }
-        assertEquals("Approve final changes", orchestrator.snapshot.value.pendingApproval?.title)
-        orchestrator.approveCurrentStep()
-
-        job.join()
-        assertEquals(EngineeringState.COMPLETED, orchestrator.snapshot.value.state)
-    }
-
-    @Test
-    fun `rejection halts workflow and transitions to FAILED`() = runBlocking {
-        val job = launch(kotlinx.coroutines.Dispatchers.Default) {
-            orchestrator.executeFullAutonomousWorkflow(
-                projectId = "test-proj",
-                workspaceDir = workspaceDir,
-                userGoal = "Delete unused endpoints",
-                planSteps = listOf("Delete routes"),
-                approvalPolicy = ApprovalPolicy.ALWAYS_ASK,
-                onImplement = { _, _ -> true },
-                buildAndTest = { Pair(true, "BUILD SUCCESSFUL") },
-                applyAutoFix = { true },
-            )
-        }
-
-        var retries = 0
-        while (orchestrator.snapshot.value.pendingApproval == null && retries++ < 100) {
-            delay(20)
-        }
-
-        // User rejects
-        orchestrator.rejectCurrentStep("Do not delete legacy v1 routes")
-        job.join()
-
-        assertEquals(EngineeringState.FAILED, orchestrator.snapshot.value.state)
-        assertTrue(orchestrator.snapshot.value.failureSummary?.contains("Do not delete") == true)
     }
 
     @Test

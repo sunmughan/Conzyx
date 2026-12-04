@@ -291,13 +291,6 @@ fun MetaAutomationDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (state.onSharedTab) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Running on the visible browser tab you logged in to.",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
                         state.status?.let { status ->
                             Spacer(Modifier.height(4.dp))
                             val pid = if (mode == MetaAutomationMode.JOB) status.jobPid else status.socialPid
