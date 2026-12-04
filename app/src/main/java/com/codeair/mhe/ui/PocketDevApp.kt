@@ -21,7 +21,6 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import com.codeair.mhe.BuildConfig
 import com.codeair.mhe.R
-import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.agent.AgentChatController
 import com.codeair.mhe.browser.AgentBrowserAttachState
 import com.codeair.mhe.ui.navigation.OverlayScreen
@@ -164,7 +163,6 @@ import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.FitnessCenter
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.ViewInAr
@@ -354,47 +352,8 @@ fun PocketDevApp(
     // GitHub Studio opened from Settings: Settings lives in RootScreenHost
     // and the workspace Studio overlay lives in WorkspaceScreen, and the
     // two never compose together — so this flag is hoisted to PocketDevApp,
-    // which owns both, and the Studio renders below as a top-level overlay
-    // (same pattern as the Team Studio overlay).
+    // which owns both, and the Studio renders below as a top-level overlay.
     var showGitHubStudioFromSettings by rememberSaveable { mutableStateOf(false) }
-    val appPreferences = remember { AppPreferences(context) }
-    // One-time per-studio onboarding: first open of a studio shows its
-    // explainer; Skip/Exit marks it seen so it never shows again.
-    var pendingStudioOnboarding by remember { mutableStateOf<OverlayScreen?>(null) }
-    val openStudio: (OverlayScreen) -> Unit = { studio ->
-        val seen = when (studio) {
-            OverlayScreen.TEAM_STUDIO -> appPreferences.teamStudioOnboardingSeen
-            else -> true
-        }
-        if (seen) {
-            when (studio) {
-                OverlayScreen.TEAM_STUDIO -> navigator.openTeamStudio()
-                else -> Unit
-            }
-        } else {
-            pendingStudioOnboarding = studio
-        }
-    }
-    val markStudioOnboardingSeen: (OverlayScreen) -> Unit = { studio ->
-        when (studio) {
-            OverlayScreen.TEAM_STUDIO -> appPreferences.teamStudioOnboardingSeen = true
-            else -> Unit
-        }
-    }
-    pendingStudioOnboarding?.let { studio ->
-        StudioOnboardingDialog(
-            studio = studio,
-            onProceed = {
-                markStudioOnboardingSeen(studio)
-                pendingStudioOnboarding = null
-                openStudio(studio)
-            },
-            onExit = {
-                markStudioOnboardingSeen(studio)
-                pendingStudioOnboarding = null
-            },
-        )
-    }
 
     LaunchedEffect(state.toastMessage) {
         state.toastMessage?.let { message ->
@@ -412,17 +371,6 @@ fun PocketDevApp(
                 guestDismissedAuth = true
                 showAuthModal = false
             },
-        )
-        return
-    }
-
-    if (navigator.showTeamStudioScreen) {
-        BackHandler(onBack = { navigator.closeOverlay() })
-        com.codeair.mhe.agent.team.ui.TeamStudioScreen(
-            orchestrator = viewModel.teamOrchestrator,
-            agentStore = viewModel.customTeamAgentStore,
-            projects = viewModel.state.value.projects,
-            onClose = { navigator.closeOverlay() }
         )
         return
     }
@@ -627,7 +575,6 @@ fun PocketDevApp(
             onScanPorts = viewModel::scanActiveLocalhostPorts,
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
             viewModel = viewModel,
-            onOpenTeamStudio = { openStudio(OverlayScreen.TEAM_STUDIO) },
         )
         else -> RootScreenHost(
             state = state,
@@ -637,7 +584,6 @@ fun PocketDevApp(
             projectsListState = projectsListState,
             authViewModel = authViewModel,
             onNavigateToAuth = { showAuthModal = true },
-            onOpenTeamStudio = { openStudio(OverlayScreen.TEAM_STUDIO) },
             onOpenDiagnostics = { navigator.openDiagnostics() },
             onOpenAllProjects = { navigator.openAllProjects() },
             onOpenGitHubStudio = {
@@ -2489,7 +2435,6 @@ private fun RootScreenHost(
     projectsListState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
     authViewModel: AuthViewModel? = null,
     onNavigateToAuth: () -> Unit = {},
-    onOpenTeamStudio: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
     onOpenGitHubStudio: () -> Unit = {},
@@ -2577,7 +2522,6 @@ private fun RootScreenHost(
                     onToggleTheme = viewModel::toggleTheme,
                     onInstallUpdate = viewModel::installAppUpdate,
                     onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
-                    onOpenTeamStudio = onOpenTeamStudio,
                     onOpenAllProjects = onOpenAllProjects,
                 )
                 RootScreen.AGENT -> AgentScreen(
@@ -2615,7 +2559,6 @@ private fun RootScreenHost(
                     onSaveGeminiApiKey = viewModel::saveGeminiApiKey,
                     onClearGeminiApiKey = viewModel::clearGeminiApiKey,
                     onSetGeminiApiModel = viewModel::setGeminiApiModel,
-                    teamOrchestrator = viewModel.teamOrchestrator,
                 )
                 RootScreen.SKILLS -> SkillsScreen(
                     installed = state.skills,
@@ -3756,140 +3699,6 @@ private fun ClaudeSubscriptionCredentialsStep(
     }
 }
 
-/**
- * One-time explainer shown on the first open of each studio. One page per
- * tab/screen inside that studio, so the user learns every screen before
- * using it. Any dismissal (Got it, Skip, back press, outside tap) marks it
- * seen; the caller decides whether to proceed into the studio (Got it /
- * Skip) or stay put (exit).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun StudioOnboardingDialog(
-    studio: OverlayScreen,
-    onProceed: () -> Unit,
-    onExit: () -> Unit,
-) {
-    val pages = when (studio) {
-        OverlayScreen.TEAM_STUDIO -> listOf(
-            "Multi-Agent Studio" to "A team of up to 10 AI engineering agents works on one goal together. Every tab below shows one part of how the team works.",
-            "Roster" to "Your team: 10 specialized agent roles. See who is on the team and what each one does.",
-            "Task DAG" to "Plan turns your goal into a task pipeline. Agents run it, and Retry failed re-runs only the failed tasks.",
-            "Comms" to "Messages between agents, and between you and the team, in one place.",
-            "Blackboard" to "Every artifact the agents produce: files, notes, and results, pinned on one shared board.",
-            "Reviews" to "Reviewer sign-offs on finished work, before anything is marked done.",
-        )
-        else -> listOf("" to "")
-    }
-    var page by remember { mutableStateOf(0) }
-    AlertDialog(
-        onDismissRequest = onExit,
-        title = { Text(pages[page].first, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(pages[page].second, fontSize = 14.sp)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${page + 1} / ${pages.size}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    pages.forEachIndexed { index, _ ->
-                        Box(
-                            modifier = Modifier
-                                .size(if (index == page) 8.dp else 6.dp)
-                                .background(
-                                    color = if (index == page) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = CircleShape,
-                                ),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (page < pages.lastIndex) {
-                Button(onClick = { page++ }) { Text("Next") }
-            } else {
-                Button(onClick = onProceed) { Text("Got it") }
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (page > 0) {
-                    TextButton(onClick = { page-- }) { Text("Back") }
-                }
-                TextButton(onClick = onProceed) { Text("Skip") }
-            }
-        },
-    )
-}
-
-@Composable
-private fun StudioCardsSection(
-    onOpenTeamStudio: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            "Studios",
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(112.dp)
-                    .clickable { onOpenTeamStudio() },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f),
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Groups,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Multi Agent",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ProjectsScreen(
@@ -3915,7 +3724,6 @@ private fun ProjectsScreen(
     onToggleTheme: () -> Unit,
     onInstallUpdate: () -> Unit,
     onCancelUpdateDownload: () -> Unit = {},
-    onOpenTeamStudio: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
@@ -4239,11 +4047,6 @@ private fun ProjectsScreen(
                         }
                     }
                 }
-            }
-            item {
-                StudioCardsSection(
-                    onOpenTeamStudio = onOpenTeamStudio,
-                )
             }
         }
     }
@@ -5019,7 +4822,6 @@ private fun WorkspaceScreen(
     onScanPorts: ((List<Int>) -> Unit) -> Unit = {},
     onAttachVisualInspection: (String, String) -> Unit = { _, _ -> },
     viewModel: MainViewModel? = null,
-    onOpenTeamStudio: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isAndroidProject = state.androidProjectDetected
@@ -5278,7 +5080,6 @@ private fun WorkspaceScreen(
                     WorkspaceCommand.PREVIEW -> selectedTab = WorkspaceTab.PREVIEW
                     WorkspaceCommand.REFRESH_FILES -> onRefreshFiles()
                     WorkspaceCommand.BIND_FOLDER -> bindFolderLauncher.launch(null)
-                    WorkspaceCommand.MULTI_AGENT_TEAM -> onOpenTeamStudio()
                 }
             },
         )
@@ -5775,7 +5576,6 @@ private enum class WorkspaceCommand(val title: String, val keywords: String) {
     PREVIEW("Open Preview", "preview browser localhost"),
     REFRESH_FILES("Refresh Project Files", "refresh files reload"),
     BIND_FOLDER("Bind Folder from Device", "open folder bind directory storage import external"),
-    MULTI_AGENT_TEAM("Multi-Agent Engineering Team", "agent team manager architect qa devops multi-agent studio"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

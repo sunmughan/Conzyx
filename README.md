@@ -96,14 +96,6 @@ Want the full in-depth guide? Start here:
 - **MCP (Model Context Protocol)** support: connect remote MCP servers, manage server processes, and use a secure credential store
 - **Skill packages**: installable expert skill bundles (Compose architect, DevOps packager, and more)
 
-### 🤖 Multi-Agent Engineering Team
-
-- 10 specialized roles: Manager, System Architect, Frontend, Backend, QA, DevOps, Security Auditor, DBA, Docs Writer, UX Designer
-- **Real execution**: every role runs genuine agent sessions through the installed runtimes; results are verified, never simulated
-- Concurrent DAG task scheduler with per-file locking, budget quotas, and cancellation
-- Shared blackboard memory, typed inter-agent messaging, and peer review gates
-- Live execution status in the studio header; honest `NOT_CONFIGURED` reporting when a runtime or key is missing
-
 ### 🔁 Autonomous GitHub Workflows
 
 - **Issue triage to pull request**: analyzes issues, reproduces bugs, creates branches, edits code, runs real Gradle builds and tests, and opens documented PRs
@@ -385,13 +377,6 @@ Conzyx/
 |  | Editor + Tabs    |  | Chromium + DOM  |  | Factory          |   |
 |  | Search + Palette |  | Inspector       |  | Scaffold + Build |   |
 |  +------------------+  +-----------------+  +------------------+   |
-|                                                                    |
-|  +--------------------------------------------------------------+  |
-|  |         Multi-Agent Team Orchestration Engine (REAL)         |  |
-|  |  Manager > Architect > Specialists > QA > Security Review    |  |
-|  |  Real per-role execution - DAG scheduler - Blackboard        |  |
-|  |  Honest NOT_CONFIGURED states - no simulated results         |  |
-|  +--------------------------------------------------------------+  |
 |                                                                    |
 |  +---------------+  +----------------+                            |
 |  | Cloud Hybrid  |  | AI Context     |                            |

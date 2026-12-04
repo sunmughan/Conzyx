@@ -34,11 +34,6 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getBoolean("app_tour_completed_v3", false)
         set(value) { preferences.edit().putBoolean("app_tour_completed_v3", value).commit() }
 
-    /** One-time studio onboarding: shown on first open of each studio, never again after Skip/Exit. */
-    var teamStudioOnboardingSeen: Boolean
-        get() = preferences.getBoolean("team_studio_onboarding_seen", false)
-        set(value) { preferences.edit().putBoolean("team_studio_onboarding_seen", value).commit() }
-
     var runtimeSetupComplete: Boolean
         get() = preferences.getBoolean("runtime_setup_complete", false)
         set(value) { preferences.edit().putBoolean("runtime_setup_complete", value).commit() }

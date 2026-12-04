@@ -32,10 +32,6 @@ class PocketDevNavigator {
         }
     }
 
-    fun openTeamStudio() {
-        openOverlay = OverlayScreen.TEAM_STUDIO
-    }
-
     fun openDiagnostics() {
         openOverlay = OverlayScreen.DIAGNOSTICS
     }
@@ -49,14 +45,12 @@ class PocketDevNavigator {
     }
 
     // Backward-compatible flag views for existing call sites during migration.
-    val showTeamStudioScreen: Boolean get() = openOverlay == OverlayScreen.TEAM_STUDIO
     val showDiagnosticsScreen: Boolean get() = openOverlay == OverlayScreen.DIAGNOSTICS
     val showAllProjectsScreen: Boolean get() = openOverlay == OverlayScreen.ALL_PROJECTS
 }
 
 /** The full-screen overlay destinations reachable from PocketDev. */
 enum class OverlayScreen {
-    TEAM_STUDIO,
     DIAGNOSTICS,
     ALL_PROJECTS,
 }

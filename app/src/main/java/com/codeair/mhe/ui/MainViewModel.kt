@@ -437,7 +437,6 @@ data class AppUiState(
     val gitIssues: List<com.codeair.mhe.network.GitHubIssue> = emptyList(),
     val gitPullRequests: List<com.codeair.mhe.network.GitHubPullRequest> = emptyList(),
     val gitConnectedRepo: String? = null,
-    val teamSessionState: com.codeair.mhe.agent.team.model.TeamSessionState = com.codeair.mhe.agent.team.model.TeamSessionState(),
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -799,67 +798,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gitHubClient,
         com.codeair.mhe.security.GitSafetyAdapter(safetyGateway)
     )
-    val customTeamAgentStore = com.codeair.mhe.data.CustomTeamAgentStore(application)
-    val teamConcurrencyController = com.codeair.mhe.agent.team.runtime.AdaptiveConcurrencyController(application)
-    val teamOrchestrator = com.codeair.mhe.agent.team.AgentTeamOrchestrator(
-        teamExecutor = com.codeair.mhe.agent.team.runtime.RealTeamAgentExecutor(
-            workspaceBaseDir = File(application.filesDir, "team-workspaces"),
-            bridgeFactory = { kind ->
-                // Fresh bridge instance per execution: separate instance means a
-                // separate OS process, which is what makes parallel agents real.
-                when (kind) {
-                    AgentKind.CLAUDE_CODE -> ClaudeRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway, claudeMcpServers)
-                    AgentKind.DEEPSEEK_HARNESS -> DshRuntimeBridge(
-                        application,
-                        { profile -> vault.get(profile.kind.name) },
-                        safetyGateway,
-                        interactiveApprovals = false,
-                    )
-                    AgentKind.ANTIGRAVITY -> AntigravityRuntimeBridge(
-                        application,
-                        model = { _state.value.antigravityModel },
-                        effort = { _state.value.antigravityEffort },
-                        conversationId = { projectId ->
-                            _state.value.activeChatId?.let { preferences.loadAgentConversation(AgentKind.ANTIGRAVITY, projectId, it) }
-                        },
-                        saveConversationId = { projectId, id ->
-                            _state.value.activeChatId?.let { preferences.saveAgentConversation(AgentKind.ANTIGRAVITY, projectId, it, id) }
-                        },
-                        safetyGateway = safetyGateway,
-                        interactiveApprovals = false,
-                        geminiApiConfig = { currentGeminiApiConfig() },
-                        mcpTools = mcpAgentTools,
-                    )
-                    AgentKind.CUSTOM -> CustomAgentBridge(
-                        secretFor = { profile -> vault.get(profile.kind.name) },
-                        rotateKey = ::rotateApiKey,
-                        mcpTools = customMcpAgentTools,
-                    )
-                    AgentKind.CODEX -> CodexRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, codexMcpServers)
-                }
-            },
-            installer = installer,
-            providerFor = { kind -> preferences.loadProvider(vault, kind) },
-            secretFor = { profile -> vault.get(profile.kind.name) },
-            // Antigravity authenticates with its own signed-in session
-            // (e.g. Gemini), never with a vault API key. A signed-in session
-            // counts as auth, so team tasks can run on it when the role's
-            // wired engine (e.g. Claude Code) has no saved key.
-            isSessionAuthAvailable = { kind ->
-                kind == AgentKind.ANTIGRAVITY &&
-                    (_state.value.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN ||
-                        (geminiApiStore.apiModeEnabled && geminiApiStore.hasApiKey()))
-            },
-            preferredKind = { _state.value.agentKind },
-            // The emergency kill switch blocks new team tasks too, not just
-            // the main chat session.
-            isKillSwitchEngaged = { permissionPolicyEngine.isEmergencyKillSwitchEngaged() },
-        ),
-        concurrencyController = teamConcurrencyController,
-    ).also { orchestrator ->
-        orchestrator.customAgentResolver = { id -> customTeamAgentStore.getById(id) }
-        orchestrator.applyBuiltinOverrides(customTeamAgentStore.overrides.value)
-    }
     private val projectIndex = ProjectIndex(application.filesDir)
     private val contextEngine = ContextEngine(projectIndex, projectMemoryStore)
     private val runtimeRetryPolicy = RuntimeRetryPolicy()
@@ -871,9 +809,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ChatIds are UUIDs, globally unique, so the stash is keyed by chatId
     // alone. The old single-active-session machinery (runningSessions +
     // sessionStartQueue + the max-agents start gate) is removed: user
-    // sessions now start unthrottled in any chat and any project. The
-    // AdaptiveConcurrencyController still throttles TEAM-internal dispatch
-    // stages (ConcurrentTeamDispatcher), which is a different mechanism.
+    // sessions now start unthrottled in any chat and any project.
     private val sessionChats = ConcurrentHashMap<String, String>()
     private val chatLiveStash = ConcurrentHashMap<String, ProjectSessionState>()
     private data class SessionRecoveryState(var job: Job? = null, var attempt: Int = 0, var startedAtMillis: Long? = null)
@@ -1072,18 +1008,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { vault.remove(LEGACY_GITHUB_TOKEN_KEY) }
         viewModelScope.launch { refreshGitHubConnection() }
         viewModelScope.launch {
-            customTeamAgentStore.overrides.collect { overrides ->
-                teamOrchestrator.applyBuiltinOverrides(overrides)
-            }
-        }
-        viewModelScope.launch {
             gitWorkflowEngine.state.collect { wfState ->
                 _state.update { it.copy(gitWorkflowState = wfState) }
-            }
-        }
-        viewModelScope.launch {
-            teamOrchestrator.sessionState.collect { teamState ->
-                _state.update { it.copy(teamSessionState = teamState) }
             }
         }
         viewModelScope.launch {
@@ -1331,8 +1257,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Milestone 1: domain coordinators extracted from this ViewModel. ----
     // Each coordinator owns one domain's operations and state machine;
     // MainViewModel keeps a stable public API by delegating to them.
-    private val teamCoordinator =
-        com.codeair.mhe.ui.coordinators.TeamCoordinator(teamOrchestrator)
     private val visualCoordinator =
         com.codeair.mhe.ui.coordinators.VisualCoordinator(
             host = coordinatorHost,
@@ -6678,19 +6602,12 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
     }
 
     // ---- Milestone 1: delegated to domain coordinators (public API unchanged). ----
-    fun planTeamProject(goal: String) =
-        teamCoordinator.planTeamProject(goal)
-
-    fun cancelTeamSession() =
-        teamCoordinator.cancelTeamSession()
-
     override fun onCleared() {
         super.onCleared()
         AppCrashLogger.log("MainViewModel.onCleared: cleaning up running processes and sessions")
         terminalCoordinator.onCleared()
         editorCoordinator.onCleared()
         gitHubAuthCoordinator.onCleared()
-        teamOrchestrator.shutdown()
         if (_state.value.isRunning) {
             _state.value.activeSessionId?.let { sessionManager.recordSessionFailed(it, "App process terminated unexpectedly") }
         }

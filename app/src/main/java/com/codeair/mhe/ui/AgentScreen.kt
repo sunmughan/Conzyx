@@ -45,10 +45,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
-import com.codeair.mhe.agent.team.AgentTeamOrchestrator
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
@@ -203,16 +201,9 @@ fun AgentScreen(
     onSaveGeminiApiKey: (String) -> Unit = {},
     onClearGeminiApiKey: () -> Unit = {},
     onSetGeminiApiModel: (String) -> Unit = {},
-    teamOrchestrator: AgentTeamOrchestrator? = null,
 ) {
     LaunchedEffect(Unit) { onRefreshInstalledAgents() }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var showTeamDialog by rememberSaveable { mutableStateOf(false) }
-    // NO silent fallback: if the caller did not wire the real orchestrator
-    // (RealTeamAgentExecutor), the Team Studio must not open. It stays closed
-    // and the button below reports "not configured" instead.
-    val teamOrchestratorResolved = teamOrchestrator
     var selectedKind by rememberSaveable(state.provider.kind) { mutableStateOf(state.provider.kind) }
     var baseUrl by rememberSaveable(state.provider.baseUrl) { mutableStateOf(state.provider.baseUrl) }
     var model by rememberSaveable(state.provider.model) { mutableStateOf(state.provider.model) }
@@ -833,23 +824,6 @@ fun AgentScreen(
                             Box(Modifier.size(7.dp).background(dot, CircleShape))
                         }
                     }
-                    IconButton(onClick = {
-                        if (teamOrchestratorResolved != null) {
-                            showTeamDialog = true
-                        } else {
-                            android.widget.Toast.makeText(
-                                context,
-                                "Team execution is not configured in this build.",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }) {
-                        Icon(
-                            Icons.Default.Groups,
-                            contentDescription = "Multi-Agent Engineering Team",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
                     Spacer(Modifier.width(8.dp))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -1311,13 +1285,6 @@ fun AgentScreen(
                 }
             }
         }
-    }
-
-    if (showTeamDialog && teamOrchestratorResolved != null) {
-        MultiAgentTeamBottomSheet(
-            orchestrator = teamOrchestratorResolved,
-            onDismiss = { showTeamDialog = false },
-        )
     }
 }
 
