@@ -654,8 +654,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gitHubClient,
         com.codeair.mhe.security.GitSafetyAdapter(safetyGateway)
     )
-    val marketplaceInstallManager = com.codeair.mhe.marketplace.MarketplaceInstallManager(application)
-    val marketplacePublishedItemsStore = com.codeair.mhe.marketplace.MarketplacePublishedItemsStore(application)
     val customTeamAgentStore = com.codeair.mhe.data.CustomTeamAgentStore(application)
     val teamConcurrencyController = com.codeair.mhe.agent.team.runtime.AdaptiveConcurrencyController(application)
     val teamOrchestrator = com.codeair.mhe.agent.team.AgentTeamOrchestrator(
@@ -1187,14 +1185,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Milestone 1: domain coordinators extracted from this ViewModel. ----
     // Each coordinator owns one domain's operations and state machine;
     // MainViewModel keeps a stable public API by delegating to them.
-    private val marketplaceCoordinator =
-        com.codeair.mhe.ui.coordinators.MarketplaceCoordinator(
-            coordinatorHost,
-            marketplaceInstallManager,
-            marketplacePublishedItemsStore,
-            mcpRegistry,
-            onMcpServersChanged = { mcpCoordinator.refreshMcpServers() },
-        )
     private val teamCoordinator =
         com.codeair.mhe.ui.coordinators.TeamCoordinator(teamOrchestrator)
     private val visualCoordinator =
@@ -1265,8 +1255,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             safetyGateway = safetyGateway,
         )
 
-    val marketplaceInstalledIds: StateFlow<Set<String>> = marketplaceCoordinator.installedIds
-    val marketplaceUpdatesAvailable: StateFlow<Set<String>> = marketplaceCoordinator.updatesAvailable
     val visualConsoleLogs: StateFlow<List<com.codeair.mhe.visual.ConsoleLogEntry>> = visualCoordinator.visualConsoleLogs
     val visualNetworkLogs: StateFlow<List<com.codeair.mhe.visual.NetworkLogEntry>> = visualCoordinator.visualNetworkLogs
     val inspectedDomElement: StateFlow<com.codeair.mhe.visual.DomElementInfo?> = visualCoordinator.inspectedDomElement
@@ -6561,27 +6549,7 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
         }
     }
 
-    /**
-     * Installs a marketplace item through the real [MarketplaceInstallManager]:
-     * the package is materialized on disk and recorded durably. Failures are
-     * reported honestly instead of a toast-only fake install (Milestone 0).
-     */
     // ---- Milestone 1: delegated to domain coordinators (public API unchanged). ----
-    fun installMarketplaceItem(item: com.codeair.mhe.marketplace.MarketplaceItem) =
-        marketplaceCoordinator.installMarketplaceItem(item)
-
-    fun publishMarketplaceItem(item: com.codeair.mhe.marketplace.MarketplaceItem) =
-        marketplaceCoordinator.publishMarketplaceItem(item)
-
-    fun uninstallMarketplaceItem(item: com.codeair.mhe.marketplace.MarketplaceItem) =
-        marketplaceCoordinator.uninstallMarketplaceItem(item)
-
-    fun checkMarketplaceUpdates() =
-        marketplaceCoordinator.checkMarketplaceUpdates()
-
-    fun updateMarketplaceItem(item: com.codeair.mhe.marketplace.MarketplaceItem) =
-        marketplaceCoordinator.updateMarketplaceItem(item)
-
     fun planTeamProject(goal: String) =
         teamCoordinator.planTeamProject(goal)
 

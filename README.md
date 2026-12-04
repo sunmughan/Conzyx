@@ -62,7 +62,7 @@ Both editions share the same application ID (`com.codeair.mhe`) and the same fea
 
 Want the full in-depth guide? Start here:
 
-- [**Complete Documentation (PDF, 173 pages)**](docs/Conzyx-Complete-Documentation.pdf) — every screen, every feature, every setting explained in depth: agent system, terminal, file manager, marketplace, skills, settings, build variants, permissions, troubleshooting, and FAQ.
+- [**Complete Documentation (PDF, 173 pages)**](docs/Conzyx-Complete-Documentation.pdf) — every screen, every feature, every setting explained in depth: agent system, terminal, file manager, skills, settings, build variants, permissions, troubleshooting, and FAQ.
 - [**Pitch Deck (PDF)**](docs/Conzyx-Pitch-Deck.pdf) — the product story: what Conzyx is, who it is for, and why it exists.
 
 ---
@@ -142,12 +142,6 @@ Want the full in-depth guide? Start here:
 - GitHub Actions supports any OS: Android, Linux, macOS, Windows, iOS
 - Connect via `gh` CLI; dispatch workflows and poll run status from the app
 - Cost controls: per-job estimates and rolling 30-day budget caps enforced before dispatch
-
-### 🛒 AI Developer Marketplace
-
-- Curated catalog of agents, MCP servers, skills, and starter templates with one-click install
-- Listing validation, TTL-cached discovery, and purchase flow with local entitlement ledger
-- Seller center: register, publish, update, unpublish, and view sales reports
 
 ### 🔔 Push Notifications
 
@@ -367,7 +361,6 @@ Conzyx/
 │       │   ├── factory/          # Android App Factory: blueprints, scaffolding, builds
 │       │   ├── git/              # GitHub automation: workflows, PRs, issues, releases
 │       │   ├── lsp/              # Language server protocol client
-│       │   ├── marketplace/      # Marketplace: listing, discovery, purchasing
 │       │   ├── mcp/              # Model Context Protocol client and servers
 │       │   ├── network/          # GitHub REST client, transports
 │       │   ├── runtime/          # PRoot Linux runtime installer and sessions
@@ -405,11 +398,11 @@ Conzyx/
 |  |  Honest NOT_CONFIGURED states - no simulated results         |  |
 |  +--------------------------------------------------------------+  |
 |                                                                    |
-|  +---------------+  +----------------+  +----------------------+   |
-|  | Cloud Hybrid  |  | AI Context     |  | Marketplace          |   |
-|  | Execution     |  | Engine + MCP   |  | Agents, Skills,      |   |
-|  | Cost controls |  | Multi-provider |  | Templates            |   |
-|  +---------------+  +----------------+  +----------------------+   |
+|  +---------------+  +----------------+                            |
+|  | Cloud Hybrid  |  | AI Context     |                            |
+|  | Execution     |  | Engine + MCP   |                            |
+|  | Cost controls |  | Multi-provider |                            |
+|  +---------------+  +----------------+                            |
 |                                                                    |
 |  +--------------------------------------------------------------+  |
 |  |              Safety Engine                                   |  |

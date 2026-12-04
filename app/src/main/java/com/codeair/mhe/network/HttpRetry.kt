@@ -4,7 +4,7 @@ package com.codeair.mhe.network
  * QA Medium: one transient 429/5xx used to be final everywhere — a
  * single rate-limit or server blip failed the whole operation
  * (ProviderApiClient, CustomAgentBridge, GitHubClient,
- * CloudExecutionClient, Marketplace). Shared policy: retry the
+ * CloudExecutionClient). Shared policy: retry the
  * retryable codes with exponential backoff, honoring the server's
  * Retry-After header when present.
  *

@@ -147,8 +147,7 @@ data class McpCatalogTemplate(
 
 /**
  * Single source of truth for the built-in MCP server catalog. Referenced
- * by [McpRegistry.catalogTemplates] (Skills screen) and derived into
- * marketplace listings by the developer marketplace, so descriptions and
+ * by [McpRegistry.catalogTemplates] (Skills screen), so descriptions and
  * install commands cannot drift between the two surfaces.
  */
 val McpBuiltInCatalogTemplates: List<McpCatalogTemplate> = listOf(

@@ -168,7 +168,6 @@ import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.RocketLaunch
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -315,7 +314,6 @@ private enum class RootScreen(val label: String, val icon: ImageVector) {
     PROJECTS("Projects", Icons.Default.Folder),
     AGENT("Agent", Icons.Default.SmartToy),
     SKILLS("Skills", Icons.Default.Extension),
-    MARKETPLACE("Market", Icons.Default.Storefront),
     SETTINGS("Settings", Icons.Default.Settings),
 }
 private enum class WorkspaceTab(val label: String, val icon: ImageVector) {
@@ -336,8 +334,6 @@ fun PocketDevApp(
     authViewModel: AuthViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val marketplaceInstalledIds by viewModel.marketplaceInstalledIds.collectAsStateWithLifecycle()
-    val marketplaceUpdatesAvailable by viewModel.marketplaceUpdatesAvailable.collectAsStateWithLifecycle()
     val authState by authViewModel.authState.collectAsStateWithLifecycle()
     val detectedPorts by viewModel.detectedLocalhostPorts.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -463,21 +459,6 @@ fun PocketDevApp(
 
     if (navigator.showCloudHybridScreen) {
         navigator.closeOverlay()
-        return
-    }
-
-    if (navigator.showMarketplaceScreen) {
-        BackHandler(onBack = { navigator.closeOverlay() })
-        MarketplaceScreen(
-            onBack = { navigator.closeOverlay() },
-            onInstallItem = { item -> viewModel.installMarketplaceItem(item) },
-            onUninstallItem = { item -> viewModel.uninstallMarketplaceItem(item) },
-            onPublishItem = { item -> viewModel.publishMarketplaceItem(item) },
-            initiallyInstalledIds = marketplaceInstalledIds,
-            updatesAvailable = marketplaceUpdatesAvailable,
-            onUpdateItem = { item -> viewModel.updateMarketplaceItem(item) },
-            onScreenOpened = { viewModel.checkMarketplaceUpdates() },
-        )
         return
     }
 
@@ -672,7 +653,6 @@ fun PocketDevApp(
             onOpenAppFactory = { openStudio(OverlayScreen.APP_FACTORY) },
             onOpenTeamStudio = { openStudio(OverlayScreen.TEAM_STUDIO) },
             onOpenCloudHybrid = { openStudio(OverlayScreen.CLOUD_HYBRID) },
-            onOpenMarketplace = { navigator.openMarketplace() },
         )
         else -> RootScreenHost(
             state = state,
@@ -2537,8 +2517,6 @@ private fun RootScreenHost(
     var screen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
-    val marketplaceInstalledIds by viewModel.marketplaceInstalledIds.collectAsStateWithLifecycle()
-    val marketplaceUpdatesAvailable by viewModel.marketplaceUpdatesAvailable.collectAsStateWithLifecycle()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val terminalLines by viewModel.terminalLines.collectAsStateWithLifecycle()
     val isTerminalRunning by viewModel.isTerminalRunning.collectAsStateWithLifecycle()
@@ -2690,16 +2668,6 @@ private fun RootScreenHost(
                     mcpRunTarget = state.mcpRunTarget,
                     mcpRunRunning = state.mcpRunRunning,
                     onClearMcpRunResult = viewModel::clearMcpRunResult,
-                )
-                RootScreen.MARKETPLACE -> MarketplaceScreen(
-                    onBack = { screen = RootScreen.PROJECTS },
-                    onInstallItem = { item -> viewModel.installMarketplaceItem(item) },
-                    onUninstallItem = { item -> viewModel.uninstallMarketplaceItem(item) },
-                    onPublishItem = { item -> viewModel.publishMarketplaceItem(item) },
-                    initiallyInstalledIds = marketplaceInstalledIds,
-                    updatesAvailable = marketplaceUpdatesAvailable,
-                    onUpdateItem = { item -> viewModel.updateMarketplaceItem(item) },
-                    onScreenOpened = { viewModel.checkMarketplaceUpdates() },
                 )
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
@@ -5121,7 +5089,6 @@ private fun WorkspaceScreen(
     onOpenAppFactory: () -> Unit = {},
     onOpenTeamStudio: () -> Unit = {},
     onOpenCloudHybrid: () -> Unit = {},
-    onOpenMarketplace: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isAndroidProject = state.androidProjectDetected
@@ -5359,7 +5326,6 @@ private fun WorkspaceScreen(
                     WorkspaceCommand.APP_FACTORY -> onOpenAppFactory()
                     WorkspaceCommand.MULTI_AGENT_TEAM -> onOpenTeamStudio()
                     WorkspaceCommand.CLOUD_HYBRID -> onOpenCloudHybrid()
-                    WorkspaceCommand.MARKETPLACE -> onOpenMarketplace()
                 }
             },
         )
@@ -5839,7 +5805,6 @@ private enum class WorkspaceCommand(val title: String, val keywords: String) {
     APP_FACTORY("Android App Factory", "app factory blueprint scaffold build create generator"),
     MULTI_AGENT_TEAM("Multi-Agent Engineering Team", "agent team manager architect qa devops multi-agent studio"),
     CLOUD_HYBRID("Cloud + Phone Hybrid", "cloud worker offload remote build gpu runner hybrid"),
-    MARKETPLACE("AI Developer Marketplace", "marketplace agents mcp skills templates catalog install store"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

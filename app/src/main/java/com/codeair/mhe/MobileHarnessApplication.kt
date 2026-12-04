@@ -28,6 +28,7 @@ class MobileHarnessApplication : Application() {
         super.onCreate()
         AppCrashLogger.initialize(this)
         reportPreviousDeath()
+        runCatching { cleanLegacyMarketplaceData() }
         runCatching { com.codeair.mhe.runtime.AnrWatchdog.start() }
         runCatching {
             val pm = getSystemService(POWER_SERVICE) as? android.os.PowerManager
@@ -71,6 +72,18 @@ class MobileHarnessApplication : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         AppCrashLogger.log("onTrimMemory level=$level")
+    }
+
+    // One-time cleanup (v3.5.22): the marketplace feature was removed, so its
+    // leftover prefs and package directory are deleted on first launch.
+    private fun cleanLegacyMarketplaceData() {
+        val prefs = forensicsPrefs()
+        if (prefs.getBoolean("marketplace_data_cleaned", false)) return
+        runCatching { deleteSharedPreferences("marketplace_installs") }
+        runCatching { deleteSharedPreferences("marketplace_published_items") }
+        runCatching { java.io.File(filesDir, "marketplace").deleteRecursively() }
+        prefs.edit().putBoolean("marketplace_data_cleaned", true).apply()
+        AppCrashLogger.log("Legacy marketplace data cleaned")
     }
 
     private fun forensicsPrefs() =

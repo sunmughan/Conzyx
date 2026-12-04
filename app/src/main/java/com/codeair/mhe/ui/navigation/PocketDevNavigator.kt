@@ -44,10 +44,6 @@ class PocketDevNavigator {
         openOverlay = OverlayScreen.CLOUD_HYBRID
     }
 
-    fun openMarketplace() {
-        openOverlay = OverlayScreen.MARKETPLACE
-    }
-
     fun openDiagnostics() {
         openOverlay = OverlayScreen.DIAGNOSTICS
     }
@@ -64,7 +60,6 @@ class PocketDevNavigator {
     val showAppFactoryScreen: Boolean get() = openOverlay == OverlayScreen.APP_FACTORY
     val showTeamStudioScreen: Boolean get() = openOverlay == OverlayScreen.TEAM_STUDIO
     val showCloudHybridScreen: Boolean get() = openOverlay == OverlayScreen.CLOUD_HYBRID
-    val showMarketplaceScreen: Boolean get() = openOverlay == OverlayScreen.MARKETPLACE
     val showDiagnosticsScreen: Boolean get() = openOverlay == OverlayScreen.DIAGNOSTICS
     val showAllProjectsScreen: Boolean get() = openOverlay == OverlayScreen.ALL_PROJECTS
 }
@@ -74,7 +69,6 @@ enum class OverlayScreen {
     APP_FACTORY,
     TEAM_STUDIO,
     CLOUD_HYBRID,
-    MARKETPLACE,
     DIAGNOSTICS,
     ALL_PROJECTS,
 }
