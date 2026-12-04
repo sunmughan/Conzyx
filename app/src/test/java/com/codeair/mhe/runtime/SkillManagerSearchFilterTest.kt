@@ -64,7 +64,7 @@ class SkillManagerSearchFilterTest {
         try {
             val manager = SkillManager(baseDir = root)
             val weird = SkillSearchResult("weird", "desc", "not a url")
-            val kept = manager.filterSkillSearchResults(listOf(weird)) { fail("Checker must not run for an unparseable URL") }
+            val kept = manager.filterSkillSearchResults(listOf(weird)) { fail("Checker must not run for an unparseable URL"); true }
             assertEquals(listOf(weird), kept)
         } finally {
             root.deleteRecursively()
