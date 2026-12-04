@@ -75,6 +75,7 @@ fun MultiAgentTeamBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val sessionState by orchestrator.sessionState.collectAsState()
+    val lastRunReport by orchestrator.lastRunReport.collectAsState()
     val scope = rememberCoroutineScope()
     var inputGoal by remember { mutableStateOf(sessionState.activeGoal.ifBlank { "Create full application architecture and implementation" }) }
     var fullStudioMode by rememberSaveable { mutableStateOf(false) }
@@ -250,6 +251,21 @@ fun MultiAgentTeamBottomSheet(
                             Text("Retry Failed")
                         }
                     }
+                }
+
+                // The run report used to be discarded by the Plan button.
+                // One line: completed / failed / held for review / duration.
+                lastRunReport?.let { report ->
+                    val seconds = report.totalDurationMs / 1000
+                    Text(
+                        text = "Last run: ${report.succeeded}/${report.outcomes.size} completed" +
+                            " · ${report.failed} failed" +
+                            " · ${report.underReview} held for review" +
+                            " · ${seconds}s" +
+                            if (report.isSuccess) " · success" else "",
+                        fontSize = 11.sp,
+                        color = if (report.isSuccess) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 

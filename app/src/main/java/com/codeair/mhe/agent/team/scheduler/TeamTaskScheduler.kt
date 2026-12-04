@@ -78,6 +78,12 @@ class TeamTaskScheduler {
 
         if (status == TeamTaskStatus.COMPLETED) {
             evaluateReadyQueue()
+        } else if (status == TeamTaskStatus.UNDER_REVIEW) {
+            // Finished work unblocks its dependents even while it awaits
+            // review: the review gates final completion, not downstream work.
+            // Without this, the first code task parks UNDER_REVIEW and the
+            // whole DAG behind it never becomes READY.
+            evaluateReadyQueue()
         } else if (status == TeamTaskStatus.FAILED) {
             cascadeFailure(taskId)
         }
@@ -176,15 +182,24 @@ class TeamTaskScheduler {
     fun isStalled(): Boolean {
         val tasks = tasksById.values
         if (tasks.isEmpty() || isAllCompleted()) return false
-        val active = tasks.any { it.status == TeamTaskStatus.IN_PROGRESS || it.status == TeamTaskStatus.READY || it.status == TeamTaskStatus.UNDER_REVIEW }
+        // UNDER_REVIEW is parked, not progress: a run whose only remaining
+        // tasks are parked (and nothing is READY or IN_PROGRESS) is stalled.
+        // Counting it as active left such runs claiming "Executing" forever
+        // with Step as a dead button and no error surfaced.
+        val active = tasks.any { it.status == TeamTaskStatus.IN_PROGRESS || it.status == TeamTaskStatus.READY }
         return !active
     }
 
     private fun evaluateReadyQueue() {
         tasksById.values.forEach { task ->
             if (task.status == TeamTaskStatus.PENDING || task.status == TeamTaskStatus.BLOCKED) {
+                // A dependency counts as satisfied once it finished, whether
+                // it completed outright or is parked UNDER_REVIEW awaiting
+                // the code-review verdict. Only COMPLETED counts for
+                // isAllCompleted, so the run still cannot finish unreviewed.
                 val allDepsComplete = task.dependencies.all { depId ->
-                    tasksById[depId]?.status == TeamTaskStatus.COMPLETED
+                    val depStatus = tasksById[depId]?.status
+                    depStatus == TeamTaskStatus.COMPLETED || depStatus == TeamTaskStatus.UNDER_REVIEW
                 }
                 if (allDepsComplete) {
                     tasksById[task.id] = task.copy(status = TeamTaskStatus.READY)

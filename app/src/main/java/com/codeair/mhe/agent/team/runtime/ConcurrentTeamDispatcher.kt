@@ -165,9 +165,32 @@ class ConcurrentTeamDispatcher(
             controller?.stopMonitoring()
         }
 
+        // Outcomes snapshot the status at execution time, but the reviewer's
+        // APPROVED verdict later promotes parked UNDER_REVIEW tasks to
+        // COMPLETED. Report final statuses, or a fully approved run would
+        // still read as 6 tasks held for review.
+        val finalOutcomes = outcomes.map { outcome ->
+            val finalStatus = scheduler.getTask(outcome.task.id)?.status ?: outcome.status
+            if (finalStatus == outcome.status) outcome else outcome.copy(status = finalStatus)
+        }.toMutableList()
+        // Tasks never dispatched (blocked by a failed prerequisite, or left
+        // pending by a cancel) belong in the report too: omitting them let
+        // a 1-of-10 run report success.
+        val executedIds = finalOutcomes.map { it.task.id }.toSet()
+        scheduler.getTasks()
+            .filter { it.id !in executedIds }
+            .forEach { task ->
+                val reason = when (task.status) {
+                    TeamTaskStatus.BLOCKED -> "Not dispatched: blocked by a failed prerequisite."
+                    TeamTaskStatus.PENDING -> "Not dispatched: prerequisites never completed."
+                    else -> "Not dispatched: run ended before this task."
+                }
+                finalOutcomes += TeamTaskOutcome(task, task.status, reason, 0L, null)
+            }
+
         TeamRunReport(
             goal = goal,
-            outcomes = outcomes,
+            outcomes = finalOutcomes,
             reviews = reviewRecords,
             totalDurationMs = System.currentTimeMillis() - startedAt,
             cancelled = cancelled.get(),
@@ -280,9 +303,14 @@ class ConcurrentTeamDispatcher(
 
         // Real validation for TESTER / SECURITY_REVIEWER roles.
         var reviewVerdict: ReviewVerdict? = execResult.reviewVerdict
+        // Validate against the directory the agent actually worked in: the
+        // orchestrator's projectDir is null in production, and validating
+        // against null failed TESTER/SECURITY on every run before any
+        // agent output was ever checked.
+        val validationDir = execResult.workspaceDir ?: projectDir
         when (task.assignedRole) {
             TeamRole.TESTER -> {
-                val validation = validator.validateTester(task, projectDir)
+                val validation = validator.validateTester(task, validationDir)
                 blackboard.publishArtifact(validation.artifact)
                 reviewVerdict = validation.verdict
                 val record = gatekeeper.submitReview(task.id, TeamRole.TESTER, validation.verdict, validation.summary, isSimulated = false)
@@ -290,7 +318,7 @@ class ConcurrentTeamDispatcher(
                 commBus.sendMessage(task.assignedRole, null, TeamMessageType.STATUS_UPDATE, validation.summary, task.id)
             }
             TeamRole.SECURITY_REVIEWER -> {
-                val validation = validator.validateSecurity(task, projectDir)
+                val validation = validator.validateSecurity(task, validationDir)
                 blackboard.publishArtifact(validation.artifact)
                 reviewVerdict = validation.verdict
                 val record = gatekeeper.submitReview(task.id, TeamRole.SECURITY_REVIEWER, validation.verdict, validation.summary, isSimulated = false)
@@ -308,6 +336,38 @@ class ConcurrentTeamDispatcher(
                         isSimulated = false,
                     )
                     reviews += record
+                    if (reviewVerdict == ReviewVerdict.APPROVED) {
+                        // The reviewer's verdict covers the whole workspace,
+                        // but the gate demands a real approval recorded
+                        // against each finished task's own id, and nothing
+                        // ever recorded one — so every code task parked
+                        // UNDER_REVIEW forever. Fan the genuine APPROVED
+                        // verdict out as a per-task record for each parked
+                        // task, then promote only the ones that now pass
+                        // the gate (a task needing security approval stays
+                        // parked until that approval exists too).
+                        val parked = scheduler.getTasks()
+                            .filter { it.status == TeamTaskStatus.UNDER_REVIEW }
+                        parked.forEach { parkedTask ->
+                            gatekeeper.submitReview(
+                                taskId = parkedTask.id,
+                                reviewerRole = TeamRole.CODE_REVIEWER,
+                                verdict = ReviewVerdict.APPROVED,
+                                comments = "Approved by the code-review run for '${task.title}'.",
+                                isSimulated = false,
+                            )
+                            if (gatekeeper.canCompleteTask(parkedTask)) {
+                                scheduler.updateTaskStatus(parkedTask.id, TeamTaskStatus.COMPLETED)
+                            }
+                        }
+                        if (parked.isNotEmpty()) {
+                            commBus.sendMessage(
+                                task.assignedRole, null, TeamMessageType.STATUS_UPDATE,
+                                "Code review approved ${parked.size} parked task(s).",
+                                task.id,
+                            )
+                        }
+                    }
                 } else {
                     commBus.sendMessage(
                         task.assignedRole, null, TeamMessageType.STATUS_UPDATE,

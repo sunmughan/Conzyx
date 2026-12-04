@@ -98,6 +98,15 @@ class AgentTeamOrchestrator(
     private val _sessionState = MutableStateFlow(TeamSessionState())
     val sessionState: StateFlow<TeamSessionState> = _sessionState.asStateFlow()
 
+    /**
+     * The [TeamRunReport] from the last [autoRunAllReal] run, null before
+     * the first run. The Plan buttons used to discard the returned report,
+     * so the user never saw whether the run actually finished; the dialog
+     * and Studio now render a one-line summary from this flow.
+     */
+    private val _lastRunReport = MutableStateFlow<TeamRunReport?>(null)
+    val lastRunReport: StateFlow<TeamRunReport?> = _lastRunReport.asStateFlow()
+
     private val roleInstances = ConcurrentHashMap<TeamRole, AgentKind>()
     private val roleConfigs = ConcurrentHashMap<TeamRole, TeamRoleConfig>()
 
@@ -276,6 +285,8 @@ class AgentTeamOrchestrator(
         commBus.clear()
         gatekeeper.clear()
         budgetTracker.reset()
+        // A new plan makes the previous run's report stale.
+        _lastRunReport.value = null
 
         val managerTaskId = UUID.randomUUID().toString()
         val architectTaskId = UUID.randomUUID().toString()
@@ -367,7 +378,12 @@ class AgentTeamOrchestrator(
                 description = "Perform comprehensive code review, SOLID enforcement, and peer sign-off.",
                 assignedRole = TeamRole.CODE_REVIEWER,
                 priority = TeamTaskPriority.CRITICAL,
-                dependencies = listOf(testerTaskId, secTaskId),
+                // Runs last, over everything including the packaged build:
+                // its APPROVED verdict is what releases the parked code
+                // tasks (see the fan-out in ConcurrentTeamDispatcher). It
+                // used to depend only on tester/security, so it ran before
+                // DevOps and its verdict could never cover the whole run.
+                dependencies = listOf(testerTaskId, secTaskId, devopsTaskId),
                 affectedFiles = listOf("docs/code_review.md")
             ),
             TeamTask(
@@ -376,7 +392,12 @@ class AgentTeamOrchestrator(
                 description = "Configure build sanity scripts, verify Gradle tasks, and package artifact.",
                 assignedRole = TeamRole.DEVOPS_ENGINEER,
                 priority = TeamTaskPriority.MEDIUM,
-                dependencies = listOf(codeReviewTaskId),
+                // Packages after tests and security pass. It used to depend
+                // on the code review, which put the reviewer before the last
+                // code task: the reviewer's APPROVED verdict could then never
+                // cover the DevOps work, and the DevOps task parked
+                // UNDER_REVIEW forever with nothing left to approve it.
+                dependencies = listOf(testerTaskId, secTaskId),
                 affectedFiles = listOf("build.gradle.kts", ".github/workflows/ci.yml")
             )
         )
@@ -488,6 +509,7 @@ class AgentTeamOrchestrator(
             ?: throw IllegalStateException("Real dispatcher unavailable without a TeamAgentExecutor.")
         _sessionState.update { it.copy(isRunning = true) }
         val report = dispatcher.runAll()
+        _lastRunReport.value = report
         if (report.failed > 0 || scheduler.isStalled()) {
             _sessionState.update { it.copy(lastError = stalledErrorMessage()) }
         }
@@ -521,7 +543,21 @@ class AgentTeamOrchestrator(
     /** Human-readable "run is stalled" message naming the failed tasks. */
     private fun stalledErrorMessage(): String {
         val failed = scheduler.getTasks().filter { it.status == TeamTaskStatus.FAILED }
-        if (failed.isEmpty()) return "Run stalled: no task is ready and the run is not complete."
+        if (failed.isEmpty()) {
+            val parked = scheduler.getTasks().filter { it.status == TeamTaskStatus.UNDER_REVIEW }
+            if (parked.isNotEmpty()) {
+                val reviewer = scheduler.getTasks().firstOrNull { it.assignedRole == TeamRole.CODE_REVIEWER }
+                val why = when (reviewer?.status) {
+                    TeamTaskStatus.COMPLETED -> "the code reviewer finished without an APPROVED verdict"
+                    TeamTaskStatus.FAILED -> "the code reviewer task failed"
+                    TeamTaskStatus.BLOCKED -> "the code reviewer task is blocked by a failed prerequisite"
+                    else -> "the code reviewer task has not run"
+                }
+                return "Run held for review: ${parked.size} task(s) UNDER_REVIEW ($why). " +
+                    "Check the Reviews tab for the findings, fix them, then tap Plan to run again."
+            }
+            return "Run stalled: no task is ready and the run is not complete."
+        }
         val first = failed.first()
         val detail = first.output.ifBlank { "no error detail" }.take(300)
         val extra = if (failed.size > 1) " (+${failed.size - 1} more failed)" else ""

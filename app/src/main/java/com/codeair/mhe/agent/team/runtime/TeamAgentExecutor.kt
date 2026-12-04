@@ -74,6 +74,14 @@ data class TeamExecutionResult(
     val tokensUsed: Long? = null,
     /** Measured wall-clock duration of the agent run. */
     val durationMs: Long = 0L,
+    /**
+     * Directory the agent actually worked in (the team workspace, or the
+     * bound project's guest workspace). The dispatcher validates TESTER /
+     * SECURITY work against this, not the orchestrator's projectDir, which
+     * is null in production — validating against null failed those tasks
+     * on every run before any agent output was ever checked.
+     */
+    val workspaceDir: File? = null,
 )
 
 /**

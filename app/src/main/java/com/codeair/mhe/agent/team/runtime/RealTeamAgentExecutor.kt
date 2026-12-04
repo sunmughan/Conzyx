@@ -541,6 +541,7 @@ class RealTeamAgentExecutor(
             artifacts = artifacts,
             reviewVerdict = parseReviewVerdict(outputText, context.role),
             durationMs = durationMs,
+            workspaceDir = workspace,
         )
     }
 

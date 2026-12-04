@@ -26,5 +26,9 @@ data class TeamRunReport(
     val failed: Int get() = outcomes.count { it.status == TeamTaskStatus.FAILED }
     val blocked: Int get() = outcomes.count { it.status == TeamTaskStatus.BLOCKED }
     val skipped: Int get() = outcomes.count { it.status == TeamTaskStatus.PENDING }
-    val isSuccess: Boolean get() = !cancelled && failed == 0 && blocked == 0 && outcomes.isNotEmpty()
+    val underReview: Int get() = outcomes.count { it.status == TeamTaskStatus.UNDER_REVIEW }
+    // Success means every dispatched-or-listed task completed. The old
+    // definition (no failures, no blocks) called a run successful when a
+    // single task completed and the other nine never ran.
+    val isSuccess: Boolean get() = !cancelled && outcomes.isNotEmpty() && outcomes.all { it.status == TeamTaskStatus.COMPLETED }
 }

@@ -125,6 +125,7 @@ fun TeamStudioScreen(
     onClose: () -> Unit = {}
 ) {
     val sessionState by orchestrator.sessionState.collectAsState()
+    val lastRunReport by orchestrator.lastRunReport.collectAsState()
     val liveTasks by orchestrator.liveTasks.collectAsState()
     val throttle by orchestrator.throttleState.collectAsState()
     val scope = rememberCoroutineScope()
@@ -397,6 +398,22 @@ fun TeamStudioScreen(
                             Text("Retry failed", fontSize = 12.sp)
                         }
                     }
+                }
+
+                // The run report used to be discarded by the Plan button.
+                // One line: completed / failed / held for review / duration.
+                lastRunReport?.let { report ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Last run: ${report.succeeded}/${report.outcomes.size} completed" +
+                            " · ${report.failed} failed" +
+                            " · ${report.underReview} held for review" +
+                            " · ${report.totalDurationMs / 1000}s" +
+                            if (report.isSuccess) " · success" else "",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (report.isSuccess) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 // Execution error banner: a failed run used to go completely
