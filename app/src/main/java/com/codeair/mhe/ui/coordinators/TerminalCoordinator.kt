@@ -178,6 +178,22 @@ class TerminalCoordinator(
         interruptProcess(terminalProcess)
     }
 
+    /**
+     * Quick terminal Stop: kills the running process the same way the
+     * project terminal stop does (destroy, then force after a grace
+     * period). The run loop's waitFor returns, so the terminal state
+     * resets itself.
+     */
+    fun stopTerminalCommand() {
+        val proc = terminalProcess ?: return
+        if (!_isTerminalRunning.value) return
+        host.scope.launch(Dispatchers.IO) {
+            runCatching { proc.destroy() }
+            delay(400)
+            if (proc.isAlive) runCatching { proc.destroyForcibly() }
+        }
+    }
+
     fun clearTerminal() {
         _terminalLines.value = emptyList()
     }

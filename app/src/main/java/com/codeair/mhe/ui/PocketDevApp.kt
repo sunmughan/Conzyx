@@ -274,6 +274,7 @@ import com.codeair.mhe.model.ToolRequest
 import com.codeair.mhe.model.WorkspaceEntry
 import com.codeair.mhe.model.projectSlug
 import com.codeair.mhe.runtime.RuntimeExecutionService
+import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.runtime.NotificationCoordinator
 import com.codeair.mhe.runtime.RuntimeSetupService
 import com.codeair.mhe.runtime.supportsArm64Runtime
@@ -2643,14 +2644,7 @@ private fun RootScreenHost(
                     onActivateApiKey = viewModel::activateApiKey,
                     onRemoveApiKey = viewModel::removeApiKey,
                     onSelectAgent = viewModel::selectAgent,
-                    onRunAgent = { kind ->
-                        viewModel.selectAgent(kind)
-                        // Same navigation as opening a project from the list:
-                        // the workspace opens on its Chat tab with the agent active.
-                        val project = state.activeProject
-                        if (project != null) viewModel.openProject(project)
-                        else viewModel.showToast("Open a project first to run the agent in its chat")
-                    },
+                    onRunAgent = viewModel::runAgent,
                     onInstallAgent = viewModel::installAgent,
                     onCancelAgentInstall = viewModel::cancelAgentInstall,
                     onCheckAgentUpdates = viewModel::checkAgentUpdates,
@@ -2777,6 +2771,7 @@ private fun RootScreenHost(
                 onRun = viewModel::runTerminalCommand,
                 onInput = viewModel::sendTerminalInput,
                 onInterrupt = viewModel::interruptTerminalCommand,
+                onStop = viewModel::stopTerminalCommand,
                 onClear = viewModel::clearTerminal,
                 onToggleTheme = viewModel::toggleTheme,
                 themeMode = state.themeMode,
@@ -5303,6 +5298,12 @@ private fun WorkspaceScreen(
             onCreateFolder = { name -> viewModel?.createFolder(name) ?: false },
             onRefreshFiles = { viewModel?.refreshProjectFiles() },
             onPrepareTerminalCommand = { command -> viewModel?.prepareProjectTerminalCommand(command) },
+            // Palette Run Build / Run Tests: prefill the detected command in
+            // the terminal input and run it through the real run path.
+            onRunTerminalCommand = { command ->
+                viewModel?.prepareProjectTerminalCommand(command)
+                viewModel?.requestProjectTerminalCommand(command)
+            },
             onShowToast = { message -> viewModel?.showToast(message) },
             onSaveSecondary = { path, text -> onSaveFile(path, text) },
             onCheckRuntimeHealth = { viewModel?.getRuntimeHealthSnapshot() ?: RuntimeHealthSnapshot() },
@@ -5779,7 +5780,7 @@ private fun WorkspaceScreen(
                     onToggleTheme = { viewModel?.toggleTheme() },
                     themeMode = state.themeMode,
                     title = "Project Terminal",
-                    subtitle = "${state.projectTerminalCwd} · Ubuntu PRoot",
+                    subtitle = "${state.projectTerminalCwd} · ${RuntimeInstaller.GUEST_OS_LABEL} · Conzyx ${BuildConfig.VERSION_NAME}",
                     liveOutput = state.projectTerminalLiveOutput,
                     currentCommand = state.projectTerminalCommand,
                     commandDraft = state.projectTerminalDraft,
@@ -5805,6 +5806,7 @@ private fun WorkspaceScreen(
                     checkpoints = viewModel?.listWorkspaceCheckpoints() ?: emptyList(),
                     onCreateCheckpoint = { label -> viewModel?.createWorkspaceCheckpoint(label) },
                     onRollbackCheckpoint = { id -> viewModel?.rollbackWorkspaceCheckpoint(id) ?: false },
+                    onDeleteCheckpoint = { id -> viewModel?.deleteWorkspaceCheckpoint(id) ?: false },
                 )
                 WorkspaceTab.PREVIEW -> PreviewTab(
                     ready = state.previewReady,
@@ -8302,6 +8304,7 @@ private fun ChangesTab(
     checkpoints: List<WorkspaceCheckpoint> = emptyList(),
     onCreateCheckpoint: (String) -> WorkspaceCheckpoint? = { null },
     onRollbackCheckpoint: (String) -> Boolean = { false },
+    onDeleteCheckpoint: (String) -> Boolean = { false },
 ) {
     var expandedPath by rememberSaveable { mutableStateOf<String?>(null) }
     var newCheckpointLabel by rememberSaveable { mutableStateOf("") }
@@ -8361,6 +8364,10 @@ private fun ChangesTab(
                                 }
                                 OutlinedButton(onClick = { onRollbackCheckpoint(checkpoint.id) }) {
                                     Text("Rollback")
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(onClick = { onDeleteCheckpoint(checkpoint.id) }) {
+                                    Text("Delete")
                                 }
                             }
                         }

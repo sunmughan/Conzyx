@@ -90,6 +90,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.codeair.mhe.BuildConfig
+import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
@@ -106,9 +108,10 @@ fun TerminalScreen(
     onToggleTheme: () -> Unit,
     themeMode: AppThemeMode,
     title: String = "Linux Terminal",
-    // The bundled guest is Ubuntu 20.04 (EnvironmentUpdateManager bundle
-    // notes, Settings runtime section); 24.04 was a wrong label.
-    subtitle: String = "Ubuntu 20.04 · PRoot Sandbox",
+    // Subtitle shows the real app version (BuildConfig.VERSION_NAME) and
+    // the guest OS label derived from the bundled rootfs version
+    // (RuntimeInstaller.GUEST_OS_LABEL), never hardcoded version strings.
+    subtitle: String = "Conzyx ${BuildConfig.VERSION_NAME} · ${RuntimeInstaller.GUEST_OS_LABEL} · PRoot Sandbox",
     liveOutput: String = "",
     currentCommand: String? = null,
     commandDraft: String? = null,

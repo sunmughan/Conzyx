@@ -3937,6 +3937,14 @@ main().catch((err) => {
         private const val LEGACY_README = "# Pocket Dev project\n\nThis project is managed locally on Android.\n"
         private const val LEGACY_INDEX = "<!doctype html><title>Pocket Dev</title><h1>Hello from Android</h1>\n"
         private const val ROOTFS_VERSION = "ubuntu-20.04.5-arm64"
+        /**
+         * Guest OS display label derived from the bundled rootfs version
+         * ([ROOTFS_VERSION]). Terminal subtitles read this, never a
+         * hardcoded version string, so the label stays true when the
+         * bundle changes.
+         */
+        val GUEST_OS_LABEL: String =
+            "Ubuntu " + ROOTFS_VERSION.removePrefix("ubuntu-").split(".").take(2).joinToString(".")
         private const val ROOTFS_FILE = "ubuntu-base-20.04.5-base-arm64.tar.gz"
         private const val ROOTFS_URL = "https://cdimage.ubuntu.com/ubuntu-base/releases/20.04/release/$ROOTFS_FILE"
         private const val ROOTFS_SHA256 = "f9b999afb4c4b10193087ea8c11be36d688f19e609b05179b571f29357954b52"

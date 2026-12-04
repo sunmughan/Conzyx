@@ -161,6 +161,17 @@ fun SkillsScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
+    // The search box filters the installed list too, not just GitHub
+    // results: name, description and source, case-insensitive.
+    val filteredInstalled = remember(query, installed) {
+        val q = query.trim()
+        if (q.isBlank()) installed
+        else installed.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.description.contains(q, ignoreCase = true) ||
+                it.source.contains(q, ignoreCase = true)
+        }
+    }
     var githubUrl by rememberSaveable { mutableStateOf("") }
     var showAddCustomMcpDialog by rememberSaveable { mutableStateOf(false) }
     var secretTemplate by remember { mutableStateOf<McpCatalogTemplate?>(null) }
@@ -427,17 +438,34 @@ fun SkillsScreen(
                 }
 
                 if (installed.isNotEmpty()) {
-                    item { Text("Installed Agent Skills (${installed.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-                    items(installed, key = { it.name }) { skill ->
-                        SkillCard(
-                            skill = skill,
-                            updateAvailable = skill.name in skillUpdates,
-                            busy = busy,
-                            onUpdate = { onUpdate(skill.name) },
-                            onRemove = { onRemove(skill.name) },
-                            onToggleEnabled = { onToggleSkill(skill.name, it) },
-                            onExport = { onExport(skill.name) },
+                    item {
+                        Text(
+                            if (query.isBlank()) "Installed Agent Skills (${installed.size})"
+                            else "Installed Agent Skills (${filteredInstalled.size} of ${installed.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
+                    }
+                    if (filteredInstalled.isEmpty()) {
+                        item {
+                            Text(
+                                "No installed skills match \"$query\"",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        items(filteredInstalled, key = { it.name }) { skill ->
+                            SkillCard(
+                                skill = skill,
+                                updateAvailable = skill.name in skillUpdates,
+                                busy = busy,
+                                onUpdate = { onUpdate(skill.name) },
+                                onRemove = { onRemove(skill.name) },
+                                onToggleEnabled = { onToggleSkill(skill.name, it) },
+                                onExport = { onExport(skill.name) },
+                            )
+                        }
                     }
                 }
 

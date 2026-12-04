@@ -153,6 +153,19 @@ class ProjectsCoordinator(
         return ok
     }
 
+    fun deleteWorkspaceCheckpoint(checkpointId: String): Boolean {
+        val project = host.state().activeProject ?: return false
+        val ok = checkpointManager.deleteCheckpoint(project.id, checkpointId)
+        // The toast state change recomposes the Changes tab, so the list
+        // (read from disk on composition) refreshes after the delete.
+        if (ok) {
+            host.updateState { it.copy(toastMessage = "Checkpoint deleted") }
+        } else {
+            host.updateState { it.copy(toastMessage = "Delete failed") }
+        }
+        return ok
+    }
+
     fun listWorkspaceCheckpoints(): List<WorkspaceCheckpoint> {
         val project = host.state().activeProject ?: return emptyList()
         return checkpointManager.listCheckpoints(project.id)

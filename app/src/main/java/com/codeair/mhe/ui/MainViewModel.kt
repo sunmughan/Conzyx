@@ -1302,6 +1302,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun interruptTerminalCommand() =
         terminalCoordinator.interruptTerminalCommand()
 
+    fun stopTerminalCommand() =
+        terminalCoordinator.stopTerminalCommand()
+
     fun clearTerminal() =
         terminalCoordinator.clearTerminal()
 
@@ -1754,6 +1757,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         refreshInstalledAgents()
+    }
+
+    /**
+     * Agents screen Run: select the agent, open the project chat and start
+     * a real agent turn with a starter prompt, so Run executes end to end
+     * instead of only navigating. With no project open there is genuinely
+     * nothing to run.
+     */
+    fun runAgent(kind: AgentKind) {
+        selectAgent(kind)
+        val project = state.value.activeProject
+        if (project == null) {
+            showToast("Open a project first to run the agent in its chat")
+            return
+        }
+        openProject(project)
+        sendPrompt("Review this project and tell me what you can help with, then suggest the most useful next step.")
     }
 
     /** Installs the other agent on demand (Settings) with live progress, then switches to it. */
@@ -6190,6 +6210,9 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
 
     fun rollbackWorkspaceCheckpoint(checkpointId: String): Boolean =
         projectsCoordinator.rollbackWorkspaceCheckpoint(checkpointId)
+
+    fun deleteWorkspaceCheckpoint(checkpointId: String): Boolean =
+        projectsCoordinator.deleteWorkspaceCheckpoint(checkpointId)
 
     fun listWorkspaceCheckpoints(): List<com.codeair.mhe.workspace.WorkspaceCheckpoint> =
         projectsCoordinator.listWorkspaceCheckpoints()

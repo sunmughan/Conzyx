@@ -60,7 +60,10 @@ object NotificationCoordinator {
                 "Conzyx updates",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Remote updates for Conzyx projects and agent sessions"
+                // Honest: this channel only carries app update availability
+                // (postAppUpdateAvailable). There is no backend and no
+                // remote feed for projects or agent sessions.
+                description = "Notifies you when a Conzyx app update is available"
             },
         )
     }
@@ -230,7 +233,7 @@ object NotificationCoordinator {
         NotificationCompat.Builder(context, REMOTE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Conzyx updates")
-            .setContentText("Remote updates for Conzyx")
+            .setContentText("Conzyx app updates")
             .setContentIntent(openAppIntent(context))
             .setGroup(REMOTE_GROUP_KEY)
             .setGroupSummary(true)

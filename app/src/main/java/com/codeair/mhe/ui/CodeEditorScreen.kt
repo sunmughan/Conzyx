@@ -159,9 +159,10 @@ fun CodeEditorScreen(
     onCreateFolder: (String) -> Boolean = { false },
     onRefreshFiles: () -> Unit = {},
     onPrepareTerminalCommand: (String) -> Unit = {},
-    // Palette Run Build / Run Tests run the detected command through the
-    // terminal's real run path (requestProjectTerminalCommand, which still
-    // asks first for destructive commands). Wired by the parent.
+    // Palette Run Build / Run Tests prefill the detected command in the
+    // terminal input and run it through the terminal's real run path
+    // (requestProjectTerminalCommand, which still asks first for
+    // destructive commands). Wired by the parent.
     onRunTerminalCommand: (String) -> Unit = {},
     // Command palette file quick open: the workspace file list, passed
     // through to the palette. Empty by default; the parent passes
