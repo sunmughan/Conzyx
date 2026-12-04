@@ -298,7 +298,6 @@ class AntigravityRuntimeBridge(
         provider: ProviderProfile,
         clientSessionId: String?,
         chatId: String?,
-        rolePermissions: com.codeair.mhe.agent.team.model.TeamRolePermissions?,
     ): String = withContext(Dispatchers.IO + NonCancellable) {
         val sessionId = clientSessionId ?: UUID.randomUUID().toString()
         // Conversation key for Chat grants: the same chat across task runs
@@ -313,7 +312,7 @@ class AntigravityRuntimeBridge(
         eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
         val apiConfig = geminiApiConfig()
         if (apiConfig != null) {
-            return@withContext startGeminiApiSession(sessionId, projectId, projectSlug, prompt, conversationHistory, apiConfig, chatKey, rolePermissions)
+            return@withContext startGeminiApiSession(sessionId, projectId, projectSlug, prompt, conversationHistory, apiConfig, chatKey)
         }
         if (!installer.isAgentInstalled(com.codeair.mhe.model.AgentKind.ANTIGRAVITY)) {
             emitFailure(sessionId, "Antigravity CLI is not installed. Open Settings → Coding agent to install it.")
@@ -515,7 +514,6 @@ class AntigravityRuntimeBridge(
         conversationHistory: List<ChatMessage>,
         config: GeminiApiConfig,
         chatKey: String? = null,
-        rolePermissions: com.codeair.mhe.agent.team.model.TeamRolePermissions? = null,
     ): String = withContext(Dispatchers.IO + NonCancellable) {
         activeSessionIds.add(sessionId)
         stoppedSessions.remove(sessionId)
@@ -587,7 +585,7 @@ class AntigravityRuntimeBridge(
                 mcpTools = mcpTools,
             )
             toolExecutors[sessionId] = executor
-            val loop = GeminiAgentLoop(executor, rolePermissions = rolePermissions)
+            val loop = GeminiAgentLoop(executor)
             var assistantTextSeen = false
             loop.run(
                 generateTurn = { body, onDelta ->
@@ -675,9 +673,8 @@ class AntigravityRuntimeBridge(
         }
     }
 
-    // Stops every session on this bridge. Only callers are team executors
-    // holding a private bridge per execution, so this stops just their own
-    // session; user-chat stops always go through stopSession(sessionId).
+    // Stops every session on this bridge. User-chat stops always go
+    // through stopSession(sessionId).
     override suspend fun stopActiveSession() {
         activeSessionIds.toList().forEach { stopSession(it) }
     }
