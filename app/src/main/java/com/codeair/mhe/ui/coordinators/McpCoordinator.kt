@@ -1,13 +1,17 @@
 package com.codeair.mhe.ui.coordinators
 
 import com.codeair.mhe.mcp.McpAuditLogger
+import com.codeair.mhe.mcp.McpAuthType
 import com.codeair.mhe.mcp.McpCredentialStore
 import com.codeair.mhe.mcp.McpDeniedException
 import com.codeair.mhe.mcp.McpPermissionManager
 import com.codeair.mhe.mcp.McpPromptRequiredException
 import com.codeair.mhe.mcp.McpRegistry
 import com.codeair.mhe.mcp.McpServerInfo
+import com.codeair.mhe.mcp.McpServerStartResult
+import com.codeair.mhe.mcp.McpSessionState
 import com.codeair.mhe.mcp.McpToolRegistry
+import com.codeair.mhe.mcp.defaultRemoteCredentialName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,8 +56,12 @@ class McpCoordinator(
      * store (encrypted), never in the server config: [McpServerInfo] only
      * carries their names in `secretEnvNames`. The server is registered
      * first so a failure there never leaves orphaned secrets behind.
+     * Remote servers persist remoteUrl, transport and authType through the
+     * registry like any other field; a remote server needs a URL and a
+     * stdio server needs a command, enforced here, not just in the dialog.
      */
     fun installMcpServer(server: McpServerInfo, secrets: Map<String, String> = emptyMap()) {
+        requireValidMcpServer(server, secrets)
         mcpRegistry.installServer(server)
         secrets.forEach { (name, value) ->
             if (name.isNotBlank() && value.isNotBlank()) {
@@ -63,12 +71,72 @@ class McpCoordinator(
         refreshMcpServers()
     }
 
+    private fun requireValidMcpServer(server: McpServerInfo, secrets: Map<String, String>) {
+        if (server.isRemote) {
+            require(!server.remoteUrl.isNullOrBlank()) { "A remote MCP server needs a URL." }
+            if (server.authType != McpAuthType.NONE) {
+                val credentialName = server.credentialName
+                    ?: defaultRemoteCredentialName(server.authType)
+                require(!secrets[credentialName].isNullOrBlank()) {
+                    "A ${server.authType} remote MCP server needs its credential value."
+                }
+            }
+        } else {
+            require(server.command.isNotBlank()) { "A stdio MCP server needs a command." }
+        }
+    }
+
     fun installMcpTemplate(templateId: String, envOverrides: Map<String, String> = emptyMap(), projectId: String? = host.state().activeProject?.id) {
         runCatching {
+            val template = mcpRegistry.catalogTemplates.find { it.id == templateId }
+                ?: throw IllegalArgumentException("Template with ID '$templateId' not found.")
+            // A template with required secrets must go through
+            // installMcpTemplateWithSecrets; installing it bare would only
+            // fail later at Discover with missing credentials.
+            require(template.requiredEnv.isEmpty()) {
+                "MCP template '$templateId' needs its secrets first: ${template.requiredEnv.joinToString(", ")}"
+            }
             mcpRegistry.installFromTemplate(templateId, envOverrides, projectId)
             refreshMcpServers(projectId)
         }.onFailure { err ->
             host.updateState { it.copy(toastMessage = "Failed to install MCP template: ${err.message}") }
+        }
+    }
+
+    /**
+     * Installs a catalog template whose requiredEnv secrets the user just
+     * entered. Secrets go to the credential store only, never to the
+     * registry JSON (installFromTemplate still refuses secret env
+     * overrides in plaintext). The server is registered first so a failure
+     * there never leaves orphaned secrets behind.
+     */
+    fun installMcpTemplateWithSecrets(templateId: String, secrets: Map<String, String>, projectId: String? = host.state().activeProject?.id) {
+        runCatching {
+            val template = mcpRegistry.catalogTemplates.find { it.id == templateId }
+                ?: throw IllegalArgumentException("Template with ID '$templateId' not found.")
+            val missing = template.requiredEnv.filter { secrets[it].isNullOrBlank() }
+            require(missing.isEmpty()) { "Missing required MCP secrets: ${missing.joinToString(", ")}" }
+            val server = mcpRegistry.installFromTemplate(templateId, emptyMap(), projectId)
+            secrets.forEach { (name, value) ->
+                if (name.isNotBlank() && value.isNotBlank()) {
+                    credentialStore.setCredential(server.id, name, value)
+                }
+            }
+            refreshMcpServers(projectId)
+        }.onFailure { err ->
+            host.updateState { it.copy(toastMessage = "Failed to install MCP template: ${err.message}") }
+        }
+    }
+
+    /**
+     * Explicitly starts a server and returns the honest session outcome:
+     * RUNNING only when the session really is, FAILED with the real error
+     * otherwise. Runs off Main: stdio start does blocking process I/O.
+     */
+    suspend fun startMcpServer(serverId: String, projectId: String? = host.state().activeProject?.id): McpServerStartResult {
+        return withContext(Dispatchers.IO) {
+            runCatching { toolRegistry.startServer(serverId, projectId) }
+                .getOrElse { McpServerStartResult(McpSessionState.FAILED, it.message ?: "MCP server '$serverId' could not be started") }
         }
     }
 

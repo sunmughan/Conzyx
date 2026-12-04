@@ -4,6 +4,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * Credential-store name McpRemoteClient looks up when a remote server has
+ * no explicit [McpServerInfo.credentialName]. Must match the defaults in
+ * McpRemoteClient.authHeaders; the dialog and the coordinator both use this
+ * so the stored name and the looked-up name can never drift apart.
+ */
+internal fun defaultRemoteCredentialName(authType: McpAuthType): String = when (authType) {
+    McpAuthType.BEARER -> "bearer_token"
+    McpAuthType.API_KEY_HEADER -> "api_key"
+    McpAuthType.BASIC -> "basic_auth"
+    McpAuthType.NONE -> ""
+}
+
+/**
  * Transport type for Model Context Protocol communication.
  */
 enum class McpTransportType {

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.CloudDownload
@@ -71,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,15 +86,21 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.mcp.McpAuditEntry
+import com.codeair.mhe.mcp.McpAuthType
 import com.codeair.mhe.mcp.McpCatalogTemplate
 import com.codeair.mhe.mcp.McpPermissionDecision
 import com.codeair.mhe.mcp.McpServerInfo
+import com.codeair.mhe.mcp.McpServerStartResult
+import com.codeair.mhe.mcp.McpSessionState
+import com.codeair.mhe.mcp.McpTransportType
+import com.codeair.mhe.mcp.defaultRemoteCredentialName
 import com.codeair.mhe.runtime.McpToolCallResult
 import com.codeair.mhe.runtime.McpToolDefinition
 import com.codeair.mhe.runtime.SkillInfo
 import com.codeair.mhe.runtime.SkillScanReport
 import com.codeair.mhe.runtime.SkillSearchResult
 import com.codeair.mhe.ui.coordinators.McpToolApproval
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
@@ -133,7 +141,11 @@ fun SkillsScreen(
     mcpAuditLogs: List<McpAuditEntry> = emptyList(),
     mcpBusy: Boolean = false,
     mcpMessage: String? = null,
+    mcpServerStates: Map<String, McpSessionState> = emptyMap(),
+    onStartMcpServer: suspend (McpServerInfo) -> McpServerStartResult =
+        { McpServerStartResult(McpSessionState.FAILED, "MCP start is not connected yet") },
     onInstallMcpTemplate: (String) -> Unit = {},
+    onInstallMcpTemplateWithSecrets: (String, Map<String, String>) -> Unit = { _, _ -> },
     onInstallCustomMcp: (McpServerInfo, Map<String, String>) -> Unit = { _, _ -> },
     onToggleMcpServer: (String, Boolean) -> Unit = { _, _ -> },
     onRemoveMcpServer: (String) -> Unit = {},
@@ -151,6 +163,7 @@ fun SkillsScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var githubUrl by rememberSaveable { mutableStateOf("") }
     var showAddCustomMcpDialog by rememberSaveable { mutableStateOf(false) }
+    var secretTemplate by remember { mutableStateOf<McpCatalogTemplate?>(null) }
     var runDialogServer by remember { mutableStateOf<McpServerInfo?>(null) }
     var runDialogTool by remember { mutableStateOf<McpToolDefinition?>(null) }
 
@@ -317,6 +330,20 @@ fun SkillsScreen(
                                         Text("Scan URL", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
                                 }
+                                OutlinedButton(
+                                    onClick = {
+                                        onImportGitHub(githubUrl)
+                                        githubUrl = ""
+                                    },
+                                    enabled = githubUrl.startsWith("https://github.com/") && !busy && !scanBusy,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                ) {
+                                    Text("Import directly", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedButton(
                                     onClick = { zipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                                     enabled = !busy,
@@ -528,6 +555,8 @@ fun SkillsScreen(
                             server = server,
                             tools = mcpTools.filter { it.serverId == server.id },
                             busy = mcpBusy,
+                            serverState = mcpServerStates[server.id] ?: McpSessionState.IDLE,
+                            onStart = onStartMcpServer,
                             onToggle = { onToggleMcpServer(server.id, it) },
                             onDiscoverTools = { onDiscoverMcpTools(server) },
                             onRemove = { onRemoveMcpServer(server.id) },
@@ -556,7 +585,12 @@ fun SkillsScreen(
                         template = template,
                         isInstalled = isInstalled,
                         busy = mcpBusy,
-                        onInstall = { onInstallMcpTemplate(template.id) }
+                        // Templates with required secrets ask for them first;
+                        // installing bare would only fail later at Discover.
+                        onInstall = {
+                            if (template.requiredEnv.isEmpty()) onInstallMcpTemplate(template.id)
+                            else secretTemplate = template
+                        }
                     )
                 }
 
@@ -623,6 +657,20 @@ fun SkillsScreen(
             onAdd = { customServer, secrets ->
                 onInstallCustomMcp(customServer, secrets)
                 showAddCustomMcpDialog = false
+            }
+        )
+    }
+
+    // Catalog install for templates with required secrets: one field per
+    // secret, asked BEFORE installing. Cancelling installs nothing.
+    val pendingTemplate = secretTemplate
+    if (pendingTemplate != null) {
+        McpTemplateSecretsDialog(
+            template = pendingTemplate,
+            onDismiss = { secretTemplate = null },
+            onConfirm = { secrets ->
+                onInstallMcpTemplateWithSecrets(pendingTemplate.id, secrets)
+                secretTemplate = null
             }
         )
     }
@@ -696,11 +744,27 @@ private fun McpServerCard(
     server: McpServerInfo,
     tools: List<McpToolDefinition>,
     busy: Boolean,
+    serverState: McpSessionState = McpSessionState.IDLE,
+    onStart: suspend (McpServerInfo) -> McpServerStartResult = {
+        McpServerStartResult(McpSessionState.FAILED, "MCP start is not connected yet")
+    },
     onToggle: (Boolean) -> Unit,
     onDiscoverTools: () -> Unit,
     onRemove: () -> Unit,
     onRunTool: (McpToolDefinition) -> Unit = {}
 ) {
+    // Start outcome is local: the button shows Starting while the real
+    // start runs, Running only when the session reports RUNNING, and Failed
+    // with the real error otherwise. Before any tap, the session state
+    // passed in (e.g. RUNNING after Discover) is what is shown.
+    val scope = rememberCoroutineScope()
+    var starting by remember(server.id) { mutableStateOf(false) }
+    var startOutcome by remember(server.id) { mutableStateOf<McpServerStartResult?>(null) }
+    val displayState = when {
+        starting -> McpSessionState.STARTING
+        startOutcome != null -> startOutcome!!.state
+        else -> serverState
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp)
@@ -739,9 +803,35 @@ private fun McpServerCard(
                 )
             }
 
-            Text("Command: ${server.command} ${server.args.joinToString(" ")}", fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (server.isRemote) {
+                Text("Remote (${server.transport}): ${server.remoteUrl ?: ""}", fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text("Command: ${server.command} ${server.args.joinToString(" ")}", fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            starting = true
+                            startOutcome = onStart(server)
+                            starting = false
+                        }
+                    },
+                    enabled = !busy && server.enabled && !starting && displayState != McpSessionState.RUNNING,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    if (starting) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(14.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (starting) "Starting…" else "Start", fontSize = 11.sp)
+                }
+
                 OutlinedButton(
                     onClick = onDiscoverTools,
                     enabled = !busy && server.enabled,
@@ -760,6 +850,17 @@ private fun McpServerCard(
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                 }
+            }
+
+            when (displayState) {
+                McpSessionState.RUNNING -> Text("Running", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = successGreen())
+                McpSessionState.STARTING, McpSessionState.INITIALIZING -> Text("Starting…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                McpSessionState.FAILED -> Text(
+                    "Failed to start" + (startOutcome?.error?.let { ": $it" } ?: ""),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                else -> {}
             }
 
             if (tools.isNotEmpty()) {
@@ -942,6 +1043,64 @@ private fun McpCatalogCard(
 }
 
 /**
+ * Secret entry step for a catalog template with requiredEnv (github,
+ * postgres, brave-search). One field per required secret, shown BEFORE
+ * installing; the values go to the credential store via
+ * onInstallMcpTemplateWithSecrets, never into the registry JSON.
+ * Cancelling dismisses without installing anything.
+ */
+@Composable
+private fun McpTemplateSecretsDialog(
+    template: McpCatalogTemplate,
+    onDismiss: () -> Unit,
+    onConfirm: (Map<String, String>) -> Unit
+) {
+    val values = remember(template.id) {
+        template.requiredEnv.associateWith { mutableStateOf("") }
+    }
+    val complete = template.requiredEnv.all { values[it]?.value?.isNotBlank() == true }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Secrets for ${template.name}", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "This server needs credentials to run. They are stored encrypted in the credential store, never in the server config.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                template.requiredEnv.forEach { name ->
+                    val state = values.getValue(name)
+                    OutlinedTextField(
+                        value = state.value,
+                        onValueChange = { state.value = it },
+                        label = { Text(name, fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(template.requiredEnv.associateWith { values.getValue(it).value }) },
+                enabled = complete
+            ) {
+                Text("Install")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/**
  * Parses a `KEY=VAL, KEY2=VAL2` list into a map. Entries without `=` are
  * ignored; later entries win on duplicate keys. Pure, unit-tested.
  */
@@ -966,7 +1125,12 @@ private fun AddCustomMcpDialog(
     var argsText by remember { mutableStateOf("") }
     var envText by remember { mutableStateOf("") }
     var secretsText by remember { mutableStateOf("") }
+    var remoteUrl by remember { mutableStateOf("") }
+    var transport by remember { mutableStateOf(McpTransportType.STDIO) }
+    var authType by remember { mutableStateOf(McpAuthType.NONE) }
+    var credentialValue by remember { mutableStateOf("") }
     var acknowledged by remember { mutableStateOf(false) }
+    val isRemote = transport != McpTransportType.STDIO
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -998,39 +1162,118 @@ private fun AddCustomMcpDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = { command = it },
-                    label = { Text("Executable Command (e.g. node, python, npx)", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = argsText,
-                    onValueChange = { argsText = it },
-                    label = { Text("Arguments (space-separated)", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = envText,
-                    onValueChange = { envText = it },
-                    label = { Text("Environment (KEY=VAL, comma-separated, non-secret only)", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = secretsText,
-                    onValueChange = { secretsText = it },
-                    label = { Text("Secrets (KEY=VAL, comma-separated, stored encrypted)", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "Secrets are stored encrypted in the credential store, never in the server config. Do not put secrets in Environment above.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text("Transport", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        McpTransportType.STDIO to "Stdio",
+                        McpTransportType.SSE to "SSE",
+                        McpTransportType.STREAMABLE_HTTP to "HTTP",
+                    ).forEach { (option, label) ->
+                        val selected = transport == option
+                        if (selected) {
+                            Button(
+                                onClick = { transport = option },
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(0.dp),
+                            ) { Text(label, fontSize = 11.sp) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { transport = option },
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(0.dp),
+                            ) { Text(label, fontSize = 11.sp) }
+                        }
+                    }
+                }
+                if (isRemote) {
+                    OutlinedTextField(
+                        value = remoteUrl,
+                        onValueChange = { remoteUrl = it },
+                        label = { Text("Server URL (https://…)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Authentication", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(
+                            McpAuthType.NONE to "None",
+                            McpAuthType.BEARER to "Bearer",
+                            McpAuthType.API_KEY_HEADER to "API key",
+                        ).forEach { (option, label) ->
+                            val selected = authType == option
+                            if (selected) {
+                                Button(
+                                    onClick = { authType = option },
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(0.dp),
+                                ) { Text(label, fontSize = 11.sp) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { authType = option },
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(0.dp),
+                                ) { Text(label, fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                    if (authType != McpAuthType.NONE) {
+                        OutlinedTextField(
+                            value = credentialValue,
+                            onValueChange = { credentialValue = it },
+                            label = {
+                                Text(
+                                    if (authType == McpAuthType.BEARER) "Bearer token" else "API key",
+                                    fontSize = 11.sp
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            "Stored encrypted in the credential store, never in the server config.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = command,
+                        onValueChange = { command = it },
+                        label = { Text("Executable Command (e.g. node, python, npx)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = argsText,
+                        onValueChange = { argsText = it },
+                        label = { Text("Arguments (space-separated)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = envText,
+                        onValueChange = { envText = it },
+                        label = { Text("Environment (KEY=VAL, comma-separated, non-secret only)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = secretsText,
+                        onValueChange = { secretsText = it },
+                        label = { Text("Secrets (KEY=VAL, comma-separated, stored encrypted)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "Secrets are stored encrypted in the credential store, never in the server config. Do not put secrets in Environment above.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = acknowledged,
@@ -1050,21 +1293,34 @@ private fun AddCustomMcpDialog(
                     val secretsMap = parseKeyValueList(secretsText)
                     val argsList = argsText.split(" ").map { it.trim() }.filter { it.isNotBlank() }
                     val serverId = id.ifBlank { "custom-" + System.currentTimeMillis() }
+                    // Remote auth credentials go through the credential store
+                    // under the name McpRemoteClient looks up, never into env.
+                    val credentialName = if (isRemote && authType != McpAuthType.NONE) {
+                        defaultRemoteCredentialName(authType)
+                    } else null
                     onAdd(
                         McpServerInfo(
                             id = serverId,
                             name = name.ifBlank { id },
-                            command = command,
-                            args = argsList,
-                            env = envMap,
-                            secretEnvNames = secretsMap.keys.toList(),
+                            command = if (isRemote) "" else command,
+                            args = if (isRemote) emptyList() else argsList,
+                            env = if (isRemote) emptyMap() else envMap,
+                            secretEnvNames = if (isRemote) emptyList() else secretsMap.keys.toList(),
                             enabled = true,
-                            isBuiltIn = false
+                            isBuiltIn = false,
+                            transport = transport,
+                            remoteUrl = remoteUrl.takeIf { it.isNotBlank() && isRemote },
+                            authType = if (isRemote) authType else McpAuthType.NONE,
+                            credentialName = credentialName,
                         ),
-                        secretsMap,
+                        if (credentialName != null) mapOf(credentialName to credentialValue) else secretsMap,
                     )
                 },
-                enabled = command.isNotBlank() && acknowledged
+                enabled = acknowledged && if (isRemote) {
+                    remoteUrl.isNotBlank() && (authType == McpAuthType.NONE || credentialValue.isNotBlank())
+                } else {
+                    command.isNotBlank()
+                }
             ) {
                 Text("Add Server")
             }

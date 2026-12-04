@@ -182,7 +182,7 @@ class SkillManager(
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             check(status in 200..299) { "GitHub request failed with HTTP " + status }
             val items = JSONObject(body).optJSONArray("items") ?: JSONArray()
-            buildList {
+            val candidates = buildList {
                 for (index in 0 until items.length()) {
                     val item = items.getJSONObject(index)
                     val htmlUrl = item.optString("html_url")
@@ -196,9 +196,58 @@ class SkillManager(
                     )
                 }
             }
+            // Only repos that actually contain a SKILL.md are skills; the
+            // rest would only fail later at Scan. A check error (rate limit,
+            // network) throws so the caller fails honestly and keeps the
+            // previous list instead of silently dropping results.
+            return filterSkillSearchResults(candidates, ::hasRootSkillMd)
         } finally {
             connection.disconnect()
         }
+    }
+
+    /**
+     * Checks api.github.com/repos/$ownerRepo/contents/SKILL.md: 200 means the
+     * repo has a root SKILL.md, 404 means it does not. Any other status or
+     * network failure throws. Unauthenticated API as today, so each check
+     * costs one of the 60/hour unauthenticated requests.
+     */
+    internal fun hasRootSkillMd(ownerRepo: String): Boolean {
+        val connection = (URL("https://api.github.com/repos/$ownerRepo/contents/SKILL.md").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Conzyx")
+        }
+        try {
+            val status = connection.responseCode
+            if (status == 404) return false
+            if (status == 403) error("GitHub API rate limit reached while checking for SKILL.md (HTTP 403); try again later.")
+            check(status in 200..299) { "GitHub SKILL.md check failed with HTTP $status" }
+            return true
+        } catch (e: java.io.IOException) {
+            throw java.io.IOException("Could not check GitHub for SKILL.md: ${e.message}", e)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Keeps only search results whose repo has a root SKILL.md, per [hasSkillMd].
+     * A result whose URL cannot be parsed is kept: Scan is the judge for it.
+     * A [hasSkillMd] failure propagates so the search fails honestly.
+     */
+    internal fun filterSkillSearchResults(
+        results: List<SkillSearchResult>,
+        hasSkillMd: (ownerRepo: String) -> Boolean,
+    ): List<SkillSearchResult> = results.filter { result ->
+        val ownerRepo = runCatching {
+            URI(result.repositoryUrl).path.trim('/').removeSuffix(".git")
+        }.getOrNull().orEmpty()
+        // shortcut: only a root SKILL.md is checked; a skill nested in a
+        // subfolder still needs Scan to find it.
+        ownerRepo.isBlank() || ownerRepo.split('/').size < 2 || hasSkillMd(ownerRepo)
     }
 
     fun installFromGitHub(repositoryUrl: String): List<SkillInfo> {
@@ -405,6 +454,8 @@ class SkillManager(
         val installedNow = mutableListOf<SkillInfo>()
         val failures = mutableListOf<String>()
         val sourceLabel = treeUri.toString()
+        // Total cap spans the whole folder import, like one zip archive.
+        val totalBytes = longArrayOf(0L)
         manifests.forEach { manifest ->
             runCatching {
                 val content = resolver.openInputStream(manifest.uri)?.use { it.bufferedReader().readText() }
@@ -418,7 +469,12 @@ class SkillManager(
                 val destination = File(root, safeName)
                 destination.deleteRecursively()
                 destination.mkdirs()
-                copyDocumentTree(skillRoot, destination)
+                try {
+                    copyDocumentTree(skillRoot, destination, totalBytes)
+                } catch (e: Exception) {
+                    destination.deleteRecursively()
+                    throw e
+                }
                 ensurePortableSkillLayout(destination)
                 val info = SkillInfo(
                     name = safeName,
@@ -438,7 +494,7 @@ class SkillManager(
         return installedNow
     }
 
-    private fun copyDocumentTree(source: DocumentFile, target: File) {
+    private fun copyDocumentTree(source: DocumentFile, target: File, totalBytes: LongArray) {
         var copied = 0
         val queue = ArrayDeque<Pair<DocumentFile, File>>()
         queue.add(source to target)
@@ -456,10 +512,31 @@ class SkillManager(
                     queue.add(item to dest)
                 } else {
                     context?.contentResolver?.openInputStream(item.uri)?.use { input ->
-                        dest.outputStream().use { output -> input.copyTo(output) }
+                        dest.outputStream().use { output -> copyCappedSkillFile(input, output, name, totalBytes) }
                     } ?: error("Could not read $name.")
                 }
             }
+        }
+    }
+
+    /**
+     * Copies one folder-import file under the same caps as the zip path:
+     * 50 MB per file, 500 MB total across the folder import. Throws naming
+     * the limit. Test seam: pure stream copy, no Android file access.
+     */
+    internal fun copyCappedSkillFile(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        fileName: String,
+        totalBytes: LongArray,
+    ) {
+        val copied = copyStreamWithCap(
+            input, output, MAX_SKILL_FILE_BYTES,
+            "Skill file '$fileName' exceeds the 50 MB safety limit."
+        )
+        totalBytes[0] += copied
+        require(totalBytes[0] <= MAX_SKILL_EXTRACTED_BYTES) {
+            "Skill folder exceeds the 500 MB total safety limit."
         }
     }
 
@@ -569,7 +646,7 @@ class SkillManager(
         }
     }
 
-    private fun copyStreamWithCap(input: java.io.InputStream, output: java.io.OutputStream, capBytes: Long, message: String) {
+    private fun copyStreamWithCap(input: java.io.InputStream, output: java.io.OutputStream, capBytes: Long, message: String): Long {
         val buffer = ByteArray(128 * 1024)
         var copied = 0L
         while (true) {
@@ -579,6 +656,7 @@ class SkillManager(
             require(copied <= capBytes) { message }
             output.write(buffer, 0, count)
         }
+        return copied
     }
 
     private fun downloadSkillArchive(url: String, destination: File) {
