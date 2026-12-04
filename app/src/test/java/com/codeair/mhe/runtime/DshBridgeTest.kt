@@ -324,7 +324,7 @@ class AgentProviderPresetTest {
         assertFalse(ProviderKind.CUSTOM in providersForAgent(AgentKind.CODEX))
         assertEquals("OPENAI", ProviderKind.OPENAI.name)
         assertEquals("https://api.openai.com/v1", ProviderKind.OPENAI.defaultBaseUrl)
-        assertEquals("gpt-5-codex", ProviderKind.OPENAI.defaultModel)
+        assertEquals("gpt-6.2-sol", ProviderKind.OPENAI.defaultModel)
     }
 
     @Test

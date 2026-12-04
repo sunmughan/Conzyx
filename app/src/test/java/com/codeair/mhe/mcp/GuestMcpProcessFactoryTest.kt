@@ -58,7 +58,7 @@ class GuestMcpProcessFactoryTest {
         var guestCommand: List<String>? = null
         var env: Map<String, String>? = null
         var workingDir: File? = null
-        var outputFile: File? = null
+        @Volatile var outputFile: File? = null
         override fun spawn(
             guestCommand: List<String>,
             env: Map<String, String>,
@@ -159,9 +159,12 @@ class GuestMcpProcessFactoryTest {
                     val req = runCatching { JSONObject(written) }.getOrNull() ?: continue
                     if (req.isNull("id")) continue
                     val reply = responders[req.optString("method")]?.invoke(req) ?: continue
-                    synchronized(outputFile) {
-                        outputFile.appendText("proot: diagnostic noise\n")
-                        outputFile.appendText(reply + "\n")
+                    // The managed process polls the factory's own capture
+                    // file (mcp-server-<nano>.log), not this test's out.log.
+                    val target = spawner.outputFile ?: outputFile
+                    synchronized(target) {
+                        target.appendText("proot: diagnostic noise\n")
+                        target.appendText(reply + "\n")
                     }
                 }
                 Thread.sleep(10)

@@ -46,12 +46,16 @@ interface McpProcessFactory {
 private const val STDERR_RING_CAPACITY = 200
 
 /**
- * One shell word, single-quoted. The server [command] itself is a shell
- * fragment by design (catalog templates store "npx -y <package>"), so it is
- * passed through verbatim; only the separate [args] tokens are quoted.
+ * One shell word, single-quoted only when it contains a character outside
+ * the safe set (Python shlex.quote behaviour). The server [command] itself
+ * is a shell fragment by design (catalog templates store "npx -y <package>"),
+ * so it is passed through verbatim; only the separate [args] tokens are quoted.
  */
-internal fun shellQuote(value: String): String =
-    "'" + value.replace("'", "'\\''") + "'"
+internal fun shellQuote(value: String): String {
+    if (value.isEmpty()) return "''"
+    if (value.all { it.isLetterOrDigit() || it in "@%+=:,./-" }) return value
+    return "'" + value.replace("'", "'\\''") + "'"
+}
 
 /** Builds the `bash -lc` string for one stdio server: command fragment plus quoted args. */
 internal fun guestShellCommand(command: String, args: List<String>): String =
