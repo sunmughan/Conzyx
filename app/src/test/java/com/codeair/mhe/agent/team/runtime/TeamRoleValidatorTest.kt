@@ -4,7 +4,7 @@ import com.codeair.mhe.agent.team.model.ReviewVerdict
 import com.codeair.mhe.agent.team.model.TeamRole
 import com.codeair.mhe.agent.team.model.TeamTask
 import com.codeair.mhe.agent.team.model.TeamTaskPriority
-import com.codeair.mhe.factory.build.CommandResult
+import com.codeair.mhe.runtime.CommandResult
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

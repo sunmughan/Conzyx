@@ -227,7 +227,7 @@ class FileOperationsController {
     }
 
     /**
-     * Scaffolds starter project files for a selected template (Phase 9 - App Factory).
+     * Scaffolds starter project files for a selected template.
      */
     fun scaffoldTemplate(workspaceRoot: File, template: ProjectTemplate): Result<Unit> = runCatching {
         if (template == ProjectTemplate.NONE) return@runCatching
@@ -289,7 +289,7 @@ class MainActivity : ComponentActivity() {
                     """{
   "name": "my-api",
   "version": "1.0.0",
-  "description": "Scaffolded with Conzyx App Factory",
+  "description": "Scaffolded with Conzyx",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
@@ -385,7 +385,7 @@ export default function App() {
   return (
     <div style={{ fontFamily: 'system-ui, sans-serif', padding: 32, textAlign: 'center' }}>
       <h1>⚡ React Web App</h1>
-      <p>Scaffolded on Android with Conzyx App Factory.</p>
+      <p>Scaffolded on Android with Conzyx.</p>
     </div>
   );
 }
@@ -423,7 +423,7 @@ pydantic>=2.7.0
                 SafeFileOps.atomicWriteText(
                     pubspec,
                     """name: mobile_harness_flutter
-description: A new Flutter project scaffolded by Conzyx App Factory.
+description: A new Flutter project scaffolded by Conzyx.
 version: 1.0.0+1
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -462,7 +462,7 @@ class MyApp extends StatelessWidget {
       home: Scaffold(
         appBar: AppBar(title: const Text('Conzyx Flutter')),
         body: const Center(
-          child: Text('Scaffolded with Conzyx App Factory!'),
+          child: Text('Scaffolded with Conzyx!'),
         ),
       ),
     );
@@ -502,7 +502,7 @@ export default function App() {
   return (
     <View style={styles.container}>
       <Text style={styles.title}>Conzyx React Native</Text>
-      <Text>Scaffolded on Android with Conzyx App Factory.</Text>
+      <Text>Scaffolded on Android with Conzyx.</Text>
       <StatusBar style="auto" />
     </View>
   );

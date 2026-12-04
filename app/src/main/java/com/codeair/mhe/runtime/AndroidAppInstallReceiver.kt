@@ -28,8 +28,8 @@ class AndroidAppInstallReceiver : BroadcastReceiver() {
         if (packageName == context.packageName) {
             // Our own update installed: the downloaded APK served its
             // purpose — drop it instead of keeping it in filesDir forever.
-            // (Factory-built APKs install other package names and live
-            // outside the updates dir, so they are untouched.)
+            // (APKs for other package names live outside the updates dir,
+            // so they are untouched.)
             clearDownloadedUpdateApks(File(context.filesDir, "updates"))
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

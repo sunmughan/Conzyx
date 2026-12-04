@@ -135,8 +135,7 @@ class ProviderApiClient {
     /**
      * One-shot text completion against the configured provider (system +
      * user prompt in, model text out) — the non-agent counterpart of the
-     * chat bridges, for features like App Factory blueprint synthesis that
-     * need a single structured answer. Throws IllegalStateException with a
+     * chat bridges, for features that need a single structured answer. Throws IllegalStateException with a
      * user-readable reason on any failure; never fabricates a reply.
      */
     suspend fun complete(

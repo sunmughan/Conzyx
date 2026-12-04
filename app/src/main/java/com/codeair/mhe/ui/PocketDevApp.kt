@@ -348,14 +348,14 @@ fun PocketDevApp(
     // Milestone 1: overlay navigation separated into PocketDevNavigator.
     val navigator = remember { com.codeair.mhe.ui.navigation.PocketDevNavigator() }
     // Root tab, hoisted here (not inside RootScreenHost) so an overlay
-    // such as App Factory can navigate to a tab — e.g. provider setup
+    // can navigate to a tab — e.g. provider setup
     // on the Agent tab when no AI provider is configured.
     var rootScreen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
     // GitHub Studio opened from Settings: Settings lives in RootScreenHost
     // and the workspace Studio overlay lives in WorkspaceScreen, and the
     // two never compose together — so this flag is hoisted to PocketDevApp,
     // which owns both, and the Studio renders below as a top-level overlay
-    // (same pattern as the App Factory / Team Studio overlays).
+    // (same pattern as the Team Studio overlay).
     var showGitHubStudioFromSettings by rememberSaveable { mutableStateOf(false) }
     val appPreferences = remember { AppPreferences(context) }
     // One-time per-studio onboarding: first open of a studio shows its
@@ -363,13 +363,11 @@ fun PocketDevApp(
     var pendingStudioOnboarding by remember { mutableStateOf<OverlayScreen?>(null) }
     val openStudio: (OverlayScreen) -> Unit = { studio ->
         val seen = when (studio) {
-            OverlayScreen.APP_FACTORY -> appPreferences.appFactoryOnboardingSeen
             OverlayScreen.TEAM_STUDIO -> appPreferences.teamStudioOnboardingSeen
             else -> true
         }
         if (seen) {
             when (studio) {
-                OverlayScreen.APP_FACTORY -> navigator.openAppFactory()
                 OverlayScreen.TEAM_STUDIO -> navigator.openTeamStudio()
                 else -> Unit
             }
@@ -379,7 +377,6 @@ fun PocketDevApp(
     }
     val markStudioOnboardingSeen: (OverlayScreen) -> Unit = { studio ->
         when (studio) {
-            OverlayScreen.APP_FACTORY -> appPreferences.appFactoryOnboardingSeen = true
             OverlayScreen.TEAM_STUDIO -> appPreferences.teamStudioOnboardingSeen = true
             else -> Unit
         }
@@ -414,49 +411,6 @@ fun PocketDevApp(
             onContinueAsGuest = {
                 guestDismissedAuth = true
                 showAuthModal = false
-            },
-        )
-        return
-    }
-
-    if (navigator.showAppFactoryScreen) {
-        BackHandler(onBack = { navigator.closeOverlay() })
-        com.codeair.mhe.factory.ui.AppFactoryScreen(
-            currentBlueprint = state.appFactoryBlueprint,
-            isGeneratingBlueprint = state.appFactoryGeneratingBlueprint,
-            isScaffolding = state.appFactoryScaffolding,
-            scaffoldedFiles = state.appFactoryScaffoldFiles,
-            isBuilding = state.appFactoryBuilding,
-            buildResult = state.appFactoryBuildResult,
-            buildLogs = state.appFactoryLogs,
-            keystoreConfig = state.appFactoryKeystoreConfig,
-            storeListingBundle = state.appFactoryStoreBundle,
-            statusMessage = state.appFactoryMessage,
-            onBack = { navigator.closeOverlay() },
-            onGenerateBlueprint = { prompt, fw, mode, arch ->
-                viewModel.generateAppFactoryBlueprint(prompt, fw, mode, arch)
-            },
-            onScaffoldProject = { backendHost ->
-                viewModel.scaffoldAppFactoryProject(backendHost = backendHost)
-            },
-            onRunBuild = { art, mode ->
-                viewModel.buildAppFactoryApp(art, mode)
-            },
-            onInstallApk = { apk ->
-                viewModel.installBuiltApk(apk)
-            },
-            onGenerateKeystore = { alias, pass ->
-                viewModel.generateReleaseKeystore(alias = alias, pass = pass)
-            },
-            onBumpVersion = { type ->
-                viewModel.bumpAppVersion(bumpType = type)
-            },
-            onPreparePlayStore = { contactEmail, privacyPolicyUrl ->
-                viewModel.preparePlayStoreListing(contactEmail = contactEmail, privacyPolicyUrl = privacyPolicyUrl)
-            },
-            onOpenProviderSetup = {
-                navigator.closeOverlay()
-                rootScreen = RootScreen.AGENT
             },
         )
         return
@@ -673,7 +627,6 @@ fun PocketDevApp(
             onScanPorts = viewModel::scanActiveLocalhostPorts,
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
             viewModel = viewModel,
-            onOpenAppFactory = { openStudio(OverlayScreen.APP_FACTORY) },
             onOpenTeamStudio = { openStudio(OverlayScreen.TEAM_STUDIO) },
         )
         else -> RootScreenHost(
@@ -684,7 +637,6 @@ fun PocketDevApp(
             projectsListState = projectsListState,
             authViewModel = authViewModel,
             onNavigateToAuth = { showAuthModal = true },
-            onOpenAppFactory = { openStudio(OverlayScreen.APP_FACTORY) },
             onOpenTeamStudio = { openStudio(OverlayScreen.TEAM_STUDIO) },
             onOpenDiagnostics = { navigator.openDiagnostics() },
             onOpenAllProjects = { navigator.openAllProjects() },
@@ -2537,7 +2489,6 @@ private fun RootScreenHost(
     projectsListState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
     authViewModel: AuthViewModel? = null,
     onNavigateToAuth: () -> Unit = {},
-    onOpenAppFactory: () -> Unit = {},
     onOpenTeamStudio: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
@@ -2626,7 +2577,6 @@ private fun RootScreenHost(
                     onToggleTheme = viewModel::toggleTheme,
                     onInstallUpdate = viewModel::installAppUpdate,
                     onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
-                    onOpenAppFactory = onOpenAppFactory,
                     onOpenTeamStudio = onOpenTeamStudio,
                     onOpenAllProjects = onOpenAllProjects,
                 )
@@ -3821,14 +3771,6 @@ private fun StudioOnboardingDialog(
     onExit: () -> Unit,
 ) {
     val pages = when (studio) {
-        OverlayScreen.APP_FACTORY -> listOf(
-            "App Factory" to "App Factory turns one idea into a Play Store-ready app: blueprint, code, build, signing, and listing, all from your phone.",
-            "Blueprint" to "Describe your app idea. AI turns it into a blueprint: features, screens, and data model.",
-            "Code & DB" to "AI writes the app code and builds the SQLite database from your blueprint.",
-            "Build & CI" to "Build a real APK on your device, or with CI when you need more power.",
-            "Signing & Version" to "Sign your APK with your keystore and manage the version code and version name.",
-            "Play Store" to "Fill in your Play listing and ship the release to the Play Store.",
-        )
         OverlayScreen.TEAM_STUDIO -> listOf(
             "Multi-Agent Studio" to "A team of up to 10 AI engineering agents works on one goal together. Every tab below shows one part of how the team works.",
             "Roster" to "Your team: 10 specialized agent roles. See who is on the team and what each one does.",
@@ -3889,7 +3831,6 @@ private fun StudioOnboardingDialog(
 
 @Composable
 private fun StudioCardsSection(
-    onOpenAppFactory: () -> Unit,
     onOpenTeamStudio: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3903,48 +3844,6 @@ private fun StudioCardsSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(112.dp)
-                    .clickable { onOpenAppFactory() },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.PhoneAndroid,
-                                contentDescription = "App Factory",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "App Factory",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
             Surface(
                 modifier = Modifier
                     .weight(1f)
@@ -4016,7 +3915,6 @@ private fun ProjectsScreen(
     onToggleTheme: () -> Unit,
     onInstallUpdate: () -> Unit,
     onCancelUpdateDownload: () -> Unit = {},
-    onOpenAppFactory: () -> Unit = {},
     onOpenTeamStudio: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
 ) {
@@ -4344,7 +4242,6 @@ private fun ProjectsScreen(
             }
             item {
                 StudioCardsSection(
-                    onOpenAppFactory = onOpenAppFactory,
                     onOpenTeamStudio = onOpenTeamStudio,
                 )
             }
@@ -5122,7 +5019,6 @@ private fun WorkspaceScreen(
     onScanPorts: ((List<Int>) -> Unit) -> Unit = {},
     onAttachVisualInspection: (String, String) -> Unit = { _, _ -> },
     viewModel: MainViewModel? = null,
-    onOpenAppFactory: () -> Unit = {},
     onOpenTeamStudio: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -5382,7 +5278,6 @@ private fun WorkspaceScreen(
                     WorkspaceCommand.PREVIEW -> selectedTab = WorkspaceTab.PREVIEW
                     WorkspaceCommand.REFRESH_FILES -> onRefreshFiles()
                     WorkspaceCommand.BIND_FOLDER -> bindFolderLauncher.launch(null)
-                    WorkspaceCommand.APP_FACTORY -> onOpenAppFactory()
                     WorkspaceCommand.MULTI_AGENT_TEAM -> onOpenTeamStudio()
                 }
             },
@@ -5880,7 +5775,6 @@ private enum class WorkspaceCommand(val title: String, val keywords: String) {
     PREVIEW("Open Preview", "preview browser localhost"),
     REFRESH_FILES("Refresh Project Files", "refresh files reload"),
     BIND_FOLDER("Bind Folder from Device", "open folder bind directory storage import external"),
-    APP_FACTORY("Android App Factory", "app factory blueprint scaffold build create generator"),
     MULTI_AGENT_TEAM("Multi-Agent Engineering Team", "agent team manager architect qa devops multi-agent studio"),
 }
 

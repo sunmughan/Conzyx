@@ -33,7 +33,7 @@ import com.codeair.mhe.data.ApiKeyInfo
 import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.core.result.OperationResult
 import com.codeair.mhe.core.result.OperationStatus
-import com.codeair.mhe.factory.build.TestResultParser
+import com.codeair.mhe.runtime.TestResultParser
 import com.codeair.mhe.session.SelfHealingLoop
 import com.codeair.mhe.model.ActivityItem
 import com.codeair.mhe.model.AgentKind
@@ -427,16 +427,6 @@ data class AppUiState(
     val mcpRunResult: com.codeair.mhe.runtime.McpToolCallResult? = null,
     val mcpRunTarget: String? = null,
     val mcpRunRunning: Boolean = false,
-    val appFactoryBlueprint: com.codeair.mhe.factory.model.AppBlueprint? = null,
-    val appFactoryGeneratingBlueprint: Boolean = false,
-    val appFactoryScaffolding: Boolean = false,
-    val appFactoryScaffoldFiles: List<java.io.File> = emptyList(),
-    val appFactoryBuilding: Boolean = false,
-    val appFactoryBuildResult: com.codeair.mhe.factory.model.BuildResult? = null,
-    val appFactoryLogs: List<String> = emptyList(),
-    val appFactoryKeystoreConfig: com.codeair.mhe.factory.model.KeystoreConfig? = null,
-    val appFactoryStoreBundle: com.codeair.mhe.factory.model.StoreListingBundle? = null,
-    val appFactoryMessage: String? = null,
     val gitStatusInfo: com.codeair.mhe.git.model.GitStatusInfo = com.codeair.mhe.git.model.GitStatusInfo(),
     val gitBranches: List<com.codeair.mhe.git.model.GitBranchInfo> = emptyList(),
     val gitCommits: List<com.codeair.mhe.git.model.GitCommitInfo> = emptyList(),
@@ -1355,15 +1345,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             skillManager = skillManager,
             installer = installer,
             preferences = preferences,
-        )
-    private val appFactoryCoordinator =
-        com.codeair.mhe.ui.coordinators.AppFactoryCoordinator(
-            host = coordinatorHost,
-            workspaceRootFor = { project -> projectWorkspaceRoot(project) },
-            refreshProjectFiles = { refreshProjectFiles() },
-            buildSessionFactory =
-                com.codeair.mhe.factory.build.RuntimeGuestBuildSessionFactory(installer),
-            safetyGateway = safetyGateway,
         )
     private val gitCoordinator =
         com.codeair.mhe.ui.coordinators.GitCoordinator(
@@ -6429,46 +6410,6 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
 
     fun attachVisualInspectionToAgent(url: String, note: String = "") =
         visualCoordinator.attachVisualInspectionToAgent(url, note)
-    // ---- Milestone 1: App Factory domain moved to AppFactoryCoordinator. ----
-    fun generateAppFactoryBlueprint(
-        prompt: String,
-        framework: com.codeair.mhe.factory.model.AppFramework = com.codeair.mhe.factory.model.AppFramework.ANDROID_COMPOSE,
-        buildMode: com.codeair.mhe.factory.model.BuildMode = com.codeair.mhe.factory.model.BuildMode.ON_DEVICE,
-        archetype: com.codeair.mhe.factory.blueprint.AppFactoryBlueprintEngine.Archetype? = null,
-    ) = appFactoryCoordinator.generateAppFactoryBlueprint(prompt, framework, buildMode, archetype)
-
-    fun scaffoldAppFactoryProject(
-        targetDirectory: File? = null,
-        blueprint: com.codeair.mhe.factory.model.AppBlueprint? = _state.value.appFactoryBlueprint,
-        backendHost: String = "",
-    ) = appFactoryCoordinator.scaffoldAppFactoryProject(targetDirectory, blueprint, backendHost)
-
-    fun buildAppFactoryApp(
-        artifactType: com.codeair.mhe.factory.model.BuildArtifactType = com.codeair.mhe.factory.model.BuildArtifactType.APK_DEBUG,
-        buildMode: com.codeair.mhe.factory.model.BuildMode = com.codeair.mhe.factory.model.BuildMode.ON_DEVICE,
-        targetDirectory: File? = null
-    ) = appFactoryCoordinator.buildAppFactoryApp(artifactType, buildMode, targetDirectory)
-
-    fun installBuiltApk(apkFile: File) =
-        appFactoryCoordinator.installBuiltApk(apkFile)
-
-    fun generateReleaseKeystore(
-        targetDirectory: File? = null,
-        alias: String = "releaseKey",
-        pass: String
-    ) = appFactoryCoordinator.generateReleaseKeystore(targetDirectory, alias, pass)
-
-    fun bumpAppVersion(
-        targetDirectory: File? = null,
-        bumpType: com.codeair.mhe.factory.model.VersionBumpType = com.codeair.mhe.factory.model.VersionBumpType.PATCH
-    ) = appFactoryCoordinator.bumpAppVersion(targetDirectory, bumpType)
-
-    fun preparePlayStoreListing(
-        targetDirectory: File? = null,
-        blueprint: com.codeair.mhe.factory.model.AppBlueprint? = _state.value.appFactoryBlueprint,
-        contactEmail: String = "",
-        privacyPolicyUrl: String = "",
-    ) = appFactoryCoordinator.preparePlayStoreListing(targetDirectory, blueprint, contactEmail, privacyPolicyUrl)
     // ---- Milestone 1: Git Studio moved to GitCoordinator. ----
     fun refreshGitStudio(targetDirectory: File? = null) =
         gitCoordinator.refreshGitStudio(targetDirectory)

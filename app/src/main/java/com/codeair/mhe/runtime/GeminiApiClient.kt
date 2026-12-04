@@ -122,7 +122,7 @@ class GeminiApiClient {
     /**
      * One-shot, non-streaming text completion (system + user prompt in,
      * model text out). Used by features that need a single structured answer
-     * rather than an agent session — e.g. App Factory blueprint synthesis.
+     * rather than an agent session.
      * Throws with the same honest error text as the streaming path.
      */
     suspend fun generateText(
