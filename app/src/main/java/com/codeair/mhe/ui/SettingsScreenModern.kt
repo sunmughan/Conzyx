@@ -120,17 +120,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.BuildConfig
-import com.codeair.mhe.data.ApiKeyInfo
 import com.codeair.mhe.model.AgentKind
 import com.codeair.mhe.model.DEEPSEEK_HARNESS_PROVIDERS
 import com.codeair.mhe.model.DSH_PROTOCOL_PROVIDERS
 import com.codeair.mhe.model.DevStack
-import com.codeair.mhe.model.ProviderKind
-import com.codeair.mhe.model.ProviderProfile
 import com.codeair.mhe.model.providersForAgent
-import com.codeair.mhe.network.ConnectionValidation
-import com.codeair.mhe.network.DiscoveredModel
-import com.codeair.mhe.network.ModelDiscoveryResult
 import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.runtime.AntigravityAuthStatus
 import com.codeair.mhe.runtime.EnvironmentComponentState
@@ -159,23 +153,14 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, UPDATE_CHANNEL, PERMISSIONS, NOTIFICATIONS }
+private enum class SettingsSection { ACCOUNT, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, NOTIFICATIONS }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: AppUiState,
-    onSaveProvider: (ProviderProfile, String) -> Unit,
-    onDiscoverModels: suspend (ProviderProfile, String) -> ModelDiscoveryResult,
-    onValidateProvider: suspend (ProviderProfile, String, List<DiscoveredModel>) -> ConnectionValidation,
     onSetThemeMode: (AppThemeMode) -> Unit,
-    onPing: () -> Unit,
     onClearTerminal: () -> Unit,
-    getSavedApiKey: (ProviderKind) -> String,
-    getSavedApiKeys: (ProviderKind) -> List<ApiKeyInfo>,
-    onAddApiKey: (ProviderKind, String, String) -> List<ApiKeyInfo>,
-    onActivateApiKey: (ProviderKind, String) -> List<ApiKeyInfo>,
-    onRemoveApiKey: (ProviderKind, String) -> List<ApiKeyInfo>,
     onInstallDevStack: (DevStack) -> Unit = {},
     onUpdateDevStack: (DevStack) -> Unit = {},
     onRemoveDevStack: (DevStack) -> Unit = {},
