@@ -455,8 +455,11 @@ fun PreviewTab(
 
     // Meta Automation login flow: open the requested URL once in the active
     // tab. No-op while the agent drives the tab (navigateTo guards that).
-    LaunchedEffect(openUrlRequest) {
-        if (!openUrlRequest.isNullOrBlank()) {
+    // The request is consumed only after a navigation actually happened:
+    // consuming it on the refused path would lose the login URL. Keyed on
+    // agentDrive too, so taking over the tab re-runs the pending request.
+    LaunchedEffect(openUrlRequest, agentDrive) {
+        if (!openUrlRequest.isNullOrBlank() && agentDrive == null) {
             navigateTo(openUrlRequest!!)
             onOpenUrlRequestConsumed()
         }

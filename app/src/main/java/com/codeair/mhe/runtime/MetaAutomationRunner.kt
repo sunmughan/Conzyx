@@ -1,8 +1,12 @@
 package com.codeair.mhe.runtime
 
 import com.codeair.mhe.browser.bridgePortForProject
+import com.codeair.mhe.browser.refreshWebViewTargetFile
+import com.codeair.mhe.browser.sanitizeProjectKey
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 
 /**
@@ -32,30 +36,62 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
     private fun guestDir(): File? =
         installer.installedRuntimeOrNull()?.rootfs?.let { File(it, "root/meta-automation") }
 
-    fun isInstalled(): Boolean =
-        guestDir()?.resolve("package.json")?.isFile == true
+    /**
+     * A clone whose npm install failed still leaves package.json behind,
+     * so that alone cannot mean installed: the entry script and the
+     * installed dependencies must be there too, or the wizard would be
+     * offered for a broken install.
+     */
+    fun isInstalled(): Boolean {
+        val dir = guestDir() ?: return false
+        return dir.resolve("package.json").isFile &&
+            dir.resolve("threads-agent.js").isFile &&
+            dir.resolve("node_modules").isDirectory
+    }
 
     fun isConfigured(): Boolean =
         guestDir()?.resolve("private/user-profile.json")?.isFile == true
 
     /**
+     * execGuest throws on timeout (withTimeout) instead of returning a
+     * Result, so every guest call goes through here: a timeout or spawn
+     * failure becomes a failed Result with the step named, never a throw
+     * out of the ViewModel call. Genuine coroutine cancellation still
+     * propagates.
+     */
+    private suspend fun safeExec(label: String, command: String, timeoutMs: Long): Result<GuestCommandResult> {
+        return try {
+            Result.success(installer.execGuest(command, timeoutMs = timeoutMs))
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("$label timed out after ${timeoutMs}ms", e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("$label failed: ${e.message}", e))
+        }
+    }
+
+    /**
      * Clones the repo (or fast-forward pulls an existing clone) and installs
      * only the runtime dependencies. Zero taps beyond the dialog: no
-     * version bump, no release, guest only.
+     * version bump, no release, guest only. A missing core runtime is
+     * reported by execGuest (exit -1) and lands here as a failure.
      */
     suspend fun install(): Result<Unit> {
-        val clone = installer.execGuest(
+        val clone = safeExec(
+            "Clone",
             "if [ -d $GUEST_DIR/.git ]; then git -C $GUEST_DIR pull --ff-only; " +
                 "else git clone -b $BRANCH $REPO_URL $GUEST_DIR; fi",
             timeoutMs = 300_000L,
-        )
+        ).getOrElse { return Result.failure(it) }
         if (clone.exitCode != 0) {
             return Result.failure(IllegalStateException("Clone failed: ${clone.output.takeLast(500)}"))
         }
-        val deps = installer.execGuest(
+        val deps = safeExec(
+            "npm install",
             "cd $GUEST_DIR && npm ci --omit=dev || npm install --omit=dev",
             timeoutMs = 600_000L,
-        )
+        ).getOrElse { return Result.failure(it) }
         if (deps.exitCode != 0) {
             return Result.failure(IllegalStateException("npm install failed: ${deps.output.takeLast(500)}"))
         }
@@ -76,10 +112,11 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
             val privateDir = File(dir, "private").apply { mkdirs() }
             File(privateDir, "conzyx-onboard-answers.json")
                 .writeText(config.buildOnboardAnswersJson(bridgeUrl))
-            val onboard = installer.execGuest(
+            val onboard = safeExec(
+                "Onboard",
                 "cd $GUEST_DIR && node threads-agent.js onboard --answers private/conzyx-onboard-answers.json",
                 timeoutMs = 300_000L,
-            )
+            ).getOrElse { return@withContext Result.failure(it) }
             if (onboard.exitCode != 0) {
                 return@withContext Result.failure(
                     IllegalStateException("Onboard failed: ${onboard.output.takeLast(500)}"),
@@ -89,10 +126,11 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
             if (config.autopilotMode == MetaAutomationMode.JOB) {
                 File(privateDir, "conzyx-job-answers.json")
                     .writeText(config.buildJobAnswersJson())
-                val setup = installer.execGuest(
+                val setup = safeExec(
+                    "Job setup",
                     "cd $GUEST_DIR && node scripts/setup-job-engine.js --answers private/conzyx-job-answers.json",
                     timeoutMs = 300_000L,
-                )
+                ).getOrElse { return@withContext Result.failure(it) }
                 if (setup.exitCode != 0) {
                     return@withContext Result.failure(
                         IllegalStateException("Job setup failed: ${setup.output.takeLast(500)}"),
@@ -117,32 +155,35 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
             append("THREADS_CDP_URL=$bridgeUrl ")
             append("JOB_BROWSER_CDP_URL=$bridgeUrl JOB_SKIP_TAB_PURGE=1 ")
         }
-        val result = installer.execGuest(
+        val result = safeExec(
+            "Start",
             "cd $GUEST_DIR && $env node scripts/desktop-runner.js --mode=$mode",
             timeoutMs = 180_000L,
-        )
+        ).getOrElse { return Result.failure(it) }
         return if (result.exitCode == 0) Result.success(Unit)
         else Result.failure(IllegalStateException("Start failed: ${result.output.takeLast(500)}"))
     }
 
     /** Stops both workers (SIGTERM then SIGKILL, PID files). */
     suspend fun stop(): Result<Unit> {
-        val result = installer.execGuest(
+        val result = safeExec(
+            "Stop",
             "cd $GUEST_DIR && node scripts/desktop-runner.js stop",
             timeoutMs = 120_000L,
-        )
+        ).getOrElse { return Result.failure(it) }
         return if (result.exitCode == 0) Result.success(Unit)
         else Result.failure(IllegalStateException("Stop failed: ${result.output.takeLast(500)}"))
     }
 
     /** Worker liveness from the PID files (kill -0, no parsing of prose). */
     suspend fun status(): MetaAutomationStatus {
-        val result = installer.execGuest(
+        val result = safeExec(
+            "Status",
             "for f in threads-agent job-agent; do p=$GUEST_DIR/\$f.pid; " +
                 "if [ -f \$p ] && kill -0 \$(cat \$p) 2>/dev/null; then echo \"\$f:running:\$(cat \$p)\"; " +
                 "else echo \"\$f:stopped\"; fi; done",
             timeoutMs = 60_000L,
-        )
+        ).getOrNull() ?: return MetaAutomationStatus()
         return parseMetaAutomationStatus(result.output)
     }
 
@@ -151,11 +192,67 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
      * visible-tab bridge session is authenticated on Threads.
      */
     suspend fun socialAuth(): AuthResult {
-        val result = installer.execGuest(
+        val result = safeExec(
+            "Threads auth check",
             "cd $GUEST_DIR && node threads-agent.js auth threads",
             timeoutMs = 120_000L,
-        )
+        ).getOrElse { return AuthResult(false, it.message ?: "Threads auth check failed") }
         return AuthResult(result.exitCode == 0, result.output)
+    }
+
+    /**
+     * Facebook auth report only; never logs in. The upstream script
+     * already supports it (`threads-agent.js auth facebook`, exit 0 when
+     * the bridge session is authenticated), same as the Threads check.
+     */
+    suspend fun facebookAuth(): AuthResult {
+        val result = safeExec(
+            "Facebook auth check",
+            "cd $GUEST_DIR && node threads-agent.js auth facebook",
+            timeoutMs = 120_000L,
+        ).getOrElse { return AuthResult(false, it.message ?: "Facebook auth check failed") }
+        return AuthResult(result.exitCode == 0, result.output)
+    }
+
+    /**
+     * LinkedIn auth report only; never logs in. The upstream script
+     * already supports it (`threads-agent.js auth linkedin`, exit 0 when
+     * the bridge session is authenticated), same as the Threads check.
+     */
+    suspend fun linkedinAuth(): AuthResult {
+        val result = safeExec(
+            "LinkedIn auth check",
+            "cd $GUEST_DIR && node threads-agent.js auth linkedin",
+            timeoutMs = 120_000L,
+        ).getOrElse { return AuthResult(false, it.message ?: "LinkedIn auth check failed") }
+        return AuthResult(result.exitCode == 0, result.output)
+    }
+
+    /**
+     * Attaches the visible browser tab bridge before any worker starts,
+     * the same `pocket-browser attach` chat agents use: it refreshes the
+     * discovery file from the live WebView, starts the bridge on this
+     * project's port and verifies the tab over CDP. A failure names the
+     * real cause (no tab open, discovery stale, bridge dead) and the
+     * caller must not start.
+     */
+    suspend fun ensureBridge(projectSlug: String?): Result<Unit> {
+        val rootfs = installer.installedRuntimeOrNull()?.rootfs
+            ?: return Result.failure(IllegalStateException("Core runtime is not installed"))
+        // Best effort: refresh discovery so attach finds the live tab.
+        // If this finds nothing, attach below reports the real reason.
+        withContext(Dispatchers.IO) {
+            runCatching { refreshWebViewTargetFile(File(rootfs, "tmp"), null, projectSlug) }
+        }
+        val key = sanitizeProjectKey(projectSlug)
+        val projectArg = if (key.isBlank()) "" else " --project $key"
+        val result = safeExec(
+            "Bridge attach",
+            "cd $GUEST_DIR && pocket-browser attach$projectArg",
+            timeoutMs = 120_000L,
+        ).getOrElse { return Result.failure(it) }
+        return if (result.exitCode == 0) Result.success(Unit)
+        else Result.failure(IllegalStateException("Attach failed: ${result.output.takeLast(500)}"))
     }
 
     /**
@@ -164,10 +261,11 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
      * status is AUTHENTICATED or READY.
      */
     suspend fun jobAuth(): AuthResult {
-        val result = installer.execGuest(
+        val result = safeExec(
+            "Job auth check",
             "cd $GUEST_DIR && node job-agent.js auth",
             timeoutMs = 120_000L,
-        )
+        ).getOrElse { return AuthResult(false, it.message ?: "Job auth check failed") }
         val authenticated = result.exitCode == 0 &&
             (result.output.contains("\"AUTHENTICATED\"") || result.output.contains("\"READY\""))
         return AuthResult(authenticated, result.output)
@@ -210,6 +308,25 @@ data class AuthResult(
     val authenticated: Boolean,
     val detail: String,
 )
+
+/**
+ * Social platforms to auth-check, in order, from the wizard's enabled
+ * platforms value. Defaults to all three; an empty or unknown value
+ * falls back to Threads only so Start never demands a login the user
+ * did not enable.
+ */
+internal fun socialAuthPlatforms(platforms: String): List<String> {
+    val wanted = platforms.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    val selected = listOf("threads", "facebook", "linkedin").filter { it in wanted }
+    return if (selected.isEmpty()) listOf("threads") else selected
+}
+
+/** Display name and hand-login URL for one social platform key. */
+internal fun socialPlatformLogin(platform: String): Pair<String, String> = when (platform) {
+    "facebook" -> "Facebook" to "https://www.facebook.com/login"
+    "linkedin" -> "LinkedIn" to "https://www.linkedin.com/login"
+    else -> "Threads" to "https://www.threads.net/login"
+}
 
 /** Saved config answers only: the generated profile, .env and the dialog answer files. Never the code. */
 internal fun metaAutomationConfigFiles(dir: File): List<File> = listOf(

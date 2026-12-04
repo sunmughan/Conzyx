@@ -271,9 +271,6 @@ data class MetaAutomationConfig(
         } else {
             list.add(MetaQuestion("antigravityModel", "Safety", "Antigravity model", "Blank = provider default."))
         }
-        // Explicit go-live question, last. Defaults safe-off: answering No
-        // keeps dry run on and posting disabled.
-        list.add(MetaQuestion("goLive", "Go live", "Go live? Posts will really go out.", "No keeps dry run on.", MetaQuestionKind.TOGGLE))
         if (autopilotMode == MetaAutomationMode.JOB) {
             list.add(MetaQuestion("googleAccountEmail", "Job setup", "Google account email"))
             list.add(MetaQuestion("baseResumePath", "Job setup", "Base resume path", "Optional, guest path."))
@@ -284,6 +281,9 @@ data class MetaAutomationConfig(
             list.add(MetaQuestion("portfolioUrl", "Job setup", "Portfolio URL", "GitHub profile or LinkedIn URL."))
             list.add(MetaQuestion("portfolioConsent", "Job setup", "Portfolio sync", "Let AI generate and sync portfolio projects, or do it manually.", MetaQuestionKind.CHOICE, choices = listOf("manual", "auto")))
         }
+        // Explicit go-live question, last in both modes. Defaults safe-off:
+        // answering No keeps dry run on and posting disabled.
+        list.add(MetaQuestion("goLive", "Go live", "Go live? Posts will really go out.", "No keeps dry run on.", MetaQuestionKind.TOGGLE))
         return list
     }
 

@@ -21,6 +21,29 @@ class MetaAutomationRunnerTest {
     }
 
     @Test
+    fun `social auth checks all three platforms by default`() {
+        assertEquals(
+            listOf("threads", "facebook", "linkedin"),
+            socialAuthPlatforms("threads, facebook, linkedin"),
+        )
+        assertEquals(listOf("threads"), socialAuthPlatforms("threads"))
+        assertEquals(listOf("facebook", "linkedin"), socialAuthPlatforms("facebook, linkedin"))
+        assertEquals(listOf("threads"), socialAuthPlatforms(""))
+        assertEquals(listOf("threads"), socialAuthPlatforms("nonsense"))
+        assertEquals(
+            listOf("threads", "facebook", "linkedin"),
+            socialAuthPlatforms(" Threads,FACEBOOK , linkedin "),
+        )
+    }
+
+    @Test
+    fun `social platform login urls name each platform`() {
+        assertEquals("Threads" to "https://www.threads.net/login", socialPlatformLogin("threads"))
+        assertEquals("Facebook" to "https://www.facebook.com/login", socialPlatformLogin("facebook"))
+        assertEquals("LinkedIn" to "https://www.linkedin.com/login", socialPlatformLogin("linkedin"))
+    }
+
+    @Test
     fun `bridge url uses the per-project port`() {
         assertEquals("http://127.0.0.1:9232", MetaAutomationRunner.bridgeUrlFor("my-app"))
         assertEquals("http://127.0.0.1:9223", MetaAutomationRunner.bridgeUrlFor(null))

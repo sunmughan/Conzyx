@@ -49,7 +49,7 @@ class MetaAutomationConfigTest {
     }
 
     @Test
-    fun `job wizard adds the eight job setup questions`() {
+    fun `job wizard adds the eight job setup questions and go live is last`() {
         val questions = MetaAutomationConfig().withAnswer("autopilotMode", "job").questions()
         val jobKeys = listOf(
             "googleAccountEmail", "baseResumePath", "applicationMode",
@@ -57,7 +57,8 @@ class MetaAutomationConfigTest {
             "portfolioUrl", "portfolioConsent",
         )
         jobKeys.forEach { key -> assertTrue("missing $key", questions.any { it.key == key }) }
-        assertEquals("goLive", questions[questions.size - jobKeys.size - 1].key)
+        assertEquals("goLive", questions.last().key)
+        assertTrue(questions.indexOfFirst { it.key == "goLive" } > questions.indexOfFirst { it.key == "portfolioConsent" })
     }
 
     @Test

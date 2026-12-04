@@ -329,7 +329,7 @@ fun MetaAutomationDialog(
                         Text(state.message ?: "Something went wrong.", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(16.dp))
                         Button(
-                            onClick = { viewModel.refresh() },
+                            onClick = { viewModel.tryAgain() },
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Try again") }
                     }

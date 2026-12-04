@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.runtime.MetaAutomationConfig
 import com.codeair.mhe.runtime.MetaAutomationMode
 import com.codeair.mhe.runtime.MetaAutomationRunner
@@ -12,6 +13,8 @@ import com.codeair.mhe.runtime.MetaAutomationStatus
 import com.codeair.mhe.runtime.RuntimeExecutionService
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.runtime.RuntimeTaskController
+import com.codeair.mhe.runtime.socialAuthPlatforms
+import com.codeair.mhe.runtime.socialPlatformLogin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +33,9 @@ enum class MetaAutomationPhase {
     STOPPING,
     ERROR,
 }
+
+/** Which step Try again retries after a failure. */
+private enum class LastFailedStep { INSTALL, CONFIGURE, START, STOP }
 
 data class MetaAutomationUiState(
     val phase: MetaAutomationPhase = MetaAutomationPhase.NOT_INSTALLED,
@@ -67,6 +73,10 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
     private var projectSlug: String? = null
     private var projectName: String? = null
     private var pollJob: Job? = null
+    private var pollStartedAtMs: Long = 0L
+
+    /** The step Try again retries (install / configure / start / stop). */
+    private var lastFailedStep: LastFailedStep? = null
 
     private val bridgeUrl get() = MetaAutomationRunner.bridgeUrlFor(projectSlug)
 
@@ -78,6 +88,16 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
 
     fun refresh() {
         viewModelScope.launch {
+            // Reopening the dialog while a worker runs must not reset the
+            // phase to READY: the user would see Start again and a second
+            // Start could launch a duplicate worker.
+            val currentPhase = _state.value.phase
+            if (currentPhase == MetaAutomationPhase.RUNNING ||
+                currentPhase == MetaAutomationPhase.STOPPING
+            ) {
+                pollStatusOnce()
+                return@launch
+            }
             val phase = when {
                 !runner.isInstalled() -> MetaAutomationPhase.NOT_INSTALLED
                 !runner.isConfigured() -> MetaAutomationPhase.CONFIGURING
@@ -88,14 +108,27 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /** Retries the step that last failed (install / configure / start / stop); plain refresh when nothing failed. */
+    fun tryAgain() {
+        when (lastFailedStep) {
+            LastFailedStep.INSTALL -> install()
+            LastFailedStep.CONFIGURE -> finishConfigure(_state.value.config)
+            LastFailedStep.START -> start()
+            LastFailedStep.STOP -> stop()
+            null -> refresh()
+        }
+    }
+
     fun install() {
         viewModelScope.launch {
             _state.update { it.copy(phase = MetaAutomationPhase.INSTALLING, busy = true, message = null) }
             runner.install()
                 .onSuccess {
+                    lastFailedStep = null
                     _state.update { it.copy(phase = MetaAutomationPhase.CONFIGURING, busy = false, questionIndex = 0) }
                 }
                 .onFailure { error ->
+                    lastFailedStep = LastFailedStep.INSTALL
                     _state.update { it.copy(phase = MetaAutomationPhase.ERROR, busy = false, message = error.message) }
                 }
         }
@@ -134,10 +167,12 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
             _state.update { it.copy(config = config, busy = true, message = null) }
             runner.configure(config, bridgeUrl)
                 .onSuccess {
+                    lastFailedStep = null
                     _state.update { it.copy(phase = MetaAutomationPhase.READY, busy = false) }
                     pollStatusOnce()
                 }
                 .onFailure { error ->
+                    lastFailedStep = LastFailedStep.CONFIGURE
                     _state.update { it.copy(phase = MetaAutomationPhase.ERROR, busy = false, message = error.message) }
                 }
         }
@@ -146,24 +181,30 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
     fun start() {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null) }
+            if (!ensureBridgeReady()) return@launch
             val isJob = _state.value.config.autopilotMode == MetaAutomationMode.JOB
-            val auth = if (isJob) runner.jobAuth() else runner.socialAuth()
-            if (auth.authenticated) {
-                startWorker()
+            if (isJob) {
+                val auth = runner.jobAuth()
+                if (auth.authenticated) {
+                    startWorker()
+                } else {
+                    showWaitingLogin(
+                        loginUrl = "https://www.freelancer.com/login",
+                        loginHint = "Log in to Freelancer in the browser tab, then tap Continue. " +
+                            "The job worker runs on this visible tab, so you can watch every step live.",
+                    )
+                }
             } else {
-                _state.update {
-                    it.copy(
-                        phase = MetaAutomationPhase.WAITING_LOGIN,
-                        busy = false,
-                        loginUrl = if (isJob) "https://www.freelancer.com/login" else "https://www.threads.net/login",
-                        loginHint = if (isJob) {
-                            "Log in to Freelancer in the browser tab, then tap Continue. " +
-                                "The job worker runs on this visible tab, so you can watch every step live."
-                        } else {
-                            "Log in to Threads in the browser tab, then tap Continue. " +
-                                "The worker drives the tab you are looking at."
-                        },
-                        onSharedTab = isJob,
+                val missing = checkSocialAuth()
+                if (missing.isEmpty()) {
+                    startWorker()
+                } else {
+                    val names = missing.joinToString(", ") { socialPlatformLogin(it).first }
+                    val (firstName, firstUrl) = socialPlatformLogin(missing.first())
+                    showWaitingLogin(
+                        loginUrl = firstUrl,
+                        loginHint = "Not logged in: $names. Log in to $firstName in the browser tab, " +
+                            "then tap Continue. The worker drives the tab you are looking at.",
                     )
                 }
             }
@@ -174,31 +215,108 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
     fun continueAfterLogin() {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null) }
+            if (!ensureBridgeReady()) return@launch
             val isJob = _state.value.config.autopilotMode == MetaAutomationMode.JOB
-            val auth = if (isJob) runner.jobAuth() else runner.socialAuth()
-            if (auth.authenticated) {
-                startWorker()
+            if (isJob) {
+                val auth = runner.jobAuth()
+                if (auth.authenticated) {
+                    startWorker()
+                } else {
+                    _state.update {
+                        it.copy(
+                            busy = false,
+                            message = "Still not logged in. Log in in the browser tab, then tap Continue.",
+                        )
+                    }
+                }
             } else {
-                _state.update {
-                    it.copy(
-                        busy = false,
-                        message = "Still not logged in. Log in in the browser tab, then tap Continue.",
-                    )
+                val missing = checkSocialAuth()
+                if (missing.isEmpty()) {
+                    startWorker()
+                } else {
+                    val names = missing.joinToString(", ") { socialPlatformLogin(it).first }
+                    _state.update {
+                        it.copy(
+                            busy = false,
+                            message = "Still not logged in: $names. Log in in the browser tab, then tap Continue.",
+                        )
+                    }
                 }
             }
         }
+    }
+
+    private fun showWaitingLogin(loginUrl: String, loginHint: String) {
+        _state.update {
+            it.copy(
+                phase = MetaAutomationPhase.WAITING_LOGIN,
+                busy = false,
+                loginUrl = loginUrl,
+                loginHint = loginHint,
+                onSharedTab = it.config.autopilotMode == MetaAutomationMode.JOB,
+            )
+        }
+    }
+
+    /** Social auth for every enabled platform; returns the keys not logged in. */
+    private suspend fun checkSocialAuth(): List<String> {
+        val missing = mutableListOf<String>()
+        for (platform in socialAuthPlatforms(_state.value.config.platforms)) {
+            val authenticated = when (platform) {
+                "facebook" -> runner.facebookAuth().authenticated
+                "linkedin" -> runner.linkedinAuth().authenticated
+                else -> runner.socialAuth().authenticated
+            }
+            if (!authenticated) missing += platform
+        }
+        return missing
+    }
+
+    /**
+     * Bridge preflight: the visible-tab bridge must exist before any
+     * auth check or worker start. If the browser-drive toggle is off,
+     * Start is blocked with a warning naming the setting; if attach
+     * fails, the real failure is shown and nothing starts.
+     */
+    private suspend fun ensureBridgeReady(): Boolean {
+        val app = getApplication<Application>()
+        if (!AppPreferences(app).agentBrowserDriveEnabled) {
+            lastFailedStep = LastFailedStep.START
+            _state.update {
+                it.copy(
+                    phase = MetaAutomationPhase.ERROR,
+                    busy = false,
+                    message = "Browser drive is off. Turn on \"Let agents drive the browser tab\" " +
+                        "in Settings, then tap Try again.",
+                )
+            }
+            return false
+        }
+        return runner.ensureBridge(projectSlug)
+            .onFailure { error ->
+                lastFailedStep = LastFailedStep.START
+                _state.update {
+                    it.copy(
+                        phase = MetaAutomationPhase.ERROR,
+                        busy = false,
+                        message = "Could not attach to the browser tab: ${error.message}",
+                    )
+                }
+            }.isSuccess
     }
 
     private suspend fun startWorker() {
         val config = _state.value.config
         runner.start(config, bridgeUrl)
             .onSuccess {
+                lastFailedStep = null
                 _state.update { it.copy(phase = MetaAutomationPhase.RUNNING, busy = false, onSharedTab = config.autopilotMode == MetaAutomationMode.JOB, message = null) }
                 startForegroundSession()
                 RuntimeTaskController.registerStop(MetaAutomationRunner.SESSION_ID) { stopFromNotification() }
                 startPolling()
             }
             .onFailure { error ->
+                lastFailedStep = LastFailedStep.START
                 _state.update { it.copy(phase = MetaAutomationPhase.ERROR, busy = false, message = error.message) }
             }
     }
@@ -206,16 +324,31 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
     fun stop() {
         viewModelScope.launch {
             _state.update { it.copy(phase = MetaAutomationPhase.STOPPING, busy = true) }
-            runner.stop()
-            finishStop()
+            handleStopResult(runner.stop())
         }
     }
 
     private fun stopFromNotification() {
         viewModelScope.launch {
-            runner.stop()
-            finishStop()
+            handleStopResult(runner.stop())
         }
+    }
+
+    /**
+     * A failed stop never shows Stopped: the worker may still be running,
+     * so the error is shown and Try again retries the stop. A timeout
+     * cannot leave the phase stuck on STOPPING: Runner.stop returns a
+     * Result instead of throwing.
+     */
+    private fun handleStopResult(result: Result<Unit>) {
+        result
+            .onSuccess { finishStop() }
+            .onFailure { error ->
+                lastFailedStep = LastFailedStep.STOP
+                _state.update {
+                    it.copy(phase = MetaAutomationPhase.ERROR, busy = false, message = "Stop failed: ${error.message}")
+                }
+            }
     }
 
     /** Stops any workers, deletes the guest install, back to a fresh Install. */
@@ -236,7 +369,9 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
                     }
                 }
                 .onFailure { error ->
-                    clearRunSession()
+                    // Keep the run session: the install may still be there
+                    // and the worker may still be running, so the user
+                    // stays on the current screen with the real error.
                     _state.update { it.copy(busy = false, message = "Uninstall failed: ${error.message}") }
                 }
         }
@@ -288,12 +423,17 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
 
     private fun startPolling() {
         pollJob?.cancel()
+        pollStartedAtMs = System.currentTimeMillis()
         pollJob = viewModelScope.launch {
             while (true) {
                 delay(15_000L)
                 val status = runCatching { runner.status() }.getOrNull() ?: continue
                 _state.update { it.copy(status = status) }
                 if (!status.socialRunning && !status.jobRunning) {
+                    // Grace period: the PID file may not be written yet
+                    // right after start, so never end a healthy run on
+                    // an early empty poll.
+                    if (System.currentTimeMillis() - pollStartedAtMs < 30_000L) continue
                     // Worker died on its own: drop the session, show Ready.
                     pollJob?.cancel()
                     RuntimeTaskController.unregisterStop(MetaAutomationRunner.SESSION_ID)
@@ -314,6 +454,7 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
                 .putExtra(RuntimeExecutionService.EXTRA_PROJECT_NAME, projectName ?: "your project")
                 .putExtra(RuntimeExecutionService.EXTRA_AGENT_NAME, "Meta Automation")
                 .putExtra(RuntimeExecutionService.EXTRA_DETAIL, "Meta Automation is running in ${projectName ?: "your project"}")
+                .putExtra(RuntimeExecutionService.EXTRA_CAN_STOP, true)
                 .putExtra(RuntimeExecutionService.EXTRA_SESSION_ID, MetaAutomationRunner.SESSION_ID),
         )
     }
