@@ -134,33 +134,14 @@ private data class KeyConnectionStatus(
     val label: String = if (successful == true) "Verified" else "Failed",
 )
 
-/** Fallback Antigravity CLI model slugs, shown only when the live `agy models` refresh returns nothing. Every entry is a real CLI slug (effort is part of the slug); the live refresh stays the source of truth. */
+/** Fallback Antigravity CLI model slugs, shown only when the live `agy models` refresh returns nothing. Bare model slugs only: effort is selected separately and never baked into the slug; the live refresh stays the source of truth. */
 internal val ANTIGRAVITY_FALLBACK_MODELS: List<String> = listOf(
-    "gemini-3.8-flash-high",
-    "gemini-3.8-flash-medium",
-    "gemini-3.6-flash-high",
-    "gemini-3.6-flash-medium",
-    "gemini-3.6-flash-low",
-    "gemini-3.1-pro-high",
-    "gemini-3.1-pro-low",
     "claude-sonnet-4-6",
-    "claude-opus-4-6-thinking",
-    "gpt-oss-120b-medium",
 )
 
 /** Formats Antigravity model identifiers into clean, human-friendly names. */
 internal fun formatAntigravityModelName(id: String): String = when (id) {
-    "gemini-3.8-flash-high" -> "Gemini 3.8 Flash (High)"
-    "gemini-3.8-flash-medium" -> "Gemini 3.8 Flash"
-    "gemini-3.8-flash-low" -> "Gemini 3.8 Flash (Low)"
-    "gemini-3.6-flash-high" -> "Gemini 3.6 Flash (High)"
-    "gemini-3.6-flash-medium" -> "Gemini 3.6 Flash"
-    "gemini-3.6-flash-low" -> "Gemini 3.6 Flash (Low)"
-    "gemini-3.1-pro-high" -> "Gemini 3.1 Pro (High)"
-    "gemini-3.1-pro-low" -> "Gemini 3.1 Pro (Low)"
     "claude-sonnet-4-6" -> "Claude Sonnet 4.6"
-    "claude-opus-4-6-thinking" -> "Claude Opus 4.6 (Thinking)"
-    "gpt-oss-120b-medium" -> "GPT-OSS 120B"
     else -> id.split("-").joinToString(" ") { word ->
         word.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() }
     }

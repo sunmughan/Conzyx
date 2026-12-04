@@ -284,21 +284,7 @@ fun MultiAgentTeamBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(sessionState.tasks, key = { it.id }) { task ->
-                        TeamTaskCard(
-                            task = task,
-                            onToggleStatus = {
-                                val nextStatus = when (task.status) {
-                                    TeamTaskStatus.PENDING -> TeamTaskStatus.READY
-                                    TeamTaskStatus.READY -> TeamTaskStatus.IN_PROGRESS
-                                    TeamTaskStatus.IN_PROGRESS -> TeamTaskStatus.COMPLETED
-                                    TeamTaskStatus.UNDER_REVIEW -> TeamTaskStatus.COMPLETED
-                                    TeamTaskStatus.COMPLETED -> TeamTaskStatus.PENDING
-                                    TeamTaskStatus.BLOCKED -> TeamTaskStatus.READY
-                                    TeamTaskStatus.FAILED -> TeamTaskStatus.IN_PROGRESS
-                                }
-                                orchestrator.updateTaskStatus(task.id, nextStatus)
-                            },
-                        )
+                        TeamTaskCard(task = task)
                     }
                 }
             }
@@ -310,7 +296,6 @@ fun MultiAgentTeamBottomSheet(
 @Composable
 private fun TeamTaskCard(
     task: TeamTask,
-    onToggleStatus: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -360,7 +345,13 @@ private fun TeamTaskCard(
                 )
             }
 
-            IconButton(onClick = onToggleStatus) {
+            // Read-only status display: the icon reflects the task's real
+            // status. Tapping it must not edit the status; status only
+            // changes when a task actually runs (Step / Run All / Retry).
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 when (task.status) {
                     TeamTaskStatus.COMPLETED -> Icon(
                         Icons.Default.CheckCircle,

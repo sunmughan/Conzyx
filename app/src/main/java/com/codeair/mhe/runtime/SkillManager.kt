@@ -363,7 +363,7 @@ class SkillManager(
                 suggestions.add(skill.name + ": the description is too short or missing; describe what the skill does and when to use it.")
             }
             if (!skill.structure.hasInstructions) suggestions.add(skill.name + ": no instructions/ folder; step-by-step guidance makes the skill far more useful.")
-            if (!skill.structure.hasTools) suggestions.add(skill.name + ": no tools/ folder; bundled scripts turn the skill into something the agent can execute.")
+            if (!skill.structure.hasTools) suggestions.add(skill.name + ": no tools/ folder; bundled scripts give the agent reusable steps to follow.")
             if (!skill.structure.hasExamples) suggestions.add(skill.name + ": no examples/ folder; examples show the agent the expected input and output shape.")
             if (!skill.structure.hasResources) suggestions.add(skill.name + ": no resources/ folder for reference material.")
         }

@@ -12,13 +12,6 @@ class AgentScreenModelNamingTest {
     @Test
     fun `claude 4-6 ids label as 4-6, not 3-7`() {
         assertEquals("Claude Sonnet 4.6", formatAntigravityModelName("claude-sonnet-4-6"))
-        assertEquals("Claude Opus 4.6 (Thinking)", formatAntigravityModelName("claude-opus-4-6-thinking"))
-    }
-
-    @Test
-    fun `known models keep their labels`() {
-        assertEquals("Gemini 3.8 Flash (High)", formatAntigravityModelName("gemini-3.8-flash-high"))
-        assertEquals("GPT-OSS 120B", formatAntigravityModelName("gpt-oss-120b-medium"))
     }
 
     @Test

@@ -37,32 +37,14 @@ class AgentScreenModelIdsTest {
     fun `antigravity fallback list holds only real CLI slugs`() {
         assertEquals(
             listOf(
-                "gemini-3.8-flash-high",
-                "gemini-3.8-flash-medium",
-                "gemini-3.6-flash-high",
-                "gemini-3.6-flash-medium",
-                "gemini-3.6-flash-low",
-                "gemini-3.1-pro-high",
-                "gemini-3.1-pro-low",
                 "claude-sonnet-4-6",
-                "claude-opus-4-6-thinking",
-                "gpt-oss-120b-medium",
             ),
             ANTIGRAVITY_FALLBACK_MODELS,
         )
         // Every fallback slug has an explicit display label (no generic
         // title-cased fallback), so the sheet never shows a raw slug.
         val labels = mapOf(
-            "gemini-3.8-flash-high" to "Gemini 3.8 Flash (High)",
-            "gemini-3.8-flash-medium" to "Gemini 3.8 Flash",
-            "gemini-3.6-flash-high" to "Gemini 3.6 Flash (High)",
-            "gemini-3.6-flash-medium" to "Gemini 3.6 Flash",
-            "gemini-3.6-flash-low" to "Gemini 3.6 Flash (Low)",
-            "gemini-3.1-pro-high" to "Gemini 3.1 Pro (High)",
-            "gemini-3.1-pro-low" to "Gemini 3.1 Pro (Low)",
             "claude-sonnet-4-6" to "Claude Sonnet 4.6",
-            "claude-opus-4-6-thinking" to "Claude Opus 4.6 (Thinking)",
-            "gpt-oss-120b-medium" to "GPT-OSS 120B",
         )
         ANTIGRAVITY_FALLBACK_MODELS.forEach { id ->
             assertEquals(labels.getValue(id), formatAntigravityModelName(id))

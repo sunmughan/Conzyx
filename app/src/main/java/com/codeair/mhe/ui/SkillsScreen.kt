@@ -1471,8 +1471,8 @@ private fun SkillScanReportCard(
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                if (report.isSkill) {
+            if (report.isSkill) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = onInstall,
                         enabled = !busy,
@@ -1491,15 +1491,6 @@ private fun SkillScanReportCard(
                         ) {
                             Text("Install ${release.tag}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = onInstall,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text("Install anyway", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
             }
