@@ -40,10 +40,6 @@ class PocketDevNavigator {
         openOverlay = OverlayScreen.TEAM_STUDIO
     }
 
-    fun openCloudHybrid() {
-        openOverlay = OverlayScreen.CLOUD_HYBRID
-    }
-
     fun openDiagnostics() {
         openOverlay = OverlayScreen.DIAGNOSTICS
     }
@@ -59,7 +55,6 @@ class PocketDevNavigator {
     // Backward-compatible flag views for existing call sites during migration.
     val showAppFactoryScreen: Boolean get() = openOverlay == OverlayScreen.APP_FACTORY
     val showTeamStudioScreen: Boolean get() = openOverlay == OverlayScreen.TEAM_STUDIO
-    val showCloudHybridScreen: Boolean get() = openOverlay == OverlayScreen.CLOUD_HYBRID
     val showDiagnosticsScreen: Boolean get() = openOverlay == OverlayScreen.DIAGNOSTICS
     val showAllProjectsScreen: Boolean get() = openOverlay == OverlayScreen.ALL_PROJECTS
 }
@@ -68,7 +63,6 @@ class PocketDevNavigator {
 enum class OverlayScreen {
     APP_FACTORY,
     TEAM_STUDIO,
-    CLOUD_HYBRID,
     DIAGNOSTICS,
     ALL_PROJECTS,
 }

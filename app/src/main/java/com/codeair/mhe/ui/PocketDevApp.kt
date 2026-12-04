@@ -113,13 +113,11 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -324,7 +322,6 @@ private enum class RootScreen(val label: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Default.Settings),
 }
 private enum class WorkspaceTab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Default.Home),
     CHAT("Chat", Icons.Default.AutoAwesome),
     // Phase 5: mobile command center — running task, interrupted session,
     // queued prompts, recent session history in one place.
@@ -367,14 +364,12 @@ fun PocketDevApp(
         val seen = when (studio) {
             OverlayScreen.APP_FACTORY -> appPreferences.appFactoryOnboardingSeen
             OverlayScreen.TEAM_STUDIO -> appPreferences.teamStudioOnboardingSeen
-            OverlayScreen.CLOUD_HYBRID -> appPreferences.cloudHybridOnboardingSeen
             else -> true
         }
         if (seen) {
             when (studio) {
                 OverlayScreen.APP_FACTORY -> navigator.openAppFactory()
                 OverlayScreen.TEAM_STUDIO -> navigator.openTeamStudio()
-                OverlayScreen.CLOUD_HYBRID -> navigator.openCloudHybrid()
                 else -> Unit
             }
         } else {
@@ -385,7 +380,6 @@ fun PocketDevApp(
         when (studio) {
             OverlayScreen.APP_FACTORY -> appPreferences.appFactoryOnboardingSeen = true
             OverlayScreen.TEAM_STUDIO -> appPreferences.teamStudioOnboardingSeen = true
-            OverlayScreen.CLOUD_HYBRID -> appPreferences.cloudHybridOnboardingSeen = true
             else -> Unit
         }
     }
@@ -475,11 +469,6 @@ fun PocketDevApp(
             projects = viewModel.state.value.projects,
             onClose = { navigator.closeOverlay() }
         )
-        return
-    }
-
-    if (navigator.showCloudHybridScreen) {
-        navigator.closeOverlay()
         return
     }
 
@@ -685,7 +674,6 @@ fun PocketDevApp(
             viewModel = viewModel,
             onOpenAppFactory = { openStudio(OverlayScreen.APP_FACTORY) },
             onOpenTeamStudio = { openStudio(OverlayScreen.TEAM_STUDIO) },
-            onOpenCloudHybrid = { openStudio(OverlayScreen.CLOUD_HYBRID) },
         )
         else -> RootScreenHost(
             state = state,
@@ -697,7 +685,6 @@ fun PocketDevApp(
             onNavigateToAuth = { showAuthModal = true },
             onOpenAppFactory = { openStudio(OverlayScreen.APP_FACTORY) },
             onOpenTeamStudio = { openStudio(OverlayScreen.TEAM_STUDIO) },
-            onOpenCloudHybrid = { openStudio(OverlayScreen.CLOUD_HYBRID) },
             onOpenDiagnostics = { navigator.openDiagnostics() },
             onOpenAllProjects = { navigator.openAllProjects() },
             onOpenGitHubStudio = {
@@ -2551,7 +2538,6 @@ private fun RootScreenHost(
     onNavigateToAuth: () -> Unit = {},
     onOpenAppFactory: () -> Unit = {},
     onOpenTeamStudio: () -> Unit = {},
-    onOpenCloudHybrid: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
     onOpenGitHubStudio: () -> Unit = {},
@@ -2641,7 +2627,6 @@ private fun RootScreenHost(
                     onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
                     onOpenAppFactory = onOpenAppFactory,
                     onOpenTeamStudio = onOpenTeamStudio,
-                    onOpenCloudHybrid = onOpenCloudHybrid,
                     onOpenAllProjects = onOpenAllProjects,
                 )
                 RootScreen.AGENT -> AgentScreen(
@@ -3857,13 +3842,6 @@ private fun StudioOnboardingDialog(
             "Blackboard" to "Every artifact the agents produce: files, notes, and results, pinned on one shared board.",
             "Reviews" to "Reviewer sign-offs on finished work, before anything is marked done.",
         )
-        OverlayScreen.CLOUD_HYBRID -> listOf(
-            "Cloud Hybrid" to "Phone and cloud work as one team: heavy jobs move to fast cloud runners while your phone stays light.",
-            "Telemetry & Stats" to "Live hardware stats from your phone: battery, CPU, and network, refreshed while you watch.",
-            "Workers Fleet" to "Your cloud runners. Add your own workers to take the heavy jobs.",
-            "Job Pipeline" to "Every job in one pipeline: running, completed, and where each one ran.",
-            "Routing Policies" to "Rules that decide what runs on your phone and what goes to the cloud.",
-        )
         else -> listOf("" to "")
     }
     var page by remember { mutableStateOf(0) }
@@ -3918,7 +3896,6 @@ private fun StudioOnboardingDialog(
 private fun StudioCardsSection(
     onOpenAppFactory: () -> Unit,
     onOpenTeamStudio: () -> Unit,
-    onOpenCloudHybrid: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -4015,48 +3992,6 @@ private fun StudioCardsSection(
                     )
                 }
             }
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(112.dp)
-                    .clickable { onOpenCloudHybrid() },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f),
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.CloudQueue,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Cloud Hybrid",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
         }
     }
 }
@@ -4088,7 +4023,6 @@ private fun ProjectsScreen(
     onCancelUpdateDownload: () -> Unit = {},
     onOpenAppFactory: () -> Unit = {},
     onOpenTeamStudio: () -> Unit = {},
-    onOpenCloudHybrid: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
@@ -4417,7 +4351,6 @@ private fun ProjectsScreen(
                 StudioCardsSection(
                     onOpenAppFactory = onOpenAppFactory,
                     onOpenTeamStudio = onOpenTeamStudio,
-                    onOpenCloudHybrid = onOpenCloudHybrid,
                 )
             }
         }
@@ -5196,7 +5129,6 @@ private fun WorkspaceScreen(
     viewModel: MainViewModel? = null,
     onOpenAppFactory: () -> Unit = {},
     onOpenTeamStudio: () -> Unit = {},
-    onOpenCloudHybrid: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isAndroidProject = state.androidProjectDetected
@@ -5453,7 +5385,6 @@ private fun WorkspaceScreen(
                     WorkspaceCommand.BIND_FOLDER -> bindFolderLauncher.launch(null)
                     WorkspaceCommand.APP_FACTORY -> onOpenAppFactory()
                     WorkspaceCommand.MULTI_AGENT_TEAM -> onOpenTeamStudio()
-                    WorkspaceCommand.CLOUD_HYBRID -> onOpenCloudHybrid()
                 }
             },
         )
@@ -5588,11 +5519,10 @@ private fun WorkspaceScreen(
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 // Bottom nav is Chat, Files, Browser, plus Meta Automation.
                 // Command moved to the top bar (left of History); Terminal
-                // lives in the command palette; Home duplicates the top-bar
-                // back arrow.
+                // lives in the command palette.
                 WorkspaceTab.entries.filter { it == WorkspaceTab.CHAT || it == WorkspaceTab.FILES || it == WorkspaceTab.PREVIEW }.forEach { tab ->
                     NavigationBarItem(
-                        selected = tab != WorkspaceTab.HOME && selectedTab == tab,
+                        selected = selectedTab == tab,
                         onClick = {
                             if (tab == WorkspaceTab.PREVIEW && agentDrive != null) {
                                 openLiveBrowserTab()
@@ -5729,7 +5659,7 @@ private fun WorkspaceScreen(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
-                WorkspaceTab.CHAT, WorkspaceTab.HOME -> ChatTab(
+                WorkspaceTab.CHAT -> ChatTab(
                     messages = state.messages,
                     approval = state.pendingApproval,
                     liveProcess = state.liveProcess,
@@ -5952,7 +5882,6 @@ private enum class WorkspaceCommand(val title: String, val keywords: String) {
     BIND_FOLDER("Bind Folder from Device", "open folder bind directory storage import external"),
     APP_FACTORY("Android App Factory", "app factory blueprint scaffold build create generator"),
     MULTI_AGENT_TEAM("Multi-Agent Engineering Team", "agent team manager architect qa devops multi-agent studio"),
-    CLOUD_HYBRID("Cloud + Phone Hybrid", "cloud worker offload remote build gpu runner hybrid"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
