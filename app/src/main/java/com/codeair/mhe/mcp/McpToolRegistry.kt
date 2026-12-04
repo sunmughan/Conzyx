@@ -17,6 +17,12 @@ data class McpDiscoveredTools(
     val discoveredAt: Long
 )
 
+/** Honest outcome of an explicit Start: RUNNING only when the session really is. */
+data class McpServerStartResult(
+    val state: McpSessionState,
+    val error: String? = null
+)
+
 /**
  * Coordinates MCP tool discovery and invocation across stdio and remote servers.
  *
@@ -31,7 +37,16 @@ class McpToolRegistry(
     private val permissionManager: McpPermissionManager,
     private val auditLogger: McpAuditLogger,
     private val credentialStore: McpCredentialStore,
-    private val sessionFactory: (McpServerInfo) -> McpServerSession = { McpServerSession(it) },
+    // No usable default: stdio sessions need a GuestMcpProcessFactory
+    // backed by the guest runtime, which only the app (MainViewModel) can
+    // build. Defaulting to a host spawn would silently reintroduce the
+    // start failure, so an unwired registry fails loudly instead.
+    private val sessionFactory: (McpServerInfo) -> McpServerSession = { server ->
+        throw IllegalStateException(
+            "MCP stdio session for '${server.id}' has no process factory: " +
+                "pass a GuestMcpProcessFactory backed by the guest runtime."
+        )
+    },
     private val remoteClientFactory: (McpServerInfo, McpRemoteConfig) -> McpRemoteOperations =
         { server, config -> McpRemoteClient(server, config, credentialStore) },
     private val discoveryTtlMs: Long = 5 * 60_000,
@@ -219,6 +234,43 @@ class McpToolRegistry(
             )
         )
         return outcome
+    }
+
+    /** Current session state for a server, or null when it was never started. */
+    fun serverState(serverId: String): McpSessionState? = synchronized(lock) {
+        sessions[serverId]?.state
+    }
+
+    /**
+     * Explicitly starts a server: stdio via the session's ensureRunning,
+     * remote via a ping round-trip. Returns the real session state and the
+     * real failure reason; never reports RUNNING unless the session is.
+     */
+    fun startServer(serverId: String, projectId: String? = null): McpServerStartResult {
+        val server = requireServer(serverId)
+        if (server.isRemote) {
+            val config = server.remoteConfig()
+                ?: return McpServerStartResult(McpSessionState.FAILED, "Remote MCP server '$serverId' has no URL configured")
+            return try {
+                if (remoteClientFactory(server, config).ping()) McpServerStartResult(McpSessionState.RUNNING)
+                else McpServerStartResult(McpSessionState.FAILED, "Remote MCP server '$serverId' did not answer ping")
+            } catch (t: Exception) {
+                McpServerStartResult(McpSessionState.FAILED, t.message ?: "Remote MCP server '$serverId' could not be started")
+            }
+        }
+        val session = sessionFor(server)
+        val wasRunning = session.state == McpSessionState.RUNNING
+        val started = try {
+            session.ensureRunning(resolveEnv(server))
+        } catch (t: Exception) {
+            return McpServerStartResult(McpSessionState.FAILED, t.message ?: "MCP server '$serverId' could not be started")
+        }
+        if (started && !wasRunning) auditServerSpawn(server, projectId)
+        return if (started) McpServerStartResult(McpSessionState.RUNNING)
+        else McpServerStartResult(
+            session.state,
+            session.diagnostics().takeLast(3).joinToString("; ").ifBlank { "MCP server '$serverId' could not be started" }
+        )
     }
 
     /** Drops cached discovery for a server (e.g. after update). */

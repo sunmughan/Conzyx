@@ -1,11 +1,11 @@
 package com.codeair.mhe.mcp
 
+import com.codeair.mhe.runtime.RuntimeInstaller
 import org.json.JSONObject
-import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
-import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.io.RandomAccessFile
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.TimeUnit
@@ -45,37 +45,134 @@ interface McpProcessFactory {
 
 private const val STDERR_RING_CAPACITY = 200
 
-/** Production [McpManagedProcess] backed by java.lang.Process. */
-class RealMcpManagedProcess(private val process: Process) : McpManagedProcess {
+/**
+ * One shell word, single-quoted. The server [command] itself is a shell
+ * fragment by design (catalog templates store "npx -y <package>"), so it is
+ * passed through verbatim; only the separate [args] tokens are quoted.
+ */
+internal fun shellQuote(value: String): String =
+    "'" + value.replace("'", "'\\''") + "'"
+
+/** Builds the `bash -lc` string for one stdio server: command fragment plus quoted args. */
+internal fun guestShellCommand(command: String, args: List<String>): String =
+    (listOf(command) + args.map(::shellQuote)).joinToString(" ").trim()
+
+/** Spawns one long-lived guest command. Test seam for [GuestMcpProcessFactory]. */
+interface GuestProcessSpawner {
+    fun spawn(
+        guestCommand: List<String>,
+        env: Map<String, String>,
+        workingDir: File?,
+        outputFile: File,
+    ): Process
+}
+
+/**
+ * Production [GuestProcessSpawner]: runs the command through
+ * [RuntimeInstaller.process] (proot + rootfs), the same guest spawn path
+ * the agent bridges use. MetaAutomationRunner's execGuest is one-shot only
+ * and cannot host a long-lived stdio server, so this calls process()
+ * directly and keeps the returned process alive.
+ */
+class RuntimeInstallerGuestSpawner(
+    private val installer: RuntimeInstaller,
+) : GuestProcessSpawner {
+    override fun spawn(
+        guestCommand: List<String>,
+        env: Map<String, String>,
+        workingDir: File?,
+        outputFile: File,
+    ): Process {
+        val installed = installer.installedRuntimeOrNull()
+            ?: throw IllegalStateException(
+                "Core runtime is not installed. Reopen Conzyx to repair it before starting an MCP server."
+            )
+        // A configured host working dir is bound to /workspace; otherwise the
+        // guest root home is the cwd, exactly as execGuest does.
+        val workspace = workingDir?.takeIf { it.isDirectory } ?: File(installed.rootfs, "root")
+        return installer.process(
+            installed.proot,
+            installed.rootfs,
+            workspace,
+            env,
+            guestCommand,
+            guestWorkspacePath = "/workspace",
+            emulateHardLinks = false,
+            outputFile = outputFile,
+        )
+    }
+}
+
+/**
+ * Production [McpManagedProcess] backed by a guest [Process] from
+ * [RuntimeInstaller.process].
+ *
+ * The native launcher merges stdout AND stderr into one capture file
+ * ([outputFile]; NativeSpawnProcess.getErrorStream is always empty, and
+ * the DSH bridge documents the same merge), so a blocking
+ * BufferedReader over process.inputStream would see EOF on the empty file
+ * and exit before the server ever answers. This reader polls the capture
+ * file the way every agent bridge does (offset + RandomAccessFile) and
+ * splits merged lines: lines starting with "{" are JSON-RPC on stdout,
+ * everything else is a diagnostic kept in the stderr ring. A JSON-looking
+ * stderr line misclassified as stdout is harmless: the session skips
+ * frames whose id does not match the pending request.
+ */
+class GuestMcpManagedProcess(
+    private val process: Process,
+    private val outputFile: File,
+) : McpManagedProcess {
     private val stdin: BufferedWriter = BufferedWriter(OutputStreamWriter(process.outputStream, Charsets.UTF_8))
     private val stdoutQueue: BlockingQueue<String> = ArrayBlockingQueue(1024)
     private val stderrRing: BlockingQueue<String> = ArrayBlockingQueue(STDERR_RING_CAPACITY)
+    @Volatile private var closed = false
 
     init {
+        // The native launcher creates the capture file on spawn, but the
+        // reader may start first; make sure the file exists so the poll
+        // loop never dies on a FileNotFoundException before output arrives.
+        runCatching {
+            outputFile.parentFile?.mkdirs()
+            if (!outputFile.exists()) outputFile.createNewFile()
+        }
         Thread({
             runCatching {
-                BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        stdoutQueue.offer(line)
-                    }
-                }
-            }
-        }, "mcp-stdout-reader").apply { isDaemon = true }.start()
-
-        Thread({
-            runCatching {
-                BufferedReader(InputStreamReader(process.errorStream, Charsets.UTF_8)).use { reader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (!stderrRing.offer(line)) {
-                            stderrRing.poll()
-                            stderrRing.offer(line)
+                RandomAccessFile(outputFile, "r").use { file ->
+                    var offset = 0L
+                    val pending = StringBuilder()
+                    while (!closed) {
+                        val length = outputFile.length()
+                        if (length < offset) offset = 0L // capture file was replaced; re-read from the start
+                        if (length > offset) {
+                            file.seek(offset)
+                            val bytes = ByteArray(minOf(length - offset, 16L * 1024).toInt())
+                            val count = file.read(bytes)
+                            if (count > 0) {
+                                offset += count
+                                pending.append(bytes.decodeToString(0, count))
+                                var newline = pending.indexOf("\n")
+                                while (newline >= 0) {
+                                    val line = pending.substring(0, newline).trimEnd('\r')
+                                    pending.delete(0, newline + 1)
+                                    if (line.isNotBlank()) {
+                                        if (line.trimStart().startsWith("{")) {
+                                            stdoutQueue.offer(line)
+                                        } else if (!stderrRing.offer(line)) {
+                                            stderrRing.poll()
+                                            stderrRing.offer(line)
+                                        }
+                                    }
+                                    newline = pending.indexOf("\n")
+                                }
+                            }
+                            continue
                         }
+                        if (!process.isAlive) break // drained and dead: nothing more will arrive
+                        Thread.sleep(20)
                     }
                 }
             }
-        }, "mcp-stderr-reader").apply { isDaemon = true }.start()
+        }, "mcp-guest-stdout-reader").apply { isDaemon = true }.start()
     }
 
     @Synchronized
@@ -97,32 +194,54 @@ class RealMcpManagedProcess(private val process: Process) : McpManagedProcess {
     override fun isAlive(): Boolean = process.isAlive
 
     override fun destroyGracefully(graceMs: Long): Boolean {
+        closed = true
         process.destroy()
-        return runCatching {
+        val exited = runCatching {
             process.waitFor(graceMs, TimeUnit.MILLISECONDS)
         }.getOrDefault(false)
+        runCatching { outputFile.delete() }
+        return exited
     }
 
     override fun destroyForcibly() {
+        closed = true
         process.destroyForcibly()
+        runCatching { outputFile.delete() }
     }
 
     override fun exitCode(): Int? = if (process.isAlive) null else process.exitValue()
 }
 
-/** Production [McpProcessFactory] using ProcessBuilder. */
-class RealMcpProcessFactory : McpProcessFactory {
+/**
+ * Production [McpProcessFactory] spawning stdio servers inside the guest
+ * runtime (proot + node), never on the Android host.
+ *
+ * The old host ProcessBuilder looked for one executable literally named
+ * "npx -y @modelcontextprotocol/server-sqlite" and npx is not on the host
+ * PATH, so every catalog server failed at start. Splitting the command
+ * alone would not fix it either: node/npx live only inside the guest
+ * rootfs (/usr/local/bin, on the guest PATH set by RuntimeInstaller).
+ * This factory therefore runs `bash -lc "<command> <quoted args>"` in
+ * the guest, exactly like RuntimeInstaller.execGuest does, and passes the
+ * server env through the proot environment (never through the shell).
+ */
+class GuestMcpProcessFactory(
+    private val spawner: GuestProcessSpawner,
+    private val cacheDir: File,
+) : McpProcessFactory {
     override fun start(
         command: String,
         args: List<String>,
         env: Map<String, String>,
-        workingDir: File?
+        workingDir: File?,
     ): McpManagedProcess {
-        val pb = ProcessBuilder(listOf(command) + args)
-        workingDir?.let { pb.directory(it) }
-        pb.environment().putAll(env)
-        pb.redirectErrorStream(false)
-        return RealMcpManagedProcess(pb.start())
+        val outputFile = File(cacheDir, "mcp-server-${System.nanoTime()}.log").apply {
+            parentFile?.mkdirs()
+            createNewFile()
+        }
+        val guestCommand = listOf("/usr/bin/env", "bash", "-lc", guestShellCommand(command, args))
+        val process = spawner.spawn(guestCommand, env, workingDir, outputFile)
+        return GuestMcpManagedProcess(process, outputFile)
     }
 }
 
@@ -135,7 +254,11 @@ class RealMcpProcessFactory : McpProcessFactory {
  */
 class McpServerSession(
     val server: McpServerInfo,
-    private val processFactory: McpProcessFactory = RealMcpProcessFactory(),
+    // No default: the only production factory is GuestMcpProcessFactory
+    // (guest runtime); a host ProcessBuilder default silently reintroduced
+    // the unsplit-command / no-npx start failure. Callers must pass a
+    // factory explicitly — MainViewModel wires the guest one.
+    private val processFactory: McpProcessFactory,
     private val ioTimeoutMs: Long = 15_000,
     private val maxRestarts: Int = 3,
     private val restartBackoffMs: Long = 2_000,
@@ -268,9 +391,11 @@ class McpServerSession(
                 "MCP server '${server.id}' closed the connection or timed out"
             )
             if (line.isBlank()) continue
-            val json = runCatching { JSONObject(line) }.getOrElse {
-                throw McpProtocolException("MCP server '${server.id}' sent non-JSON: ${line.take(200)}")
-            }
+            // The guest launcher merges stderr into the same capture file
+            // as stdout, so a non-JSON diagnostic line (proot/node noise)
+            // between request and response is skipped, never fatal — the
+            // handshake already treats such lines the same way.
+            val json = runCatching { JSONObject(line) }.getOrElse { continue }
             // Skip notifications / responses for other ids (e.g. server-initiated pings).
             if (!json.isNull("id") && requestId != null && json.opt("id").toString() != requestId.toString()) {
                 continue

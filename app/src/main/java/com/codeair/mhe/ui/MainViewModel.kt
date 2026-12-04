@@ -647,6 +647,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         permissionManager = mcpPermissionManager,
         auditLogger = mcpAuditLogger,
         credentialStore = mcpCredentialStore,
+        // Stdio MCP servers spawn inside the guest runtime (proot + node):
+        // the host has no npx and the catalog command is a multi-word
+        // shell fragment, so a host ProcessBuilder could never start one.
+        sessionFactory = { server ->
+            com.codeair.mhe.mcp.McpServerSession(
+                server,
+                com.codeair.mhe.mcp.GuestMcpProcessFactory(
+                    com.codeair.mhe.mcp.RuntimeInstallerGuestSpawner(installer),
+                    getApplication<Application>().cacheDir,
+                ),
+            )
+        },
     )
     val gitHubClient = com.codeair.mhe.network.GitHubClient()
     val gitWorkflowEngine = com.codeair.mhe.git.workflow.GitHubWorkflowEngine(
