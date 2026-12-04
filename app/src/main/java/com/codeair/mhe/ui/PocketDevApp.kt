@@ -5286,9 +5286,7 @@ private fun WorkspaceScreen(
             onViewStateChanged = { viewState ->
                 state.openedFilePath?.let { viewModel?.onEditorViewStateChanged(it, viewState) }
             },
-            // Milestone 2 — rename with preview + undo.
-            onPlanRename = { oldName, newName -> viewModel?.planRenameSymbol(oldName, newName) },
-            onApplyRename = { preview -> viewModel?.applyRenameSymbol(preview) },
+            // Milestone 2 — rename undo.
             onUndoRename = { viewModel?.undoLastRename() ?: false },
             // QA H1: palette actions that leave the editor get real behavior.
             onPaletteNavigate = { tabId ->

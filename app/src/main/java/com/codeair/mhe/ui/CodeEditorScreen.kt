@@ -50,8 +50,6 @@ import com.codeair.mhe.editor.DiagnosticSeverity
 import com.codeair.mhe.editor.EditorDiagnostic
 import com.codeair.mhe.editor.EditorDiagnosticsEngine
 import com.codeair.mhe.editor.FoldableRange
-import com.codeair.mhe.lsp.LspCodeAction
-import com.codeair.mhe.lsp.LspManager
 import com.codeair.mhe.model.WorkspaceEntry
 import com.codeair.mhe.runtime.CodeSymbol
 import com.codeair.mhe.runtime.SymbolGraph
@@ -151,9 +149,7 @@ fun CodeEditorScreen(
     initialViewState: com.codeair.mhe.editor.EditorViewState? = null,
     onContentChanged: (String) -> Unit = {},
     onViewStateChanged: (com.codeair.mhe.editor.EditorViewState) -> Unit = {},
-    // Milestone 2 — rename workflow (preview + undo) via the coordinator.
-    onPlanRename: suspend (String, String) -> com.codeair.mhe.workspace.ReplacePreview? = { _, _ -> null },
-    onApplyRename: suspend (com.codeair.mhe.workspace.ReplacePreview) -> Unit = { },
+    // Milestone 2 — rename undo via the coordinator.
     onUndoRename: suspend () -> Boolean = { false },
     // QA H1: palette actions that leave the editor (navigation, file ops,
     // build/test, health) are wired to real behavior by the parent — the
@@ -346,17 +342,9 @@ fun CodeEditorScreen(
 
     var diagnosticsOpen by rememberSaveable(filePath) { mutableStateOf(false) }
     var referencesOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var renameDialogOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var renameOldName by rememberSaveable(filePath) { mutableStateOf("") }
-    var renameNewName by rememberSaveable(filePath) { mutableStateOf("") }
     var activeReferences by remember(filePath) { mutableStateOf(emptyList<SymbolReference>()) }
     var activeFolds by remember(filePath) { mutableStateOf(emptySet<FoldableRange>()) }
 
-    val lspManager = remember(workspaceDir) { LspManager(workspaceDir) }
-    var hoverDialogOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var hoverContent by rememberSaveable(filePath) { mutableStateOf("") }
-    var codeActionsOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var activeCodeActions by remember(filePath) { mutableStateOf(emptyList<LspCodeAction>()) }
     var implementationsOpen by rememberSaveable(filePath) { mutableStateOf(false) }
     var activeImplementations by remember(filePath) { mutableStateOf(emptyList<SymbolNode>()) }
     var callHierarchyOpen by rememberSaveable(filePath) { mutableStateOf(false) }
@@ -456,35 +444,6 @@ fun CodeEditorScreen(
             activeReferences = refs
             referencesOpen = true
         }
-    }
-
-    fun triggerRenameSymbol() {
-        val sym = getSymbolUnderCursor()
-        if (sym.isNotBlank()) {
-            renameOldName = sym
-            renameNewName = sym
-            renameDialogOpen = true
-        } else {
-            onShowToast("Place the cursor on a symbol to rename it.")
-        }
-    }
-
-    fun triggerHover() {
-        val sym = getSymbolUnderCursor()
-        if (sym.isBlank()) {
-            onShowToast("Place the cursor on a symbol to view its documentation.")
-            return
-        }
-        val currentLine = value.text.take(value.selection.start.coerceIn(0, value.text.length)).count { it == '\n' } + 1
-        val hover = lspManager.requestHover(language, filePath, currentLine, value.selection.start, value.text)
-        hoverContent = hover?.contents ?: "Symbol: $sym ($language identifier)"
-        hoverDialogOpen = true
-    }
-
-    fun triggerCodeActions() {
-        val currentLine = value.text.take(value.selection.start.coerceIn(0, value.text.length)).count { it == '\n' } + 1
-        activeCodeActions = lspManager.requestCodeActions(language, filePath, currentLine, value.selection.start, value.text)
-        codeActionsOpen = true
     }
 
     fun findImplementationsForSymbol() {
@@ -1061,112 +1020,6 @@ fun CodeEditorScreen(
             },
         )
     }
-    if (renameDialogOpen && workspaceDir != null) {
-        // Milestone 2: preview-before-rename with undo. The engine is an
-        // explicitly text-based rename (see RenameEngine.PROVIDER_LABEL).
-        var renamePreview by remember(renameOldName) {
-            mutableStateOf<com.codeair.mhe.workspace.ReplacePreview?>(null)
-        }
-        AlertDialog(
-            onDismissRequest = { renameDialogOpen = false },
-            title = { Text("Rename symbol: $renameOldName") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = renameNewName,
-                        onValueChange = {
-                            renameNewName = it
-                            renamePreview = null
-                        },
-                        singleLine = true,
-                        label = { Text("New symbol name") },
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = com.codeair.mhe.editor.RenameEngine.PROVIDER_LABEL,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    renamePreview?.let { preview ->
-                        Spacer(Modifier.height(6.dp))
-                        if (preview.note != null && preview.totalFiles == 0) {
-                            Text(
-                                text = preview.note,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        } else {
-                            Text(
-                                text = "${preview.totalMatches} occurrence(s) in ${preview.totalFiles} file(s):",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            preview.filePlans.take(8).forEach { plan ->
-                                Text(
-                                    text = "• ${plan.filePath} (${plan.matchCount})",
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (preview.filePlans.size > 8) {
-                                Text(
-                                    text = "…and ${preview.filePlans.size - 8} more file(s)",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (renamePreview == null) {
-                        TextButton(
-                            onClick = {
-                                // QA H31: preview walks the workspace tree —
-                                // suspend + IO-dispatched in the coordinator.
-                                scope.launch {
-                                    renamePreview = onPlanRename(renameOldName, renameNewName)
-                                }
-                            },
-                            enabled = renameNewName.isNotBlank() && renameNewName != renameOldName,
-                        ) { Text("Preview") }
-                    } else {
-                        val preview = renamePreview
-                        TextButton(
-                            onClick = {
-                                val oldSym = renameOldName
-                                renameDialogOpen = false
-                                renamePreview = null
-                                scope.launch {
-                                    if (preview != null && preview.totalFiles > 0) {
-                                        onApplyRename(preview)
-                                        // Refresh the open buffer from disk.
-                                        try {
-                                            val newContent = withContext(Dispatchers.IO) {
-                                                val f = File(filePath)
-                                                if (f.exists()) f.readText() else null
-                                            } ?: return@launch
-                                            value = TextFieldValue(newContent)
-                                            savedText = newContent
-                                            lastReportedText = newContent
-                                        } catch (_: Exception) {}
-                                    }
-                                }
-                            },
-                            enabled = (renamePreview?.totalFiles ?: 0) > 0,
-                        ) { Text("Rename") }
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameDialogOpen = false }) { Text("Cancel") }
-            },
-        )
-    }
-
     if (referencesOpen) {
         ModalBottomSheet(onDismissRequest = { referencesOpen = false }) {
             Column(
@@ -1258,92 +1111,6 @@ fun CodeEditorScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text(diag.message, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                         Text("Line ${diag.lineNumber}, Col ${diag.column} · ${diag.ruleId}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (hoverDialogOpen) {
-        AlertDialog(
-            onDismissRequest = { hoverDialogOpen = false },
-            title = { Text("Symbol Info: ${getSymbolUnderCursor()}") },
-            text = {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Text(
-                        text = hoverContent,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { hoverDialogOpen = false }) { Text("Close") }
-            },
-        )
-    }
-
-    if (codeActionsOpen) {
-        ModalBottomSheet(onDismissRequest = { codeActionsOpen = false }) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .height(380.dp)
-                    .padding(horizontal = 18.dp),
-            ) {
-                Text("Code Actions & Quick Fixes", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(8.dp))
-                if (activeCodeActions.isEmpty()) {
-                    Text("No code actions available at cursor line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    androidx.compose.foundation.lazy.LazyColumn {
-                        items(activeCodeActions.size) { idx ->
-                            val action = activeCodeActions[idx]
-                            Surface(
-                                // QA H2: tapping a quick fix applies its edit
-                                // to the buffer (the user still reviews + saves).
-                                // Actions only ever carry a real edit now.
-                                onClick = {
-                                    codeActionsOpen = false
-                                    val newText = action.newText
-                                    if (newText != null &&
-                                        (action.targetFile == null || action.targetFile == filePath)
-                                    ) {
-                                        val cursor = value.selection.start.coerceAtMost(newText.length)
-                                        applyEdit(TextFieldValue(newText, TextRange(cursor)))
-                                        bracketPair = findBracketPair(newText, cursor)
-                                        onShowToast("Quick fix applied")
-                                    } else {
-                                        onShowToast("This quick fix could not be applied.")
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Default.PlayArrow,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Column {
-                                        Text(action.title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                        Text(action.kind, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -1537,13 +1304,6 @@ fun CodeEditorScreen(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Rename symbol") },
-                            onClick = {
-                                menuOpen = false
-                                triggerRenameSymbol()
-                            },
-                        )
-                        DropdownMenuItem(
                             text = { Text("Undo rename") },
                             onClick = {
                                 menuOpen = false
@@ -1552,20 +1312,6 @@ fun CodeEditorScreen(
                                         onShowToast("Nothing to undo: no rename has been applied.")
                                     }
                                 }
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Hover doc & info") },
-                            onClick = {
-                                menuOpen = false
-                                triggerHover()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Code actions & fixes") },
-                            onClick = {
-                                menuOpen = false
-                                triggerCodeActions()
                             },
                         )
                         DropdownMenuItem(

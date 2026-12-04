@@ -3540,14 +3540,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onEditorSplitStateChanged(splitState: com.codeair.mhe.editor.EditorSplitState) =
         editorCoordinator.onSplitStateChanged(splitState)
 
-    suspend fun planRenameSymbol(oldName: String, newName: String): com.codeair.mhe.workspace.ReplacePreview? =
-        editorCoordinator.planRenameSymbol(oldName, newName)
-
-    suspend fun applyRenameSymbol(
-        preview: com.codeair.mhe.workspace.ReplacePreview,
-        includeFiles: Set<String>? = null,
-    ): Unit = editorCoordinator.applyRenameSymbol(preview, includeFiles)
-
     suspend fun undoLastRename(): Boolean = editorCoordinator.undoLastRename()
 
     fun closeFile() =

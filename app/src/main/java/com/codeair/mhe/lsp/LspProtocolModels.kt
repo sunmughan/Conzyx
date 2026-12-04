@@ -58,14 +58,6 @@ data class LspCompletionItem(
     val insertText: String? = null,
 )
 
-data class LspCodeAction(
-    val title: String,
-    val kind: String = "quickfix",
-    val isPreferred: Boolean = false,
-    val newText: String? = null,
-    val targetFile: String? = null,
-)
-
 data class LspServerStatus(
     val language: String,
     /**

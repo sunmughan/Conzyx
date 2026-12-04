@@ -55,7 +55,6 @@ object KeyboardCommandMap {
         EditorCommand("editor.goToLine", "Go to line", "Navigate", KeyShortcut(ctrlOrCmd = true, key = "G")),
         EditorCommand("editor.goToDefinition", "Go to definition", "Navigate", KeyShortcut(ctrlOrCmd = true, key = "B")),
         EditorCommand("editor.findReferences", "Find references", "Navigate", KeyShortcut(shift = true, key = "F12")),
-        EditorCommand("editor.renameSymbol", "Rename symbol", "Navigate", KeyShortcut(shift = true, key = "F6")),
         EditorCommand("editor.toggleOutline", "Toggle outline", "View", KeyShortcut(ctrlOrCmd = true, shift = true, key = "O")),
         EditorCommand("editor.toggleWordWrap", "Toggle word wrap", "View", KeyShortcut(alt = true, key = "Z")),
         EditorCommand("editor.splitEditor", "Split editor", "View", KeyShortcut(ctrlOrCmd = true, key = "\\")),

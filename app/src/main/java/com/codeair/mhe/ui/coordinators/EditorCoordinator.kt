@@ -669,60 +669,6 @@ class EditorCoordinator(
         runCatching { ProcessLifecycleOwner.get().lifecycle.removeObserver(backgroundObserver) }
     }
 
-    /** Plans a rename; returns the preview for the UI to review. */
-    suspend fun planRenameSymbol(
-        oldName: String,
-        newName: String,
-    ): com.codeair.mhe.workspace.ReplacePreview? = withContext(Dispatchers.IO) {
-        // QA H31: the preview walks the whole workspace tree + reads
-        // every matching file. That used to run on the main thread
-        // (called synchronously from the rename dialog's Preview button).
-        val project = host.state().activeProject ?: return@withContext null
-        RenameEngine.planRename(workspaceRootFor(project), oldName, newName)
-    }
-
-    /**
-     * Applies a rename plan and refreshes the open buffer if it was affected.
-     * Toasts the human-readable summary (the UI previously received the
-     * summary as a return value and ignored it — no confirmation shown).
-     * Only the disk work runs on IO: buffer refresh stays on the caller's
-     * (main) thread because EditorBufferManager is not synchronized.
-     */
-    suspend fun applyRenameSymbol(
-        preview: com.codeair.mhe.workspace.ReplacePreview,
-        includeFiles: Set<String>? = null,
-    ) {
-        val project = host.state().activeProject ?: return
-        if (preview.note != null && preview.totalFiles == 0) return
-        val transaction = withContext(Dispatchers.IO) {
-            // QA H31: file readText/writes across every matching file.
-            RenameEngine.applyRename(workspaceRootFor(project), preview, includeFiles)
-        }
-        lastRenameTransaction = transaction
-        // Refresh open buffers whose files changed on disk.
-        transaction.appliedFiles.forEach { path ->
-            val buffer = bufferManager.getBuffer(path)
-            if (buffer != null && !buffer.isDirty) {
-                val diskContent = runCatching {
-                    File(workspaceRootFor(project), path).readText()
-                }.getOrNull()
-                if (diskContent != null) {
-                    bufferManager.syncFromDisk(path, diskContent)
-                    if (host.state().openedFilePath == path) {
-                        host.updateState { it.copy(openedFileContent = diskContent) }
-                    }
-                }
-            }
-        }
-        val summary = "Renamed ${transaction.matchesReplaced} occurrence(s) in ${transaction.filesChanged} file(s)"
-        host.updateState {
-            it.copy(
-                editorDirtyPaths = bufferManager.dirtyBuffers().map { b -> b.path }.toSet(),
-                toastMessage = summary,
-            )
-        }
-    }
-
     /** Undoes the last rename; returns true when something was restored. */
     suspend fun undoLastRename(): Boolean {
         val transaction = lastRenameTransaction ?: return false
