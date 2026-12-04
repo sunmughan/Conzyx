@@ -3904,7 +3904,7 @@ async function main() {
       if (selector !== undefined) {
         const target = resolveTabSwitchTarget(pages, selector);
         if (!target) {
-          console.error(`No tab matches "${selector}". Valid indexes: 0..${pages.length - 1}.`);
+          console.error(`No tab matches "${'$'}{selector}". Valid indexes: 0..${'$'}{pages.length - 1}.`);
           browser.disconnect();
           process.exit(1);
         }
@@ -3913,7 +3913,7 @@ async function main() {
         const title = await target.title().catch(() => '');
         updateAttachTab(url, title);
         console.log(JSON.stringify({ status: 'switched', index: pages.indexOf(target), url, title }));
-        agentLog('tabs', `switched to ${url}`);
+        agentLog('tabs', `switched to ${'$'}{url}`);
         browser.disconnect();
         process.exit(0);
         break;
