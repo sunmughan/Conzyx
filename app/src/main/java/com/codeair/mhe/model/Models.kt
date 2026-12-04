@@ -41,7 +41,7 @@ enum class ProviderKind(
         fixedBaseUrl = true,
         fixedProtocol = true,
     ),
-    OPENAI("OpenAI API", "Use your OpenAI API key", ProviderProtocol.OPENAI_CHAT, "https://api.openai.com/v1", "gpt-5-codex"),
+    OPENAI("OpenAI API", "Use your OpenAI API key", ProviderProtocol.OPENAI_CHAT, "https://api.openai.com/v1", "gpt-6.2-sol"),
     CUSTOM("Custom API", "Anthropic-compatible endpoint", ProviderProtocol.ANTHROPIC_GATEWAY, "", "", true),
 }
 

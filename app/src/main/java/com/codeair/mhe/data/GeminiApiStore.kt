@@ -10,7 +10,7 @@ const val GEMINI_API_DEFAULT_MODEL = "gemini-4-argon"
 val GEMINI_API_MODELS: List<Pair<String, String>> = listOf(
     "gemini-4-argon" to "Gemini 4 Argon",
     "gemini-3.8-flash" to "Gemini 3.8 Flash",
-    "gemini-3.1-pro" to "Gemini 3.1 Pro",
+    "gemini-3.1-pro-preview" to "Gemini 3.1 Pro",
 )
 
 class GeminiApiStore(context: Context) {
@@ -49,7 +49,12 @@ class GeminiApiStore(context: Context) {
 
     var apiModel: String
         get() = runCatching {
-            prefs.getString(KEY_MODEL, GEMINI_API_DEFAULT_MODEL) ?: GEMINI_API_DEFAULT_MODEL
+            // "gemini-3.1-pro" was never a real API ID (the real ID is
+            // gemini-3.1-pro-preview); a stored copy falls back to default.
+            when (val stored = prefs.getString(KEY_MODEL, GEMINI_API_DEFAULT_MODEL)) {
+                "gemini-3.1-pro" -> GEMINI_API_DEFAULT_MODEL
+                else -> stored ?: GEMINI_API_DEFAULT_MODEL
+            }
         }.getOrDefault(GEMINI_API_DEFAULT_MODEL)
         set(value) {
             if (GEMINI_API_MODELS.none { it.first == value }) return

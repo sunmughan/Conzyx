@@ -134,6 +134,20 @@ private data class KeyConnectionStatus(
     val label: String = if (successful == true) "Verified" else "Failed",
 )
 
+/** Fallback Antigravity CLI model slugs, shown only when the live `agy models` refresh returns nothing. Every entry is a real CLI slug (effort is part of the slug); the live refresh stays the source of truth. */
+internal val ANTIGRAVITY_FALLBACK_MODELS: List<String> = listOf(
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.6-flash-high",
+    "gemini-3.6-flash-medium",
+    "gemini-3.6-flash-low",
+    "gemini-3.1-pro-high",
+    "gemini-3.1-pro-low",
+    "claude-sonnet-4-6",
+    "claude-opus-4-6-thinking",
+    "gpt-oss-120b-medium",
+)
+
 /** Formats Antigravity model identifiers into clean, human-friendly names. */
 internal fun formatAntigravityModelName(id: String): String = when (id) {
     "gemini-3.8-flash-high" -> "Gemini 3.8 Flash (High)"
@@ -185,6 +199,9 @@ fun AgentScreen(
     onActivateApiKey: (ProviderKind, String) -> List<ApiKeyInfo>,
     onRemoveApiKey: (ProviderKind, String) -> List<ApiKeyInfo>,
     onSelectAgent: (AgentKind) -> Unit = {},
+    // Run: selects the agent and opens its project chat. The caller owns
+    // selection + navigation; this screen never navigates itself.
+    onRunAgent: (AgentKind) -> Unit = {},
     onInstallAgent: (AgentKind) -> Unit = {},
     onCancelAgentInstall: () -> Unit = {},
     onCheckAgentUpdates: () -> Unit = {},
@@ -273,18 +290,7 @@ fun AgentScreen(
 
     val antigravityModelList = remember(state.antigravityModels) {
         if (state.antigravityModels.isNotEmpty()) state.antigravityModels
-        else listOf(
-            "gemini-3.8-flash-high",
-            "gemini-3.8-flash-medium",
-            "gemini-3.6-flash-high",
-            "gemini-3.6-flash-medium",
-            "gemini-3.6-flash-low",
-            "gemini-3.1-pro-high",
-            "gemini-3.1-pro-low",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6-thinking",
-            "gpt-oss-120b-medium",
-        )
+        else ANTIGRAVITY_FALLBACK_MODELS
     }
 
     val filteredAntigravityModels = remember(antigravityModelList, antigravitySearch) {
@@ -1053,6 +1059,19 @@ fun AgentScreen(
                                     Text("Install ${viewedAgent.title}", fontWeight = FontWeight.Bold)
                                 }
                             }
+                        }
+                    } else {
+                        // Run: offered only for an installed agent (the
+                        // install card above covers the rest). The callback
+                        // selects the agent and opens chat; this screen
+                        // never navigates itself.
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { onRunAgent(viewedAgent) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("Run ${viewedAgent.title}", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -2518,7 +2537,7 @@ private fun AgentCodexCard(
             value = model,
             onValueChange = { model = it; savedTick = false },
             label = { Text("Model (optional)") },
-            placeholder = { Text("gpt-5-codex (blank = Codex default)") },
+            placeholder = { Text("gpt-6.2-sol (blank = Codex default)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
@@ -2848,12 +2867,11 @@ private fun AgentSelectionDot(selected: Boolean) {
     }
 }
 
-/** Provides popular default models for providers when discovery hasn't been run or is unavailable. */
-private fun defaultModelsForProvider(kind: ProviderKind): List<DiscoveredModel> = when (kind) {
+/** Provides popular default models for providers when discovery hasn't been run or is unavailable. Internal so tests can pin the recommended IDs to verified ones. */
+internal fun defaultModelsForProvider(kind: ProviderKind): List<DiscoveredModel> = when (kind) {
     ProviderKind.DEEPSEEK -> listOf(
-        DiscoveredModel("deepseek-chat", "DeepSeek V3.2 (chat)"),
-        DiscoveredModel("deepseek-reasoner", "DeepSeek R1 (reasoning)"),
         DiscoveredModel("deepseek-v4-flash", "DeepSeek-V4 Flash (fast)"),
+        DiscoveredModel("deepseek-v4-pro", "DeepSeek-V4 Pro (reasoning)"),
     )
     ProviderKind.OPENCODE_ZEN -> listOf(
         DiscoveredModel(ProviderKind.OPENCODE_ZEN.defaultModel, "OpenCode Zen default"),
@@ -2877,20 +2895,19 @@ private fun defaultModelsForProvider(kind: ProviderKind): List<DiscoveredModel> 
         DiscoveredModel("microsoft/phi-4", "Phi-4"),
     )
     ProviderKind.ANTHROPIC -> listOf(
-        DiscoveredModel("claude-3-7-sonnet-20250219", "Claude 3.7 Sonnet (Hybrid)"),
-        DiscoveredModel("claude-3-5-sonnet-20241022", "Claude 3.5 Sonnet v2"),
-        DiscoveredModel("claude-3-5-haiku-20241022", "Claude 3.5 Haiku"),
+        DiscoveredModel("claude-sonnet-4-6", "Claude Sonnet 4.6 (recommended)"),
+        DiscoveredModel("claude-opus-4-6", "Claude Opus 4.6 (most capable)"),
+        DiscoveredModel("claude-haiku-4-5-20251001", "Claude Haiku 4.5 (fast)"),
     )
     ProviderKind.LLM_ROUTER -> listOf(
         DiscoveredModel("deepseek/deepseek-r1", "DeepSeek R1 (via OpenRouter)"),
-        DiscoveredModel("anthropic/claude-3.7-sonnet", "Claude 3.7 Sonnet"),
+        DiscoveredModel("anthropic/claude-sonnet-4.6", "Claude Sonnet 4.6"),
         DiscoveredModel("openai/gpt-4o", "GPT-4o"),
         DiscoveredModel("meta-llama/llama-3.3-70b-instruct", "Llama 3.3 70B"),
     )
     ProviderKind.KIMI -> listOf(
         DiscoveredModel("kimi-k2.6", "Kimi K2.6"),
-        DiscoveredModel("moonshot-v1-8k", "Moonshot v1 8K"),
-        DiscoveredModel("moonshot-v1-32k", "Moonshot v1 32K"),
+        DiscoveredModel("kimi-k3", "Kimi K3 (flagship)"),
     )
     else -> if (kind.defaultModel.isNotBlank()) listOf(
         DiscoveredModel(kind.defaultModel, "${kind.title} Default (${kind.defaultModel})")
