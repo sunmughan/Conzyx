@@ -231,4 +231,156 @@ object CodeFoldingEngine {
     fun isLineHiddenByFold(lineNumber: Int, activeFolds: Set<FoldableRange>): Boolean {
         return activeFolds.any { range -> lineNumber > range.startLine && lineNumber <= range.endLine }
     }
+
+    /**
+     * Collapses [activeFolds] out of [text] for display: the first line of
+     * each folded range stays, the lines after it up to the range end are
+     * removed, and one "… N lines folded" marker line takes their place.
+     * The underlying buffer text is untouched — this only builds the visible
+     * text plus the offset maps the editor's VisualTransformation needs to
+     * keep cursor/selection in original coordinates.
+     */
+    fun foldText(text: String, activeFolds: Set<FoldableRange>): FoldedText {
+        val lines = text.split('\n')
+        if (activeFolds.isEmpty()) {
+            return FoldedText(
+                visibleText = text,
+                lines = lines.mapIndexed { index, line -> FoldedLine(index + 1, line) },
+                keptSpans = listOf(KeptSpan(0, text.length, 0)),
+                markerSpans = emptyList(),
+                originalLength = text.length,
+            )
+        }
+        // Char offset of each line start.
+        val starts = IntArray(lines.size)
+        var offset = 0
+        for (i in lines.indices) {
+            starts[i] = offset
+            offset += lines[i].length + 1
+        }
+        val hidden = BooleanArray(lines.size)
+        for (range in activeFolds) {
+            for (lineNumber in (range.startLine + 1)..range.endLine) {
+                if (lineNumber in 1..lines.size) hidden[lineNumber - 1] = true
+            }
+        }
+        val visibleLines = mutableListOf<FoldedLine>()
+        val keptSpans = mutableListOf<KeptSpan>()
+        val markerSpans = mutableListOf<MarkerSpan>()
+        val builder = StringBuilder()
+        var visibleLength = 0
+        var i = 0
+        while (i < lines.size) {
+            if (hidden[i]) {
+                i++
+                continue
+            }
+            // Keep this line verbatim, including its newline (except the
+            // last line, which has none). Adjacent kept lines merge into
+            // one span so the offset maps stay short.
+            val lineStart = starts[i]
+            val hasNewline = i < lines.size - 1
+            val chunkLength = lines[i].length + if (hasNewline) 1 else 0
+            val previous = keptSpans.lastOrNull()
+            if (previous != null && previous.originalEnd == lineStart) {
+                keptSpans[keptSpans.lastIndex] = previous.copy(originalEnd = lineStart + chunkLength)
+            } else {
+                keptSpans.add(KeptSpan(lineStart, lineStart + chunkLength, visibleLength))
+            }
+            builder.append(lines[i])
+            if (hasNewline) builder.append('\n')
+            visibleLength += chunkLength
+            visibleLines.add(FoldedLine(i + 1, lines[i]))
+            // One marker line for the hidden run directly after this line.
+            var run = 0
+            var j = i + 1
+            while (j < lines.size && hidden[j]) {
+                run++
+                j++
+            }
+            if (run > 0) {
+                val markerText = if (run == 1) "… 1 line folded" else "… $run lines folded"
+                val hasMore = j < lines.size
+                markerSpans.add(
+                    MarkerSpan(
+                        visibleStart = visibleLength,
+                        visibleEnd = visibleLength + markerText.length + if (hasMore) 1 else 0,
+                        originalAnchor = starts[i + 1],
+                    )
+                )
+                builder.append(markerText)
+                if (hasMore) builder.append('\n')
+                visibleLength += markerText.length + if (hasMore) 1 else 0
+                visibleLines.add(FoldedLine(null, markerText, isMarker = true))
+                i = j
+            } else {
+                i++
+            }
+        }
+        return FoldedText(
+            visibleText = builder.toString(),
+            lines = visibleLines,
+            keptSpans = keptSpans,
+            markerSpans = markerSpans,
+            originalLength = text.length,
+        )
+    }
+}
+
+/** One visible line after folding: a kept source line, or a fold marker. */
+data class FoldedLine(
+    /** 1-based source line, null for a marker line. */
+    val originalLineNumber: Int?,
+    val text: String,
+    val isMarker: Boolean = false,
+)
+
+/** A char span of the original text kept verbatim in the folded view. */
+data class KeptSpan(val originalStart: Int, val originalEnd: Int, val visibleStart: Int)
+
+/** A marker line inserted in the folded view; it maps back to the first hidden char. */
+data class MarkerSpan(val visibleStart: Int, val visibleEnd: Int, val originalAnchor: Int)
+
+/**
+ * The folded view of a buffer: visible text plus the maps between original
+ * and visible offsets. Offsets inside a hidden region map to the marker
+ * line (original -> visible) and to the first hidden char (visible -> original).
+ */
+data class FoldedText(
+    val visibleText: String,
+    val lines: List<FoldedLine>,
+    val keptSpans: List<KeptSpan>,
+    val markerSpans: List<MarkerSpan>,
+    val originalLength: Int,
+) {
+    fun originalToVisible(offset: Int): Int {
+        val o = offset.coerceIn(0, originalLength)
+        for (span in keptSpans) {
+            if (o <= span.originalEnd) {
+                return (span.visibleStart + (o - span.originalStart))
+                    .coerceIn(span.visibleStart, span.visibleStart + (span.originalEnd - span.originalStart))
+            }
+            // o is in the hidden gap before the next kept span: the marker
+            // line just before that span.
+            val nextSpan = keptSpans.getOrNull(keptSpans.indexOf(span) + 1) ?: break
+            if (o < nextSpan.originalStart) {
+                return markerSpans.lastOrNull { it.visibleStart < nextSpan.visibleStart }?.visibleStart
+                    ?: nextSpan.visibleStart
+            }
+        }
+        // Past the last kept span (trailing fold): the last marker line.
+        return markerSpans.lastOrNull()?.visibleStart ?: visibleText.length
+    }
+
+    fun visibleToOriginal(offset: Int): Int {
+        val v = offset.coerceIn(0, visibleText.length)
+        for (marker in markerSpans) {
+            if (v in marker.visibleStart until marker.visibleEnd) return marker.originalAnchor
+        }
+        for (span in keptSpans) {
+            val visibleEnd = span.visibleStart + (span.originalEnd - span.originalStart)
+            if (v in span.visibleStart until visibleEnd) return span.originalStart + (v - span.visibleStart)
+        }
+        return originalLength
+    }
 }

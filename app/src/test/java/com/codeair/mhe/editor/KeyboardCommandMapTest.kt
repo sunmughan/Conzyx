@@ -58,4 +58,24 @@ class KeyboardCommandMapTest {
         // Every command without a shortcut must be touch-accessible (palette/menu).
         assertTrue(noShortcut.all { it.touchAccessible })
     }
+
+    @Test
+    fun commandIdForResolvesUndoRedoAndSave() {
+        assertEquals("editor.undo", KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = false, alt = false, key = "Z"))
+        assertEquals("editor.redo", KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = true, alt = false, key = "Z"))
+        assertEquals("editor.save", KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = false, alt = false, key = "S"))
+        assertEquals("editor.splitEditor", KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = false, alt = false, key = "\\"))
+        assertEquals("editor.findInFile", KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = false, alt = false, key = "F"))
+        assertEquals("editor.findInProject", KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = true, alt = false, key = "F"))
+    }
+
+    @Test
+    fun commandIdForReturnsNullWithoutExactModifierMatch() {
+        // Plain Z (no Ctrl) is typing, not undo.
+        assertNull(KeyboardCommandMap.commandIdFor(ctrlOrCmd = false, shift = false, alt = false, key = "Z"))
+        // Ctrl+Alt+Z is no command.
+        assertNull(KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = false, alt = true, key = "Z"))
+        // Unknown key.
+        assertNull(KeyboardCommandMap.commandIdFor(ctrlOrCmd = true, shift = false, alt = false, key = "Q"))
+    }
 }

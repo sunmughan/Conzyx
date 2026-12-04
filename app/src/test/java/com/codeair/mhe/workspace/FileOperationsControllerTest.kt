@@ -131,6 +131,37 @@ class FileOperationsControllerTest {
     }
 
     @Test
+    fun `moveEntry moves file to a full target file path creating parents`() {
+        controller.createFile(workspaceDir, "doc.txt", "notes")
+        val moveResult = controller.moveEntry(workspaceDir, "doc.txt", "docs/new.kt")
+        assertTrue(moveResult.isSuccess)
+        assertFalse(File(workspaceDir, "doc.txt").exists())
+        val moved = File(workspaceDir, "docs/new.kt")
+        assertTrue(moved.exists())
+        assertEquals("notes", moved.readText())
+    }
+
+    @Test
+    fun `moveEntry refuses to overwrite an existing file`() {
+        controller.createFile(workspaceDir, "a.txt", "a")
+        controller.createFile(workspaceDir, "b.txt", "b")
+        val moveResult = controller.moveEntry(workspaceDir, "a.txt", "b.txt")
+        assertTrue(moveResult.isFailure)
+        assertTrue(moveResult.exceptionOrNull() is FileOperationsController.FileOpError.TargetAlreadyExists)
+        assertEquals("a", File(workspaceDir, "a.txt").readText())
+    }
+
+    @Test
+    fun `moveEntry refuses to move a folder into itself`() {
+        controller.createDirectory(workspaceDir, "pkg")
+        controller.createFile(workspaceDir, "pkg/File.kt", "code")
+        val moveResult = controller.moveEntry(workspaceDir, "pkg", "pkg/inner")
+        assertTrue(moveResult.isFailure)
+        assertTrue(moveResult.exceptionOrNull() is FileOperationsController.FileOpError.InvalidPath)
+        assertTrue(File(workspaceDir, "pkg/File.kt").exists())
+    }
+
+    @Test
     fun `moveEntry fails when source does not exist`() {
         controller.createDirectory(workspaceDir, "dest")
         val moveResult = controller.moveEntry(workspaceDir, "ghost.txt", "dest")

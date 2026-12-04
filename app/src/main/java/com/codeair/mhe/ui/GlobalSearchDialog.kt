@@ -223,6 +223,21 @@ fun GlobalSearchDialog(
                 shape = RoundedCornerShape(12.dp),
             )
 
+            Spacer(Modifier.height(6.dp))
+
+            // File pattern filter, e.g. *.kt — wired to the engine's
+            // existing fileFilter parameter; blank means all files.
+            OutlinedTextField(
+                value = fileFilter,
+                onValueChange = { fileFilter = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("File pattern") },
+                placeholder = { Text("*.kt") },
+                leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                shape = RoundedCornerShape(12.dp),
+            )
+
             if (showReplace) {
                 Spacer(Modifier.height(6.dp))
                 Row(

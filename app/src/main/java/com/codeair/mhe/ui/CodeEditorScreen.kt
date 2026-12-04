@@ -42,12 +42,17 @@ import androidx.compose.material.icons.filled.VerticalSplit
 import com.codeair.mhe.editor.CodeCompletionEngine
 import com.codeair.mhe.editor.CodeFoldingEngine
 import com.codeair.mhe.editor.CompletionItem
+import com.codeair.mhe.editor.EditorUndoEntry
+import com.codeair.mhe.editor.EditorUndoStack
+import com.codeair.mhe.editor.FoldedText
+import com.codeair.mhe.editor.KeyboardCommandMap
 import com.codeair.mhe.editor.DiagnosticSeverity
 import com.codeair.mhe.editor.EditorDiagnostic
 import com.codeair.mhe.editor.EditorDiagnosticsEngine
 import com.codeair.mhe.editor.FoldableRange
 import com.codeair.mhe.lsp.LspCodeAction
 import com.codeair.mhe.lsp.LspManager
+import com.codeair.mhe.model.WorkspaceEntry
 import com.codeair.mhe.runtime.CodeSymbol
 import com.codeair.mhe.runtime.SymbolGraph
 import com.codeair.mhe.runtime.SymbolKind
@@ -55,7 +60,9 @@ import com.codeair.mhe.runtime.SymbolNode
 import com.codeair.mhe.runtime.SymbolReference
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -117,6 +124,13 @@ import kotlin.math.max
 private data class EditorSymbol(val name: String, val line: Int, val offset: Int, val kind: String = "DECLARATION")
 private data class BracketPair(val cursor: Int, val match: Int)
 
+/**
+ * Workspace symbol walks (go to definition, references, implementations,
+ * call hierarchy) read at most this many files under 1 MB each. 40 was too
+ * small for real projects; 200 still bounds the IO burst on a phone.
+ */
+private const val MAX_SYMBOL_SEARCH_FILES = 200
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CodeEditorScreen(
@@ -149,6 +163,14 @@ fun CodeEditorScreen(
     onCreateFolder: (String) -> Boolean = { false },
     onRefreshFiles: () -> Unit = {},
     onPrepareTerminalCommand: (String) -> Unit = {},
+    // Palette Run Build / Run Tests run the detected command through the
+    // terminal's real run path (requestProjectTerminalCommand, which still
+    // asks first for destructive commands). Wired by the parent.
+    onRunTerminalCommand: (String) -> Unit = {},
+    // Command palette file quick open: the workspace file list, passed
+    // through to the palette. Empty by default; the parent passes
+    // state.workspaceFiles so matchingFiles is actually populated.
+    workspaceFiles: List<WorkspaceEntry> = emptyList(),
     onShowToast: (String) -> Unit = {},
     // QA H3: pane-2 save goes to the parent (path-aware save).
     onSaveSecondary: suspend (String, String) -> Boolean = { _, _ -> false },
@@ -201,6 +223,40 @@ fun CodeEditorScreen(
     var searchInSelection by rememberSaveable(filePath) { mutableStateOf(false) }
     var selectionRangeAtSearch by remember(filePath) { mutableStateOf<TextRange?>(null) }
     var bracketPair by remember(filePath) { mutableStateOf<BracketPair?>(null) }
+    // Undo/redo: one bounded stack per open file (remember keyed on
+    // filePath). User edits go through applyEdit so the pre-edit state is
+    // pushed; programmatic resets (source load, rename refresh) bypass it
+    // and clear the stack instead. Pane 2 has no stack (primary pane only).
+    val undoStack = remember(filePath) { EditorUndoStack() }
+    var canUndo by remember(filePath) { mutableStateOf(false) }
+    var canRedo by remember(filePath) { mutableStateOf(false) }
+    fun refreshUndoState() {
+        canUndo = undoStack.canUndo
+        canRedo = undoStack.canRedo
+    }
+    fun applyEdit(next: TextFieldValue) {
+        if (next.text != value.text) {
+            undoStack.push(EditorUndoEntry(value.text, value.selection.start, value.selection.end))
+        }
+        value = next
+        refreshUndoState()
+    }
+    fun undoEdit() {
+        if (readOnly) return
+        val current = EditorUndoEntry(value.text, value.selection.start, value.selection.end)
+        val previous = undoStack.undo(current) ?: return
+        value = TextFieldValue(previous.text, TextRange(previous.selectionStart, previous.selectionEnd))
+        bracketPair = findBracketPair(previous.text, previous.selectionStart)
+        refreshUndoState()
+    }
+    fun redoEdit() {
+        if (readOnly) return
+        val current = EditorUndoEntry(value.text, value.selection.start, value.selection.end)
+        val next = undoStack.redo(current) ?: return
+        value = TextFieldValue(next.text, TextRange(next.selectionStart, next.selectionEnd))
+        bracketPair = findBracketPair(next.text, next.selectionStart)
+        refreshUndoState()
+    }
     var saving by rememberSaveable(filePath) { mutableStateOf(false) }
     var showDiscardDialog by rememberSaveable(filePath) { mutableStateOf(false) }
     var splitScreenOpen by rememberSaveable(filePath) { mutableStateOf(false) }
@@ -259,6 +315,9 @@ fun CodeEditorScreen(
         selectionRangeAtSearch = null
         // Milestone 2: a programmatic source reset is not a user edit.
         lastReportedText = source
+        // A fresh file load invalidates the undo history for the old content.
+        undoStack.clear()
+        refreshUndoState()
     }
 
     val dirty = value.text != savedText
@@ -308,6 +367,15 @@ fun CodeEditorScreen(
     val foldableRanges = remember(value.text, language) {
         CodeFoldingEngine.findFoldableRanges(value.text, language)
     }
+    // Folding: the visible text + gutter numbers with active folds collapsed.
+    // Null when nothing is folded, so the pane renders exactly as before.
+    val foldedText: FoldedText? = remember(value.text, activeFolds) {
+        if (activeFolds.isEmpty()) null else CodeFoldingEngine.foldText(value.text, activeFolds)
+    }
+    val paneLineNumbers = remember(foldedText, lineNumbers) {
+        foldedText?.lines?.joinToString("\n") { if (it.isMarker) "…" else it.originalLineNumber.toString() }
+            ?: lineNumbers
+    }
     val diagnostics = remember(value.text, filePath) {
         EditorDiagnosticsEngine.analyzeDocument(value.text, filePath)
     }
@@ -323,7 +391,7 @@ fun CodeEditorScreen(
         val replaceStart = (cursor - prefix.length).coerceAtLeast(0)
         val newText = value.text.substring(0, replaceStart) + item.insertText + value.text.substring(cursor)
         val newCursor = (replaceStart + item.insertText.length).coerceAtMost(newText.length)
-        value = TextFieldValue(newText, TextRange(newCursor))
+        applyEdit(TextFieldValue(newText, TextRange(newCursor)))
     }
 
     fun getSymbolUnderCursor(): String {
@@ -350,12 +418,16 @@ fun CodeEditorScreen(
         }
         scope.launch {
             val target = withContext(Dispatchers.IO) {
-                val files = dir.walkTopDown().filter { it.isFile && it.length() < 1_000_000 }.take(40).associate {
+                val files = dir.walkTopDown().filter { it.isFile && it.length() < 1_000_000 }.take(MAX_SYMBOL_SEARCH_FILES).associate {
                     it.relativeTo(dir).invariantSeparatorsPath to runCatching { it.readText() }.getOrDefault("")
                 }
                 val summaries = files.map { (p, c) -> SemanticCodeEngine.parseFile(p, c) }
                 SemanticCodeEngine.findDefinitions(sym, summaries, exactMatch = true).firstOrNull()
-            } ?: return@launch
+            }
+            if (target == null) {
+                onShowToast("No definition found for '$sym'.")
+                return@launch
+            }
             onNavigateToFileLine?.invoke(File(dir, target.first).absolutePath, target.second.line)
         }
     }
@@ -375,7 +447,7 @@ fun CodeEditorScreen(
         // main thread (menu click). Disk work on IO, state on Main.
         scope.launch {
             val refs = withContext(Dispatchers.IO) {
-                val files = dir.walkTopDown().filter { it.isFile && it.length() < 1_000_000 }.take(40).associate {
+                val files = dir.walkTopDown().filter { it.isFile && it.length() < 1_000_000 }.take(MAX_SYMBOL_SEARCH_FILES).associate {
                     it.relativeTo(dir).invariantSeparatorsPath to runCatching { it.readText() }.getOrDefault("")
                 }
                 val summaries = files.map { (p, c) -> SemanticCodeEngine.parseFile(p, c) }
@@ -417,12 +489,15 @@ fun CodeEditorScreen(
 
     fun findImplementationsForSymbol() {
         val sym = getSymbolUnderCursor()
-        if (sym.isBlank()) return
+        if (sym.isBlank()) {
+            onShowToast("Place the cursor on a symbol to find implementations.")
+            return
+        }
         val dir = workspaceDir
         scope.launch {
             val graph = withContext(Dispatchers.IO) {
                 if (dir != null) {
-                    val files = dir.walkTopDown().filter { it.isFile && it.length() < 800_000 }.take(40).associate {
+                    val files = dir.walkTopDown().filter { it.isFile && it.length() < 800_000 }.take(MAX_SYMBOL_SEARCH_FILES).associate {
                         it.relativeTo(dir).invariantSeparatorsPath to runCatching { it.readText() }.getOrDefault("")
                     }
                     val summaries = files.map { (p, c) -> SemanticCodeEngine.parseFile(p, c) }
@@ -433,18 +508,24 @@ fun CodeEditorScreen(
                 }
             }
             activeImplementations = graph.getImplementations(sym)
+            if (activeImplementations.isEmpty()) {
+                onShowToast("No implementations found for '$sym'.")
+            }
             implementationsOpen = true
         }
     }
 
     fun showCallHierarchyForSymbol() {
         val sym = getSymbolUnderCursor()
-        if (sym.isBlank()) return
+        if (sym.isBlank()) {
+            onShowToast("Place the cursor on a symbol to view its call hierarchy.")
+            return
+        }
         val dir = workspaceDir
         scope.launch {
             val graph = withContext(Dispatchers.IO) {
                 if (dir != null) {
-                    val files = dir.walkTopDown().filter { it.isFile && it.length() < 800_000 }.take(40).associate {
+                    val files = dir.walkTopDown().filter { it.isFile && it.length() < 800_000 }.take(MAX_SYMBOL_SEARCH_FILES).associate {
                         it.relativeTo(dir).invariantSeparatorsPath to runCatching { it.readText() }.getOrDefault("")
                     }
                     val summaries = files.map { (p, c) -> SemanticCodeEngine.parseFile(p, c) }
@@ -503,8 +584,10 @@ fun CodeEditorScreen(
     }
 
     // QA H1: Run Build / Run Tests resolve the project's real command and
-    // prefill it in the Terminal tab for review + Run. No detectable
-    // command means honest feedback, never an invented command.
+    // run it through the terminal's real run path (which still asks first
+    // for destructive commands), then switch to the Terminal tab so the
+    // output is visible. No detectable command means honest feedback,
+    // never an invented command.
     fun runPaletteCommand(forTests: Boolean) {
         val dir = workspaceDir
         if (dir == null) {
@@ -519,7 +602,7 @@ fun CodeEditorScreen(
             )
             return
         }
-        onPrepareTerminalCommand(command)
+        onRunTerminalCommand(command)
         onPaletteNavigate("terminal")
     }
 
@@ -535,6 +618,15 @@ fun CodeEditorScreen(
         // far. The line height converts through the real density now.
         val lineHeightPx = with(density) { EDITOR_LINE_HEIGHT.toPx() }
         scope.launch { vertical.animateScrollTo(goToLineScrollOffset(target, lineHeightPx)) }
+    }
+
+    /** Jumps to a symbol-graph node: workspace-relative path, else this file. */
+    fun navigateToSymbol(node: SymbolNode) {
+        if (workspaceDir != null) {
+            onNavigateToFileLine?.invoke(File(workspaceDir, node.filePath).absolutePath, node.line)
+        } else {
+            goToLine(node.line)
+        }
     }
 
     // Phase 3 — deep links: jump once to the line requested by a chat or
@@ -613,7 +705,7 @@ fun CodeEditorScreen(
             before.substring(0, start) + replace + before.substring(start)
         }
         val cursor = (start + replace.length).coerceAtMost(replaced.length)
-        value = TextFieldValue(replaced, TextRange(cursor))
+        applyEdit(TextFieldValue(replaced, TextRange(cursor)))
         bracketPair = findBracketPair(replaced, cursor)
     }
 
@@ -622,7 +714,7 @@ fun CodeEditorScreen(
         val replaced = value.text.replace(find, replace, ignoreCase = true)
         if (replaced != value.text) {
             val cursor = value.selection.start.coerceAtMost(replaced.length)
-            value = TextFieldValue(replaced, TextRange(cursor))
+            applyEdit(TextFieldValue(replaced, TextRange(cursor)))
             bracketPair = findBracketPair(replaced, cursor)
         }
     }
@@ -907,8 +999,10 @@ fun CodeEditorScreen(
 
     if (commandPaletteOpen) {
         CommandPalette(
+            workspaceFiles = workspaceFiles,
             hasActiveEditor = true,
             onDismiss = { commandPaletteOpen = false },
+            onFileSelected = { path -> onNavigateToFileLine?.invoke(path, 1) },
             onActionSelected = { actionId ->
                 when (actionId) {
                     "save_file" -> {
@@ -1225,7 +1319,7 @@ fun CodeEditorScreen(
                                         (action.targetFile == null || action.targetFile == filePath)
                                     ) {
                                         val cursor = value.selection.start.coerceAtMost(newText.length)
-                                        value = TextFieldValue(newText, TextRange(cursor))
+                                        applyEdit(TextFieldValue(newText, TextRange(cursor)))
                                         bracketPair = findBracketPair(newText, cursor)
                                         onShowToast("Quick fix applied")
                                     } else {
@@ -1317,7 +1411,21 @@ fun CodeEditorScreen(
                     Text("No incoming callers detected.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     activeCallers.take(6).forEach { caller ->
-                        Text("• ${caller.name} in ${caller.filePath}:${caller.line}", fontSize = 12.sp)
+                        Surface(
+                            onClick = {
+                                callHierarchyOpen = false
+                                navigateToSymbol(caller)
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        ) {
+                            Text(
+                                "• ${caller.name} in ${caller.filePath}:${caller.line}",
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -1326,7 +1434,21 @@ fun CodeEditorScreen(
                     Text("No outgoing calls detected.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     activeCallees.take(6).forEach { callee ->
-                        Text("• ${callee.name} in ${callee.filePath}:${callee.line}", fontSize = 12.sp)
+                        Surface(
+                            onClick = {
+                                callHierarchyOpen = false
+                                navigateToSymbol(callee)
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        ) {
+                            Text(
+                                "• ${callee.name} in ${callee.filePath}:${callee.line}",
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1425,7 +1547,11 @@ fun CodeEditorScreen(
                             text = { Text("Undo rename") },
                             onClick = {
                                 menuOpen = false
-                                scope.launch { onUndoRename() }
+                                scope.launch {
+                                    if (!onUndoRename()) {
+                                        onShowToast("Nothing to undo: no rename has been applied.")
+                                    }
+                                }
                             },
                         )
                         DropdownMenuItem(
@@ -1731,11 +1857,12 @@ fun CodeEditorScreen(
                             value = value,
                             onValueChange = {
                                 if (!readOnly) {
-                                    value = it
+                                    applyEdit(it)
                                     bracketPair = findBracketPair(it.text, it.selection.start)
                                 }
                             },
-                            lineNumbers = lineNumbers,
+                            lineNumbers = paneLineNumbers,
+                            foldedText = foldedText,
                             vertical = vertical,
                             horizontal = horizontal,
                             wordWrap = wordWrap,
@@ -1746,6 +1873,13 @@ fun CodeEditorScreen(
                             onPaletteShortcut = { commandPaletteOpen = true },
                             onCloseShortcut = { if (dirty && !readOnly) showDiscardDialog = true else onClose() },
                             onSplitShortcut = { splitScreenOpen = !splitScreenOpen },
+                            onUndoShortcut = ::undoEdit,
+                            onRedoShortcut = ::redoEdit,
+                            onCloseAllTabsShortcut = onCloseAllTabs,
+                            onGoToLineShortcut = { goToLineOpen = true },
+                            onProjectSearchShortcut = { globalSearchOpen = true },
+                            onToggleWordWrapShortcut = { wordWrap = !wordWrap },
+                            onToggleOutlineShortcut = { outlineOpen = true },
                         )
                     }
                 }
@@ -1760,11 +1894,12 @@ fun CodeEditorScreen(
                                 value = value,
                                 onValueChange = {
                                     if (!readOnly) {
-                                        value = it
+                                        applyEdit(it)
                                         bracketPair = findBracketPair(it.text, it.selection.start)
                                     }
                                 },
-                                lineNumbers = lineNumbers,
+                                lineNumbers = paneLineNumbers,
+                                foldedText = foldedText,
                                 vertical = vertical,
                                 horizontal = horizontal,
                                 wordWrap = wordWrap,
@@ -1775,6 +1910,13 @@ fun CodeEditorScreen(
                                 onPaletteShortcut = { commandPaletteOpen = true },
                                 onCloseShortcut = { if (dirty && !readOnly) showDiscardDialog = true else onClose() },
                                 onSplitShortcut = { splitScreenOpen = !splitScreenOpen },
+                                onUndoShortcut = ::undoEdit,
+                                onRedoShortcut = ::redoEdit,
+                                onCloseAllTabsShortcut = onCloseAllTabs,
+                                onGoToLineShortcut = { goToLineOpen = true },
+                                onProjectSearchShortcut = { globalSearchOpen = true },
+                                onToggleWordWrapShortcut = { wordWrap = !wordWrap },
+                                onToggleOutlineShortcut = { outlineOpen = true },
                             )
                         }
                     }
@@ -1970,9 +2112,13 @@ fun CodeEditorScreen(
                 CodingToolbar(
                     value = value,
                     onValueChange = {
-                        value = it
+                        applyEdit(it)
                         bracketPair = findBracketPair(it.text, it.selection.start)
                     },
+                    canUndo = canUndo,
+                    canRedo = canRedo,
+                    onUndo = ::undoEdit,
+                    onRedo = ::redoEdit,
                 )
             }
 
@@ -2034,6 +2180,7 @@ private fun EditorPane(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     lineNumbers: String,
+    foldedText: FoldedText? = null,
     vertical: androidx.compose.foundation.ScrollState,
     horizontal: androidx.compose.foundation.ScrollState,
     wordWrap: Boolean,
@@ -2044,8 +2191,49 @@ private fun EditorPane(
     onPaletteShortcut: () -> Unit = {},
     onCloseShortcut: () -> Unit = {},
     onSplitShortcut: () -> Unit = {},
+    onUndoShortcut: () -> Unit = {},
+    onRedoShortcut: () -> Unit = {},
+    onCloseAllTabsShortcut: () -> Unit = {},
+    onGoToLineShortcut: () -> Unit = {},
+    onProjectSearchShortcut: () -> Unit = {},
+    onToggleWordWrapShortcut: () -> Unit = {},
+    onToggleOutlineShortcut: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    // Folding is display-only: the field still edits the full buffer text,
+    // and the fold VisualTransformation maps display offsets back to buffer
+    // offsets. Bracket highlighting is skipped while folded (its offsets
+    // are buffer offsets, which the folded view no longer shows 1:1).
+    val keywordColor = MaterialTheme.colorScheme.primary
+    val stringColor = MaterialTheme.colorScheme.tertiary
+    val commentColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val numberColor = MaterialTheme.colorScheme.secondary
+    val visualTransformation = remember(foldedText, bracketPair, keywordColor, stringColor, commentColor, numberColor) {
+        val syntax = CodeSyntaxVisualTransformation(
+            keywordColor = keywordColor,
+            stringColor = stringColor,
+            commentColor = commentColor,
+            numberColor = numberColor,
+            bracketPair = if (foldedText == null) bracketPair else null,
+        )
+        val folded = foldedText ?: return@remember syntax
+        object : VisualTransformation {
+            override fun filter(text: AnnotatedString): TransformedText {
+                val foldedResult = TransformedText(
+                    AnnotatedString(folded.visibleText),
+                    object : OffsetMapping {
+                        override fun originalToTransformed(offset: Int) =
+                            folded.originalToVisible(offset)
+
+                        override fun transformedToOriginal(offset: Int) =
+                            folded.visibleToOriginal(offset)
+                    },
+                )
+                val styled = syntax.filter(foldedResult.text)
+                return TransformedText(styled.text, foldedResult.offsetMapping)
+            }
+        }
+    }
     Row(modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -2080,16 +2268,54 @@ private fun EditorPane(
                     .then(if (wordWrap) Modifier else Modifier.widthIn(min = 720.dp))
                     .padding(start = 12.dp, top = 8.dp, end = 24.dp, bottom = 24.dp)
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.isCtrlPressed) {
-                            when (event.key) {
-                                Key.S -> { onSaveShortcut(); true }
-                                Key.F -> { onSearchShortcut(); true }
-                                Key.P -> { onPaletteShortcut(); true }
-                                Key.W -> { onCloseShortcut(); true }
-                                Key.Backslash -> { onSplitShortcut(); true }
-                                else -> false
-                            }
-                        } else false
+                        if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed) return@onPreviewKeyEvent false
+                        // Ctrl+Y is the second redo binding; the map only
+                        // carries one shortcut per command (Ctrl+Shift+Z).
+                        if (!event.isShiftPressed && !event.isAltPressed && event.key == Key.Y) {
+                            onRedoShortcut()
+                            return@onPreviewKeyEvent true
+                        }
+                        // Legacy alias: the shipped editor opened the palette
+                        // on plain Ctrl+P too; the map only lists Ctrl+Shift+P.
+                        if (!event.isShiftPressed && !event.isAltPressed && event.key == Key.P) {
+                            onPaletteShortcut()
+                            return@onPreviewKeyEvent true
+                        }
+                        val keyName = when (event.key) {
+                            Key.S -> "S"
+                            Key.F -> "F"
+                            Key.P -> "P"
+                            Key.W -> "W"
+                            Key.Z -> "Z"
+                            Key.G -> "G"
+                            Key.O -> "O"
+                            Key.H -> "H"
+                            Key.Backslash -> "\\"
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        // Shortcuts resolve through KeyboardCommandMap, the
+                        // single source of truth — no hardcoded key table here.
+                        val commandId = KeyboardCommandMap.commandIdFor(
+                            ctrlOrCmd = true,
+                            shift = event.isShiftPressed,
+                            alt = event.isAltPressed,
+                            key = keyName,
+                        ) ?: return@onPreviewKeyEvent false
+                        when (commandId) {
+                            "editor.save" -> { onSaveShortcut(); true }
+                            "editor.findInFile", "editor.replaceInFile" -> { onSearchShortcut(); true }
+                            "editor.commandPalette" -> { onPaletteShortcut(); true }
+                            "editor.closeTab" -> { onCloseShortcut(); true }
+                            "editor.splitEditor" -> { onSplitShortcut(); true }
+                            "editor.undo" -> { onUndoShortcut(); true }
+                            "editor.redo" -> { onRedoShortcut(); true }
+                            "editor.closeAllTabs" -> { onCloseAllTabsShortcut(); true }
+                            "editor.goToLine" -> { onGoToLineShortcut(); true }
+                            "editor.findInProject" -> { onProjectSearchShortcut(); true }
+                            "editor.toggleWordWrap" -> { onToggleWordWrapShortcut(); true }
+                            "editor.toggleOutline" -> { onToggleOutlineShortcut(); true }
+                            else -> false
+                        }
                     },
                 enabled = !readOnly,
                 textStyle = TextStyle(
@@ -2099,13 +2325,7 @@ private fun EditorPane(
                     lineHeight = EDITOR_LINE_HEIGHT,
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                visualTransformation = CodeSyntaxVisualTransformation(
-                    keywordColor = MaterialTheme.colorScheme.primary,
-                    stringColor = MaterialTheme.colorScheme.tertiary,
-                    commentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    numberColor = MaterialTheme.colorScheme.secondary,
-                    bracketPair = bracketPair,
-                ),
+                visualTransformation = visualTransformation,
             )
         }
     }

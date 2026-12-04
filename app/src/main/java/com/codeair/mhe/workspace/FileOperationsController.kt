@@ -176,29 +176,41 @@ class FileOperationsController {
     }
 
     /**
-     * Moves [sourceRelativePath] into directory [targetDirectoryRelativePath].
+     * Moves [sourceRelativePath] to [targetRelativePath]. The target is a
+     * full destination path, matching the dialog's "Target relative path"
+     * label: when it names an existing directory the entry moves into it
+     * (keeping its name); otherwise it is the destination file path itself
+     * (a move/rename), with parent directories created as needed. An
+     * existing file at the destination is never overwritten.
      */
     fun moveEntry(
         workspaceRoot: File,
         sourceRelativePath: String,
-        targetDirectoryRelativePath: String,
+        targetRelativePath: String,
     ): Result<File> = runCatching {
         val source = resolveWithinWorkspace(workspaceRoot, sourceRelativePath).getOrThrow()
         if (!source.exists()) {
             throw FileOpError.SourceNotFound("Source entry not found: $sourceRelativePath")
         }
-        val targetDir = if (targetDirectoryRelativePath.isBlank() || targetDirectoryRelativePath == ".") {
+        val target = if (targetRelativePath.isBlank() || targetRelativePath == ".") {
             workspaceRoot.canonicalFile
         } else {
-            resolveWithinWorkspace(workspaceRoot, targetDirectoryRelativePath).getOrThrow()
+            resolveWithinWorkspace(workspaceRoot, targetRelativePath).getOrThrow()
         }
-        if (!targetDir.isDirectory) {
-            throw FileOpError.InvalidPath("Target is not a directory: $targetDirectoryRelativePath")
+        // A directory cannot be moved into itself or one of its children.
+        val canonicalSource = source.canonicalFile
+        if (target == canonicalSource ||
+            target.toPath().startsWith(canonicalSource.toPath())
+        ) {
+            throw FileOpError.InvalidPath("Cannot move an entry into itself: $targetRelativePath")
         }
-
-        val destination = File(targetDir, source.name)
+        val destination = if (target.isDirectory) File(target, source.name) else target
         if (destination.exists()) {
-            throw FileOpError.TargetAlreadyExists("An item named ${source.name} already exists in ${targetDir.name}")
+            throw FileOpError.TargetAlreadyExists("An item already exists at: $targetRelativePath")
+        }
+        val destParent = destination.parentFile
+        if (destParent != null && !destParent.exists() && !destParent.mkdirs()) {
+            throw FileOpError.OperationFailed("Failed to create parent folder for destination")
         }
 
         val moved = source.renameTo(destination)

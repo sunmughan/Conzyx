@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,7 +106,9 @@ fun TerminalScreen(
     onToggleTheme: () -> Unit,
     themeMode: AppThemeMode,
     title: String = "Linux Terminal",
-    subtitle: String = "Ubuntu 24.04 · PRoot Sandbox",
+    // The bundled guest is Ubuntu 20.04 (EnvironmentUpdateManager bundle
+    // notes, Settings runtime section); 24.04 was a wrong label.
+    subtitle: String = "Ubuntu 20.04 · PRoot Sandbox",
     liveOutput: String = "",
     currentCommand: String? = null,
     commandDraft: String? = null,
@@ -315,18 +318,31 @@ fun TerminalScreen(
                             }
                         }
                     }
-                    if (sessions.isNotEmpty()) {
-                        IconButton(
-                            onClick = onNewSession,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.Add,
-                                contentDescription = "New terminal session",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                    // Always shown: a fresh terminal with zero sessions
+                    // still needs a way to create one.
+                    IconButton(
+                        onClick = onNewSession,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "New terminal session",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                // Stop sits in the session row (always rendered, unlike the
+                // TopAppBar, which compact-header callers hide). It calls
+                // onStop, which the workspace passes as stopProjectTerminalCommand.
+                if (onStop != null) {
+                    IconButton(onClick = onStop, enabled = isRunning, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Default.Stop,
+                            contentDescription = "Stop running command",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        )
                     }
                 }
                 IconButton(onClick = onClear, modifier = Modifier.size(48.dp)) {

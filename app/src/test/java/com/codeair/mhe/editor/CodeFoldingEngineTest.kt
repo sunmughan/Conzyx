@@ -108,4 +108,49 @@ class CodeFoldingEngineTest {
         assertFalse("Line outside fold 21 should not be hidden", CodeFoldingEngine.isLineHiddenByFold(21, activeFolds))
         assertFalse("Line before fold 9 should not be hidden", CodeFoldingEngine.isLineHiddenByFold(9, activeFolds))
     }
+
+    @Test
+    fun `foldText hides inner lines and shows a marker line`() {
+        val code = "class Foo {\n    fun a() {\n        println(1)\n    }\n    fun b() {}\n}"
+        val range = FoldableRange(startLine = 2, endLine = 4, type = FoldType.BRACES)
+        val folded = CodeFoldingEngine.foldText(code, setOf(range))
+
+        assertEquals("class Foo {\n    fun a() {\n… 2 lines folded\n    fun b() {}\n}", folded.visibleText)
+        assertEquals(5, folded.lines.size)
+        assertTrue(folded.lines[2].isMarker)
+        assertEquals(null, folded.lines[2].originalLineNumber)
+        assertEquals(2, folded.lines[1].originalLineNumber)
+        assertEquals(5, folded.lines[3].originalLineNumber)
+    }
+
+    @Test
+    fun `foldText with no folds is the identity`() {
+        val code = "a\nb\nc"
+        val folded = CodeFoldingEngine.foldText(code, emptySet())
+        assertEquals(code, folded.visibleText)
+        assertEquals(3, folded.lines.size)
+        assertEquals(0, folded.originalToVisible(0))
+        assertEquals(4, folded.originalToVisible(4))
+        assertEquals(4, folded.visibleToOriginal(4))
+    }
+
+    @Test
+    fun `fold offset maps round-trip across a folded range`() {
+        val code = "line1\nline2\nline3\nline4\nline5"
+        val range = FoldableRange(startLine = 2, endLine = 4, type = FoldType.BRACES)
+        val folded = CodeFoldingEngine.foldText(code, setOf(range))
+
+        // Header line end maps 1:1.
+        assertEquals(5, folded.originalToVisible(5))
+        // Offsets inside the hidden lines land on the marker line.
+        val markerStart = folded.visibleText.indexOf("…")
+        assertEquals(markerStart, folded.originalToVisible(13))
+        assertEquals(markerStart, folded.originalToVisible(17))
+        // The line after the fold maps past the marker.
+        assertEquals(folded.visibleText.indexOf("line5"), folded.originalToVisible(24))
+        // Marker offsets map back to the first hidden char (start of line3).
+        assertEquals(12, folded.visibleToOriginal(markerStart))
+        // Visible line5 maps back to its original offset.
+        assertEquals(24, folded.visibleToOriginal(folded.visibleText.indexOf("line5")))
+    }
 }

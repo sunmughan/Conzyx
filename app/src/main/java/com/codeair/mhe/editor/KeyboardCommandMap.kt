@@ -58,7 +58,7 @@ object KeyboardCommandMap {
         EditorCommand("editor.renameSymbol", "Rename symbol", "Navigate", KeyShortcut(shift = true, key = "F6")),
         EditorCommand("editor.toggleOutline", "Toggle outline", "View", KeyShortcut(ctrlOrCmd = true, shift = true, key = "O")),
         EditorCommand("editor.toggleWordWrap", "Toggle word wrap", "View", KeyShortcut(alt = true, key = "Z")),
-        EditorCommand("editor.splitEditor", "Split editor", "View", null),
+        EditorCommand("editor.splitEditor", "Split editor", "View", KeyShortcut(ctrlOrCmd = true, key = "\\")),
         EditorCommand("editor.commandPalette", "Command palette", "View", KeyShortcut(ctrlOrCmd = true, shift = true, key = "P")),
         EditorCommand("terminal.new", "New terminal", "Terminal", KeyShortcut(ctrlOrCmd = true, key = "T")),
         EditorCommand("terminal.toggle", "Toggle terminal", "Terminal", KeyShortcut(ctrlOrCmd = true, key = "`")),
@@ -79,4 +79,25 @@ object KeyboardCommandMap {
 
     fun byId(id: String, commands: List<EditorCommand> = defaultCommands()): EditorCommand? =
         commands.firstOrNull { it.id == id }
+
+    /**
+     * Resolves a hardware key press to a command id, e.g. Ctrl+Z ->
+     * "editor.undo". The key handler calls this instead of hardcoding keys,
+     * so the map stays the single source of truth for shortcuts. Returns
+     * null when no command has that exact shortcut (modifiers included).
+     */
+    fun commandIdFor(
+        ctrlOrCmd: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        key: String,
+        commands: List<EditorCommand> = defaultCommands(),
+    ): String? =
+        commands.firstOrNull { command ->
+            val shortcut = command.shortcut ?: return@firstOrNull false
+            shortcut.ctrlOrCmd == ctrlOrCmd &&
+                shortcut.shift == shift &&
+                shortcut.alt == alt &&
+                shortcut.key.equals(key, ignoreCase = true)
+        }?.id
 }
