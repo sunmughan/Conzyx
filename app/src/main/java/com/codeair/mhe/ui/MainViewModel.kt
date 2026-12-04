@@ -526,6 +526,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    // Item 18: the CLI bridges' view of the MCP registry. CLI bridges run
+    // tools inside the CLI process, so they need the servers themselves —
+    // resolved with secrets — rendered into the CLI's own config format by
+    // McpCliConfig. Declared BEFORE the runtime fields below, like
+    // mcpAgentTools: the bridge field initializers read this lambda.
+    // mcpToolRegistry / mcpCredentialStore are declared later, but the
+    // lambda body only runs during a session, long after construction.
+    // A server whose secrets are missing is skipped, never faked: the CLI
+    // starts without it, and the in-app list still reports it unavailable.
+    private val mcpCliServers: (String?) -> List<com.codeair.mhe.runtime.McpCliServer> = { projectId ->
+        mcpRegistry.listServers(projectId).filter { it.enabled }.mapNotNull { server ->
+            runCatching {
+                val env = mcpToolRegistry.resolveEnv(server)
+                val headers = resolveMcpRemoteHeaders(server)
+                com.codeair.mhe.runtime.McpCliServer(
+                    name = com.codeair.mhe.runtime.sanitizeMcpServerName(server.id),
+                    command = server.command,
+                    args = server.args,
+                    env = env,
+                    remoteUrl = server.remoteUrl.takeIf { server.isRemote },
+                    headers = headers,
+                )
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * Item 18: remote auth headers for one server, mirroring
+     * McpRemoteTransport.authHeaders. Throws when a required credential is
+     * missing, so the caller skips the server instead of writing a broken one.
+     */
+    private fun resolveMcpRemoteHeaders(server: com.codeair.mhe.mcp.McpServerInfo): Map<String, String> {
+        if (!server.isRemote) return emptyMap()
+        return when (server.authType) {
+            com.codeair.mhe.mcp.McpAuthType.NONE -> emptyMap()
+            com.codeair.mhe.mcp.McpAuthType.BEARER -> {
+                val token = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "bearer_token")
+                    ?: throw IllegalStateException("Missing bearer <redacted> for MCP server '${server.id}'")
+                mapOf("Authorization" to "Bearer $token")
+            }
+            com.codeair.mhe.mcp.McpAuthType.API_KEY_HEADER -> {
+                val key = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "api_key")
+                    ?: throw IllegalStateException("Missing API key credential for MCP server '${server.id}'")
+                mapOf(server.apiKeyHeaderName to key)
+            }
+            com.codeair.mhe.mcp.McpAuthType.BASIC -> {
+                val pair = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "basic_auth")
+                    ?: throw IllegalStateException("Missing basic-auth credential for MCP server '${server.id}'")
+                val encoded = java.util.Base64.getEncoder().encodeToString(pair.toByteArray(Charsets.UTF_8))
+                mapOf("Authorization" to "Basic $encoded")
+            }
+        }
+    }
+
     // Phase 4: rotates the vault's active key when a provider rejects the
     // current one (401/403/429/quota). The coordinator decides whether the
     // failure is a key failure and which key is next; the vault owns
@@ -535,7 +589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val credentials = vault.credentials(providerId)
         return apiKeyFailoverCoordinator.rotate(credentials, { id -> vault.activate(providerId, id) }, reason)?.secret
     }
-    private val claudeRuntime = ClaudeRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway)
+    private val claudeRuntime = ClaudeRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway, mcpCliServers)
     private val dshRuntime = DshRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway)
     private val installer = RuntimeInstaller(application)
     private var agentInstallJob: Job? = null
@@ -563,12 +617,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val customRuntime = CustomAgentBridge(
         secretFor = { profile -> vault.get(profile.kind.name) },
         rotateKey = ::rotateApiKey,
+        mcpTools = mcpAgentTools,
     )
-    private val codexRuntime = CodexRuntimeBridge(application) { profile -> vault.get(profile.kind.name) }
+    private val codexRuntime = CodexRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, mcpCliServers)
     private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime, customRuntime, codexRuntime)
     private fun createRuntimeBridge(kind: AgentKind, interactiveApprovals: Boolean = true): com.codeair.mhe.runtime.RuntimeBridge =
         when (kind) {
-            AgentKind.CLAUDE_CODE -> ClaudeRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) }, safetyGateway)
+            AgentKind.CLAUDE_CODE -> ClaudeRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) }, safetyGateway, mcpCliServers)
             AgentKind.DEEPSEEK_HARNESS -> DshRuntimeBridge(
                 getApplication<Application>(),
                 { profile -> vault.get(profile.kind.name) },
@@ -593,8 +648,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.CUSTOM -> CustomAgentBridge(
                 secretFor = { profile -> vault.get(profile.kind.name) },
                 rotateKey = ::rotateApiKey,
+                mcpTools = mcpAgentTools,
             )
-            AgentKind.CODEX -> CodexRuntimeBridge(getApplication<Application>()) { profile -> vault.get(profile.kind.name) }
+            AgentKind.CODEX -> CodexRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) }, mcpCliServers)
         }
     private val projectBridgePool = ProjectBridgePool { kind -> createRuntimeBridge(kind) }
     private fun sessionBridge(projectId: String, kind: AgentKind = _state.value.agentKind): com.codeair.mhe.runtime.RuntimeBridge {
@@ -675,7 +731,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Fresh bridge instance per execution: separate instance means a
                 // separate OS process, which is what makes parallel agents real.
                 when (kind) {
-                    AgentKind.CLAUDE_CODE -> ClaudeRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway)
+                    AgentKind.CLAUDE_CODE -> ClaudeRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway, mcpCliServers)
                     AgentKind.DEEPSEEK_HARNESS -> DshRuntimeBridge(
                         application,
                         { profile -> vault.get(profile.kind.name) },
@@ -700,8 +756,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     AgentKind.CUSTOM -> CustomAgentBridge(
                         secretFor = { profile -> vault.get(profile.kind.name) },
                         rotateKey = ::rotateApiKey,
+                        mcpTools = mcpAgentTools,
                     )
-                    AgentKind.CODEX -> CodexRuntimeBridge(application) { profile -> vault.get(profile.kind.name) }
+                    AgentKind.CODEX -> CodexRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, mcpCliServers)
                 }
             },
             installer = installer,

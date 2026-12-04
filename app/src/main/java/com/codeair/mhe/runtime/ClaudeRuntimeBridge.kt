@@ -100,6 +100,13 @@ class ClaudeRuntimeBridge(
      * engine would never see the kill switch / toggles changed in Settings.
      */
     private val safetyGateway: com.codeair.mhe.security.SafetyGateway,
+    /**
+     * Item 18: the project's enabled MCP servers, secrets resolved. The
+     * CLI runs tools inside its own process, so the servers reach it as a
+     * native `--mcp-config` file instead of an in-app hook. Null or empty
+     * means no flag: the CLI starts exactly as before.
+     */
+    private val mcpServers: ((String?) -> List<McpCliServer>)? = null,
 ) : RuntimeBridge {
     private val installer = RuntimeInstaller(context)
     private val eventBus = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
@@ -195,6 +202,11 @@ class ClaudeRuntimeBridge(
             val guestWorkspacePath = "/workspace/$projectSlug"
             val contextPrompt = buildContextPrompt(prompt, conversationHistory, guestWorkspacePath, projectKind)
 
+            // Item 18: hand the project's MCP servers to the CLI in its own
+            // config format. The file lives in the rootfs (never in the
+            // user's project), and is rewritten on every session so a
+            // removed server disappears with the next run.
+            val mcpConfigGuestPath = writeClaudeMcpConfig(installed.rootfs, projectSlug, projectId)
             val command = buildList {
                 add(launch.executable)
                 add("--bare")
@@ -208,6 +220,10 @@ class ClaudeRuntimeBridge(
                 add(launch.environment["ANTHROPIC_MODEL"] ?: provider.model)
                 add("--max-turns")
                 add("25")
+                if (mcpConfigGuestPath != null) {
+                    add("--mcp-config")
+                    add(mcpConfigGuestPath)
+                }
             }
             if (BuildConfig.DEBUG) Log.d("ClaudeBridge", "Launching command: $command")
             val process = installer.process(
@@ -753,6 +769,28 @@ class ClaudeRuntimeBridge(
         }
         val previous = projectRoots.put(projectId, normalized).orEmpty()
         if (previous != normalized) checkpointDir(projectId).deleteRecursively()
+    }
+
+    /**
+     * Item 18: writes the project's MCP servers as a Claude `--mcp-config`
+     * file into the guest rootfs and returns its guest path, or null when
+     * there are no servers (a stale file from an earlier session is removed
+     * so it can never resurrect a deleted server). A failure to write the
+     * file never fails the session: the CLI simply starts without MCP.
+     */
+    private fun writeClaudeMcpConfig(rootfs: File, projectSlug: String, projectId: String): String? {
+        val servers = mcpServers?.invoke(projectId).orEmpty()
+        val guestPath = claudeMcpConfigGuestPath(projectSlug)
+        val file = File(rootfs, guestPath.removePrefix("/"))
+        if (servers.isEmpty()) {
+            runCatching { file.delete() }
+            return null
+        }
+        return runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(claudeMcpConfigJson(servers))
+            guestPath
+        }.getOrNull()
     }
 
     private fun checkpointDir(projectId: String) = File(context.filesDir, "checkpoints/$projectId/latest")
