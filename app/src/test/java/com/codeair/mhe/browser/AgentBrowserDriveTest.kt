@@ -95,6 +95,41 @@ class AgentBrowserDriveTest {
     }
 
     @Test
+    fun `selectWebViewPageTarget prefers the attached tab over the first page`() {
+        // Item 22b: the agent drives the attached (current) tab, never
+        // pages[0]. Two loaded pages, preference for the second one.
+        val targets = parseDevToolsTargets(
+            "[{\"id\":\"A\",\"type\":\"page\",\"title\":\"First\",\"url\":\"https://first.com/\"," +
+                "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:9222/devtools/page/A\"}," +
+                "{\"id\":\"D\",\"type\":\"page\",\"title\":\"Attached\",\"url\":\"https://attached.com/work\"," +
+                "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:9222/devtools/page/D\"}]",
+        )
+        assertEquals("D", selectWebViewPageTarget(targets, "https://attached.com/work")?.id)
+    }
+
+    @Test
+    fun `selectWebViewPageTarget with no preference picks the last loaded page`() {
+        val targets = parseDevToolsTargets(
+            "[{\"id\":\"A\",\"type\":\"page\",\"title\":\"First\",\"url\":\"https://first.com/\"," +
+                "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:9222/devtools/page/A\"}," +
+                "{\"id\":\"D\",\"type\":\"page\",\"title\":\"Second\",\"url\":\"https://second.com/\"," +
+                "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:9222/devtools/page/D\"}]",
+        )
+        assertEquals("D", selectWebViewPageTarget(targets, null)?.id)
+    }
+
+    @Test
+    fun `selectWebViewPageTarget host match prefers the last same-host page`() {
+        val targets = parseDevToolsTargets(
+            "[{\"id\":\"A\",\"type\":\"page\",\"title\":\"Old\",\"url\":\"https://example.com/old\"," +
+                "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:9222/devtools/page/A\"}," +
+                "{\"id\":\"D\",\"type\":\"page\",\"title\":\"New\",\"url\":\"https://example.com/new\"," +
+                "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:9222/devtools/page/D\"}]",
+        )
+        assertEquals("D", selectWebViewPageTarget(targets, "https://example.com/other")?.id)
+    }
+
+    @Test
     fun `rewriteDevToolsWsUrl swaps port keeping path`() {
         assertEquals(
             "ws://127.0.0.1:9223/devtools/page/A",

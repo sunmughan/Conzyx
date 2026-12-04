@@ -3707,13 +3707,54 @@ async function getBrowserAndPage() {
   try {
     const browser = await puppeteer.connect({ browserWSEndpoint: attached.webSocketDebuggerUrl, defaultViewport: null });
     const pages = await browser.pages();
-    const page = pages[0];
+    const page = selectPage(pages, attached.tabUrl);
     if (!page) throw new Error('no page target');
     return { browser, page, attached: true };
   } catch (e) {
     clearAttachState();
     throw new Error('Lost connection to the browser tab. Run pocket-browser attach again.');
   }
+}
+
+// Same selection as the app's selectWebViewPageTarget
+// (AgentBrowserDrive.kt): the attached tab first, never pages[0].
+function selectPage(pages, preferredUrl) {
+  if (!pages || pages.length === 0) return null;
+  if (preferredUrl) {
+    const exact = pages.find((p) => p.url() === preferredUrl);
+    if (exact) return exact;
+    let host = null;
+    try { host = new URL(preferredUrl).host; } catch (e) {}
+    if (host) {
+      for (let i = pages.length - 1; i >= 0; i--) {
+        try { if (new URL(pages[i].url()).host === host) return pages[i]; } catch (e) {}
+      }
+    }
+  }
+  const loaded = pages.filter((p) => { const u = p.url(); return u && u !== 'about:blank'; });
+  const pool = loaded.length > 0 ? loaded : pages;
+  return pool[pool.length - 1];
+}
+
+// `tabs <selector>`: a numeric index into the list, or a URL (exact
+// match first, then substring).
+function resolveTabSwitchTarget(pages, selector) {
+  if (/^\d+$/.test(selector)) {
+    const idx = parseInt(selector, 10);
+    return idx >= 0 && idx < pages.length ? pages[idx] : null;
+  }
+  return pages.find((p) => p.url() === selector) ||
+    pages.find((p) => p.url().includes(selector)) || null;
+}
+
+// After a tab switch, later commands must drive the switched tab:
+// getBrowserAndPage selects by the attach file's tabUrl.
+function updateAttachTab(url, title) {
+  const st = getAttachState();
+  if (!st) return;
+  st.tabUrl = url;
+  if (title) st.tabTitle = title;
+  try { fs.writeFileSync(ATTACH_FILE, JSON.stringify(st, null, 2)); } catch (e) {}
 }
 
 async function main() {
@@ -3736,8 +3777,10 @@ async function main() {
           process.exit(1);
         }
         if (Date.now() - (disc.discoveredAt || 0) > DISCOVERY_MAX_AGE_MS) {
-          console.error('Browser tab discovery is stale. Bring the app browser tab to the foreground and run attach again.');
-          process.exit(1);
+          // Stale discovery is not fatal: the tab usually still exists
+          // behind the same socket, and the connect below is the real
+          // check. Fail loudly only if that connect actually fails.
+          console.error('Warning: browser tab discovery is stale; trying the last known tab anyway.');
         }
         devtoolsSocket = disc.devtoolsSocket;
         tabUrl = disc.tabUrl || '';
@@ -3749,10 +3792,17 @@ async function main() {
       const puppeteer = getPuppeteer();
       try {
         const browser = await puppeteer.connect({ browserWSEndpoint: wsUrl, defaultViewport: null });
-        const pages = await browser.pages();
-        if (!pages[0]) throw new Error('no page target');
-        if (!tabUrl) tabUrl = pages[0].url();
-        try { if (!tabTitle) tabTitle = await pages[0].title(); } catch (e) {}
+        let pages = await browser.pages();
+        if (pages.length === 0) {
+          // No page open yet: open a blank tab first, then attach to it.
+          // shortcut: Target.createTarget may be rejected by the WebView
+          // devtools server; then attach still fails loudly below.
+          pages = [await browser.newPage()];
+        }
+        const page = selectPage(pages, tabUrl);
+        if (!page) throw new Error('no page target');
+        if (!tabUrl) tabUrl = page.url();
+        try { if (!tabTitle) tabTitle = await page.title(); } catch (e) {}
         browser.disconnect();
       } catch (e) {
         console.error('Could not attach to the browser tab:', e.message || e);
@@ -3850,6 +3900,24 @@ async function main() {
     case 'list-tabs': {
       const { browser } = await getBrowserAndPage();
       const pages = await browser.pages();
+      const selector = args[0];
+      if (selector !== undefined) {
+        const target = resolveTabSwitchTarget(pages, selector);
+        if (!target) {
+          console.error(`No tab matches "${selector}". Valid indexes: 0..${pages.length - 1}.`);
+          browser.disconnect();
+          process.exit(1);
+        }
+        await target.bringToFront();
+        const url = target.url();
+        const title = await target.title().catch(() => '');
+        updateAttachTab(url, title);
+        console.log(JSON.stringify({ status: 'switched', index: pages.indexOf(target), url, title }));
+        agentLog('tabs', `switched to ${url}`);
+        browser.disconnect();
+        process.exit(0);
+        break;
+      }
       const tabsInfo = await Promise.all(pages.map(async (p, idx) => ({
         index: idx,
         url: p.url(),
@@ -3982,7 +4050,7 @@ Commands:
   attach [--cdp <wsUrl>]    Attach to the visible in-app browser tab (user watches live)
   detach                    Release the browser tab back to the user
   status                    Show attach state and active page URL
-  tabs                      List pages of the attached visible tab
+  tabs [index|url]          List pages of the attached visible tab; with an argument, switch to that tab
   open <url>                Navigate to URL
   click <selector>          Click element by CSS selector
   type <selector> <text>    Type text into input element

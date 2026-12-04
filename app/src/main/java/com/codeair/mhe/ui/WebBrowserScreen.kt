@@ -345,6 +345,7 @@ fun PreviewTab(
     var loading by remember { mutableStateOf(false) }
     var webView by remember { mutableStateOf<WebView?>(null) }
     val canGoBack = remember { mutableStateOf(false) }
+    val canGoForward = remember { mutableStateOf(false) }
     var lastLoadedUrl by remember(activeTabId) { mutableStateOf<String?>(null) }
 
     // UI overlays & sheets
@@ -666,6 +667,47 @@ fun PreviewTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                    // Back / Forward: same pattern as the system BackHandler
+                    // above (canGoBack state + webView.goBack()); forward
+                    // mirrors it with canGoForward + goForward. Blocked
+                    // while the agent drives the live tab, like Reload.
+                    IconButton(
+                        onClick = {
+                            if (agentDrive != null) {
+                                Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
+                            } else {
+                                webView?.goBack()
+                            }
+                        },
+                        enabled = canGoBack.value,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = if (canGoBack.value) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (agentDrive != null) {
+                                Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
+                            } else {
+                                webView?.goForward()
+                            }
+                        },
+                        enabled = canGoForward.value,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Forward",
+                            tint = if (canGoForward.value) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
                     // Tab Counter
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -1557,6 +1599,7 @@ fun PreviewTab(
                                     }
                                 }
                                 canGoBack.value = view?.canGoBack() == true
+                                canGoForward.value = view?.canGoForward() == true
                             }
                         }
                         lastLoadedUrl = targetUrl
