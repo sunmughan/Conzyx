@@ -191,6 +191,9 @@ class GuestMcpManagedProcess(
         return out
     }
 
+    /** Last stderr lines captured from the server process (diagnostics). */
+    fun diagnostics(): List<String> = drainStderr()
+
     override fun isAlive(): Boolean = process.isAlive
 
     override fun destroyGracefully(graceMs: Long): Boolean {
