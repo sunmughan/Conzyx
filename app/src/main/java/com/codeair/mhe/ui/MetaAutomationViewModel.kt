@@ -53,9 +53,8 @@ data class MetaAutomationUiState(
  * foreground service session and the stop action.
  *
  * Login is always by hand in the visible browser tab: auth checks only
- * report status, they never log in. Social runs on the visible tab; Job
- * runs on the dedicated headless Chromix, or on the visible tab when the
- * user just logged in there by hand (headless has no login of its own).
+ * report status, they never log in. Social and Job both run on the
+ * visible tab, so the user watches every step live.
  */
 class MetaAutomationViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -150,7 +149,7 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
             val isJob = _state.value.config.autopilotMode == MetaAutomationMode.JOB
             val auth = if (isJob) runner.jobAuth() else runner.socialAuth()
             if (auth.authenticated) {
-                startWorker(onSharedTab = false)
+                startWorker()
             } else {
                 _state.update {
                     it.copy(
@@ -159,7 +158,7 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
                         loginUrl = if (isJob) "https://www.freelancer.com/login" else "https://www.threads.net/login",
                         loginHint = if (isJob) {
                             "Log in to Freelancer in the browser tab, then tap Continue. " +
-                                "The job worker will run on this tab, because the headless browser has no login of its own."
+                                "The job worker runs on this visible tab, so you can watch every step live."
                         } else {
                             "Log in to Threads in the browser tab, then tap Continue. " +
                                 "The worker drives the tab you are looking at."
@@ -178,7 +177,7 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
             val isJob = _state.value.config.autopilotMode == MetaAutomationMode.JOB
             val auth = if (isJob) runner.jobAuth() else runner.socialAuth()
             if (auth.authenticated) {
-                startWorker(onSharedTab = _state.value.onSharedTab)
+                startWorker()
             } else {
                 _state.update {
                     it.copy(
@@ -190,11 +189,11 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    private suspend fun startWorker(onSharedTab: Boolean) {
+    private suspend fun startWorker() {
         val config = _state.value.config
-        runner.start(config, bridgeUrl, onSharedTab)
+        runner.start(config, bridgeUrl)
             .onSuccess {
-                _state.update { it.copy(phase = MetaAutomationPhase.RUNNING, busy = false, onSharedTab = onSharedTab, message = null) }
+                _state.update { it.copy(phase = MetaAutomationPhase.RUNNING, busy = false, onSharedTab = config.autopilotMode == MetaAutomationMode.JOB, message = null) }
                 startForegroundSession()
                 RuntimeTaskController.registerStop(MetaAutomationRunner.SESSION_ID) { stopFromNotification() }
                 startPolling()

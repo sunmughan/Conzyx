@@ -28,12 +28,6 @@ class MetaAutomationRunnerTest {
     }
 
     @Test
-    fun `job browser port is dedicated`() {
-        assertEquals(9243, MetaAutomationRunner.JOB_BROWSER_PORT)
-        assertEquals("http://127.0.0.1:9243", MetaAutomationRunner.JOB_BROWSER_CDP_URL)
-    }
-
-    @Test
     fun `status parser reads running pids`() {
         val status = parseMetaAutomationStatus("threads-agent:running:1234\njob-agent:stopped\n")
         assertTrue(status.socialRunning)

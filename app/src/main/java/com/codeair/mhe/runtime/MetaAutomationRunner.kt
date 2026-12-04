@@ -22,8 +22,6 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
         const val REPO_URL = "https://github.com/sunmughan/meta-automation.git"
         const val BRANCH = "agentic-social-v2"
         const val GUEST_DIR = "/root/meta-automation"
-        const val JOB_BROWSER_PORT = 9243
-        const val JOB_BROWSER_CDP_URL = "http://127.0.0.1:9243"
         const val AGY_GUEST_PATH = "/root/.local/bin/agy"
 
         /** Visible-tab bridge URL for a project (9223 + project hash). */
@@ -106,22 +104,18 @@ class MetaAutomationRunner(private val installer: RuntimeInstaller) {
         }
 
     /**
-     * Starts the worker detached. Social always drives the visible tab
-     * through the bridge. Job drives the dedicated headless Chromix on
-     * 9243, unless [onSharedTab] (the user logged in by hand in the visible
-     * tab because the headless profile has no login): then it drives the
-     * bridge and skips the freelancer-only tab purge.
+     * Starts the worker detached. Every mode drives the visible tab
+     * through the bridge: no CDP work ever runs on a hidden browser,
+     * so the user watches each step live in the app browser tab.
+     * JOB_SKIP_TAB_PURGE stays on for Job mode so the freelancer-only
+     * tab purge never closes the user's own tabs on the shared tab.
      */
-    suspend fun start(config: MetaAutomationConfig, bridgeUrl: String, onSharedTab: Boolean): Result<Unit> {
+    suspend fun start(config: MetaAutomationConfig, bridgeUrl: String): Result<Unit> {
         val mode = if (config.autopilotMode == MetaAutomationMode.JOB) "job" else "social"
         val env = buildString {
             append("CONZYX_MODE=1 ")
             append("THREADS_CDP_URL=$bridgeUrl ")
-            if (config.autopilotMode == MetaAutomationMode.JOB && onSharedTab) {
-                append("JOB_BROWSER_CDP_URL=$bridgeUrl JOB_SKIP_TAB_PURGE=1 ")
-            } else {
-                append("JOB_BROWSER_CDP_URL=$JOB_BROWSER_CDP_URL ")
-            }
+            append("JOB_BROWSER_CDP_URL=$bridgeUrl JOB_SKIP_TAB_PURGE=1 ")
         }
         val result = installer.execGuest(
             "cd $GUEST_DIR && $env node scripts/desktop-runner.js --mode=$mode",

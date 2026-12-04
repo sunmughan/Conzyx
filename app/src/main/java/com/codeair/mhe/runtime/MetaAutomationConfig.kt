@@ -369,16 +369,16 @@ data class MetaAutomationConfig(
 
     /**
      * .env keys the installer upserts after onboard (and again after job
-     * setup, which writes the Termux agy path). The bridge URL is the
-     * current project's visible-tab port; the job browser is always the
-     * dedicated Chromix instance on 9243.
+     * setup, which writes the Termux agy path). Both browsers are the
+     * current project's visible-tab bridge port: no CDP work ever runs
+     * on a hidden browser.
      */
     fun buildConzyxEnv(bridgeUrl: String): Map<String, String> = mapOf(
         "CONZYX_MODE" to "1",
         "ANTIGRAVITY_CLI_BIN" to MetaAutomationRunner.AGY_GUEST_PATH,
         "ANTIGRAVITY_CLI_PATH" to MetaAutomationRunner.AGY_GUEST_PATH,
         "THREADS_CDP_URL" to bridgeUrl,
-        "JOB_BROWSER_CDP_URL" to MetaAutomationRunner.JOB_BROWSER_CDP_URL,
+        "JOB_BROWSER_CDP_URL" to bridgeUrl,
         "JOB_BROWSER_TYPE" to "chromix",
         "BROWSER_TYPE" to "chromix",
         "DRY_RUN" to effectiveDryRun.toString(),

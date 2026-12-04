@@ -739,19 +739,21 @@ class SkillManager(
     private fun defaultSkillSpecs(): List<DefaultSkillSpec> = listOf(
             DefaultSkillSpec(
                 name = "browser-automation",
-                description = "Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromix via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.",
+                description = "Drive the user's visible in-app browser tab live, so every navigate, click, and keystroke appears on their screen in real time. Browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.",
                 source = "built-in",
-                version = 4,
+                version = 5,
                 content = """---
 name: browser-automation
-description: Drive the user's visible in-app browser tab live in synced mode, or automate headless Chromix via Puppeteer to browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.
+description: Drive the user's visible in-app browser tab live, so every navigate, click, and keystroke appears on their screen in real time. Browse websites, fill forms, click buttons, take screenshots, inspect elements, and automate web tasks.
 ---
 
 # Browser Automation Skill
 
-Two modes. Prefer SYNCED mode whenever the user asks you to act on a page they can see.
+One mode only: the visible browser tab. Every browser action you take
+must show live on the user's screen. There is no hidden browser: never
+start a headless browser, never work in a tab the user cannot see.
 
-## Synced mode: drive the visible browser tab
+## Drive the visible browser tab
 
 `pocket-browser attach` connects your commands to the browser tab the user is looking at inside the app. Every navigate, click, and keystroke appears on their screen in real time.
 
@@ -760,18 +762,9 @@ Two modes. Prefer SYNCED mode whenever the user asks you to act on a page they c
 - Once attached, `open`, `click`, `type`, `press`, `screenshot`, `get-text`, `eval`, and `status` all drive the visible tab.
 - `pocket-browser detach`: release the tab when you are done. The user gets full control back immediately.
 - Rules: attach ONLY when the user explicitly asked you in chat to do something in the browser. Never attach silently, speculatively, or on your own initiative. When you attach, tell the user in chat that you are now driving their visible tab and they can take over at any moment. You cannot open, close, or switch the user's tabs. Every action is logged to the session transcript automatically.
-- If `attach` fails, tell the user to open the page in the app's browser tab first, then try again.
+- If `attach` fails, do NOT fall back to any other browser. Tell the user to open the page in the app's browser tab first, then try again.
 
-## Headless mode: background automation
-
-For work the user does not need to watch. The headless engine is Chromix (pinned release 157.0.8103.78). Each project gets its own profile (`/tmp/pocket-chromium-<slug>`) and its own fingerprint seed, so a project's browser identity stays stable across launches.
-
-- `pocket-browser start`: Start headless Chromix daemon on port 9222.
-- `pocket-browser stop`: Terminate Chromix (also detaches from the browser tab).
-- `pocket-browser status`: Check active URL, title, tab count, mode, and connection state.
-- `pocket-browser tabs`: List open tabs. `new-tab [url]`, `switch-tab <index>`, `close-tab <index>`: manage headless tabs.
-
-## Shared commands
+## Commands
 
 - `pocket-browser open <url>`: Navigate to any website (e.g. `pocket-browser open "https://github.com"`).
 - `pocket-browser click <selector>`: Click an element by CSS selector.

@@ -957,23 +957,6 @@ fun PreviewTab(
                                 },
                             )
 
-                            // CDP Port 9222 status shortcut: open the CDP
-                            // listing in a NEW tab. Navigating the attached
-                            // tab there would drive the user's live tab away
-                            // from the page the agent is working on.
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Chromix CDP (Port 9222)")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    openNewTab("http://127.0.0.1:9222")
-                                },
-                            )
-
                             // Inspect UI with AI
                             DropdownMenuItem(
                                 text = {

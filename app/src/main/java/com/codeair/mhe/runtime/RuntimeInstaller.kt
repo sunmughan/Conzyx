@@ -3576,21 +3576,19 @@ const { spawn, execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const PORT = 9222;
 const PID_FILE = '/tmp/pocket-chromium.pid';
 const AGENT_LOG = '/tmp/pocket-browser-agent.log';
 const DISCOVERY_MAX_AGE_MS = 60000;
 
-// Multi-project: discovery/attach files, the bridge port, and the
-// headless Chromix profile are keyed by project. The key is the project
-// slug: the agent runs from /workspace/<slug>, so --project defaults to
-// the working-directory name and the agent never needs the app-side
-// project UUID. Bridge port is 9223 + (FNV-1a(slug) % 100), the same hash
-// the app uses (AgentBrowserDrive.bridgePortForProject).
-// shortcut: the headless Chromix port 9222 is still shared, so the
-// first project to start it wins and a second project's --user-data-dir
-// only takes effect after a stop. Per-project attach still works,
-// because the bridge port and the files are per project.
+// Multi-project: discovery/attach files and the bridge port are keyed by
+// project. The key is the project slug: the agent runs from
+// /workspace/<slug>, so --project defaults to the working-directory name
+// and the agent never needs the app-side project UUID. Bridge port is
+// 9223 + (FNV-1a(slug) % 100), the same hash the app uses
+// (AgentBrowserDrive.bridgePortForProject). There is no headless browser
+// in this script: every command drives the visible tab the user watches,
+// and any command without an attach fails loudly instead of working
+// invisibly.
 function sanitizeProjectKey(key) {
   if (!key) return '';
   return String(key).replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 120);
@@ -3696,114 +3694,32 @@ async function ensureBridge(socketName, port) {
   throw new Error('DevTools bridge failed to start on port ' + port);
 }
 
-function findChromium() {
-  const candidates = [
-    '/opt/chromix/chromix',
-    '/opt/chromix/chrome',
-    '/usr/bin/chromium-browser',
-    '/usr/bin/chromium',
-    'chromium-browser',
-    'chromium',
-    '/snap/bin/chromium'
-  ];
-  for (const c of candidates) {
-    try {
-      if (fs.existsSync(c)) return c;
-      const which = execSync(`which ${'$'}{c} 2>/dev/null`).toString().trim();
-      if (which) return which;
-    } catch (e) {}
-  }
-  return 'chromium-browser';
-}
-
-async function ensureChromium() {
-  const running = await isPortOpen(PORT);
-  if (running) return;
-
-  const extDir = ['/workspace/extensions', '/workspace/.extensions', '/root/.extensions'].find(p => fs.existsSync(p));
-  const extArgs = extDir
-    ? [`--load-extension=${'$'}{extDir}`, `--disable-extensions-except=${'$'}{extDir}`]
-    : [];
-
-  const bin = findChromium();
-  const userDataDir = PROJECT_KEY ? `--user-data-dir=/tmp/pocket-chromium-${'$'}{PROJECT_KEY}` : null;
-  // Chromix fingerprint seed: stable per project (FNV-1a of the slug),
-  // so each project's browser identity stays the same across launches.
-  const fingerprintSeed = fnv1a32(PROJECT_KEY || 'chromix');
-  const args = [
-    '--headless',
-    '--no-sandbox',
-    '--disable-setuid-sandbox',
-    '--disable-dev-shm-usage',
-    '--disable-gpu',
-    `--fingerprint=${'$'}{fingerprintSeed}`,
-    `--remote-debugging-port=${'$'}{PORT}`,
-    '--remote-debugging-address=127.0.0.1',
-    '--window-size=1280,800',
-    ...(userDataDir ? [userDataDir] : []),
-    ...extArgs,
-    'about:blank'
-  ];
-
-  const child = spawn(bin, args, {
-    detached: true,
-    stdio: 'ignore'
-  });
-  child.unref();
-
-  if (child.pid) {
-    try { fs.writeFileSync(PID_FILE, String(child.pid)); } catch (e) {}
-  }
-
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 500));
-    if (await isPortOpen(PORT)) return;
-  }
-  throw new Error('Chromix failed to start on port ' + PORT);
-}
-
 async function getBrowserAndPage() {
   const attached = getAttachState();
-  if (attached) {
-    const puppeteer = getPuppeteer();
-    if (attached.devtoolsSocket) {
-      try { await ensureBridge(attached.devtoolsSocket, BRIDGE_PORT); }
-      catch (e) { clearAttachState(); throw new Error('Lost the bridge to the browser tab. Run pocket-browser attach again.'); }
-    }
-    try {
-      const browser = await puppeteer.connect({ browserWSEndpoint: attached.webSocketDebuggerUrl, defaultViewport: null });
-      const pages = await browser.pages();
-      const page = pages[0];
-      if (!page) throw new Error('no page target');
-      return { browser, page, attached: true };
-    } catch (e) {
-      clearAttachState();
-      throw new Error('Lost connection to the browser tab. Run pocket-browser attach again.');
-    }
+  if (!attached) {
+    throw new Error('Not attached to the visible browser tab. Run pocket-browser attach first so every step shows on the user screen.');
   }
-  await ensureChromium();
   const puppeteer = getPuppeteer();
-  const browser = await puppeteer.connect({
-    browserURL: `http://127.0.0.1:${'$'}{PORT}`,
-    defaultViewport: { width: 1280, height: 800 }
-  });
-  const pages = await browser.pages();
-  const page = pages.length > 0 ? pages[0] : await browser.newPage();
-  return { browser, page, attached: false };
+  if (attached.devtoolsSocket) {
+    try { await ensureBridge(attached.devtoolsSocket, BRIDGE_PORT); }
+    catch (e) { clearAttachState(); throw new Error('Lost the bridge to the browser tab. Run pocket-browser attach again.'); }
+  }
+  try {
+    const browser = await puppeteer.connect({ browserWSEndpoint: attached.webSocketDebuggerUrl, defaultViewport: null });
+    const pages = await browser.pages();
+    const page = pages[0];
+    if (!page) throw new Error('no page target');
+    return { browser, page, attached: true };
+  } catch (e) {
+    clearAttachState();
+    throw new Error('Lost connection to the browser tab. Run pocket-browser attach again.');
+  }
 }
 
 async function main() {
   const [,, cmd, ...args] = process.argv;
 
   switch (cmd) {
-    case 'start':
-    case 'launch': {
-      await ensureChromium();
-      console.log(`Chromix running on http://127.0.0.1:${'$'}{PORT}`);
-      process.exit(0);
-      break;
-    }
-
     case 'attach': {
       const cdpFlag = args.indexOf('--cdp');
       const cdpOverride = cdpFlag >= 0 ? args[cdpFlag + 1] : null;
@@ -3925,28 +3841,14 @@ async function main() {
         process.exit(0);
         break;
       }
-      const running = await isPortOpen(PORT);
-      if (!running) {
-        console.log(JSON.stringify({ status: 'stopped', port: PORT }));
-      } else {
-        const { browser, page } = await getBrowserAndPage();
-        const url = page.url();
-        const title = await page.title();
-        const pages = await browser.pages();
-        console.log(JSON.stringify({ status: 'running', mode: 'headless', port: PORT, url, title, tabCount: pages.length }));
-        browser.disconnect();
-      }
+      console.log(JSON.stringify({ status: 'detached', reason: 'Not attached to the visible browser tab. Run pocket-browser attach first.' }));
       process.exit(0);
       break;
     }
 
     case 'tabs':
     case 'list-tabs': {
-      await ensureChromium();
-      const puppeteer = getPuppeteer();
-      const browser = await puppeteer.connect({
-        browserURL: `http://127.0.0.1:${'$'}{PORT}`
-      });
+      const { browser } = await getBrowserAndPage();
       const pages = await browser.pages();
       const tabsInfo = await Promise.all(pages.map(async (p, idx) => ({
         index: idx,
@@ -3954,77 +3856,6 @@ async function main() {
         title: await p.title()
       })));
       console.log(JSON.stringify(tabsInfo, null, 2));
-      browser.disconnect();
-      process.exit(0);
-      break;
-    }
-
-    case 'new-tab':
-    case 'open-tab': {
-      if (getAttachState()) {
-        console.error('Tab management is disabled while attached to the user browser tab.');
-        process.exit(1);
-      }
-      const url = args[0] || 'about:blank';
-      const targetUrl = url.includes('://') ? url : (url === 'about:blank' ? url : 'http://' + url);
-      await ensureChromium();
-      const puppeteer = getPuppeteer();
-      const browser = await puppeteer.connect({
-        browserURL: `http://127.0.0.1:${'$'}{PORT}`
-      });
-      const page = await browser.newPage();
-      if (targetUrl !== 'about:blank') {
-        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      }
-      const pages = await browser.pages();
-      const index = pages.indexOf(page);
-      console.log(JSON.stringify({ status: 'created', index, url: page.url(), title: await page.title() }));
-      browser.disconnect();
-      process.exit(0);
-      break;
-    }
-
-    case 'switch-tab': {
-      if (getAttachState()) {
-        console.error('Tab management is disabled while attached to the user browser tab.');
-        process.exit(1);
-      }
-      const idx = parseInt(args[0] || '0', 10);
-      await ensureChromium();
-      const puppeteer = getPuppeteer();
-      const browser = await puppeteer.connect({
-        browserURL: `http://127.0.0.1:${'$'}{PORT}`
-      });
-      const pages = await browser.pages();
-      if (idx >= 0 && idx < pages.length) {
-        await pages[idx].bringToFront();
-        console.log(JSON.stringify({ status: 'switched', index: idx, url: pages[idx].url(), title: await pages[idx].title() }));
-      } else {
-        console.error(`Invalid tab index: ${'$'}{idx}. Total open: ${'$'}{pages.length}`);
-      }
-      browser.disconnect();
-      process.exit(0);
-      break;
-    }
-
-    case 'close-tab': {
-      if (getAttachState()) {
-        console.error('Tab management is disabled while attached to the user browser tab.');
-        process.exit(1);
-      }
-      const idx = parseInt(args[0] || '0', 10);
-      await ensureChromium();
-      const puppeteer = getPuppeteer();
-      const browser = await puppeteer.connect({
-        browserURL: `http://127.0.0.1:${'$'}{PORT}`
-      });
-      const pages = await browser.pages();
-      if (idx >= 0 && idx < pages.length) {
-        await pages[idx].close();
-        console.log(`Closed tab at index ${'$'}{idx}`);
-      } else {
-        console.error(`Invalid tab index: ${'$'}{idx}. Total open: ${'$'}{pages.length}`);
-      }
       browser.disconnect();
       process.exit(0);
       break;
@@ -4139,21 +3970,19 @@ async function main() {
     }
 
     default:
-      console.log(`PocketBrowser CLI - Automated Chromix & Puppeteer control
+      console.log(`PocketBrowser CLI - Visible browser tab control
+Every command drives the visible tab the user watches in the app.
+There is no headless browser: run pocket-browser attach first.
 
 Options:
   --project <slug>          Use another project's browser tab (default: current directory name)
 
 Commands:
-  start                     Start headless Chromix on port ${'$'}{PORT}
-  stop                      Stop Chromix process (also detaches from browser tab)
+  stop                      Detach and stop any stale headless Chromix (port 9222)
   attach [--cdp <wsUrl>]    Attach to the visible in-app browser tab (user watches live)
   detach                    Release the browser tab back to the user
-  status                    Show active page URL, title, tab count, mode, and port
-  tabs                      List all open tabs / pages
-  new-tab [url]             Open a new tab (optionally with URL)
-  switch-tab <index>        Switch active page to tab index
-  close-tab <index>         Close tab at index
+  status                    Show attach state and active page URL
+  tabs                      List pages of the attached visible tab
   open <url>                Navigate to URL
   click <selector>          Click element by CSS selector
   type <selector> <text>    Type text into input element

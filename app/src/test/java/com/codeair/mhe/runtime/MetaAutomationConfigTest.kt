@@ -122,7 +122,8 @@ class MetaAutomationConfigTest {
         assertEquals("/root/.local/bin/agy", env["ANTIGRAVITY_CLI_BIN"])
         assertEquals("/root/.local/bin/agy", env["ANTIGRAVITY_CLI_PATH"])
         assertEquals("http://127.0.0.1:9232", env["THREADS_CDP_URL"])
-        assertEquals("http://127.0.0.1:9243", env["JOB_BROWSER_CDP_URL"])
+        // Job mode drives the same visible tab as Social: no hidden browser.
+        assertEquals("http://127.0.0.1:9232", env["JOB_BROWSER_CDP_URL"])
         assertEquals("chromix", env["JOB_BROWSER_TYPE"])
         assertEquals("chromix", env["BROWSER_TYPE"])
         assertEquals("true", env["DRY_RUN"])
