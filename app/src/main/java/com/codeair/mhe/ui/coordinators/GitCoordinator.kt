@@ -16,6 +16,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * Manual git-push prompt gate. The Settings toggles in "Permissions &
+ * Safety" are mirrored from [com.codeair.mhe.security.PermissionPolicyEngine]
+ * into [com.codeair.mhe.ui.AppUiState] (allowGitPush / allowFileDeletion) by
+ * SecurityCoordinator; they default to off. The toggle label says "require
+ * prompt", and the engine's own default decision for GIT_PUSH is
+ * allowed=false, requiresPrompt=true — so off means PROMPT, not refuse:
+ * toggle on = push without prompting, toggle off = the UI asks first and
+ * re-invokes with confirmed=true. [gitPush] signals "confirmation needed"
+ * by returning the [GIT_PUSH_CONFIRM_REQUIRED_PREFIX] message through its
+ * existing (Boolean, String) -> Unit callback, without touching git.
+ */
+internal const val GIT_PUSH_CONFIRM_REQUIRED_PREFIX = "CONFIRM_REQUIRED:"
+
+/** Pure gate decision: a manual push needs a confirmation prompt exactly when the toggle is off and the user has not confirmed yet. */
+internal fun gitPushNeedsConfirmation(allowGitPush: Boolean, confirmed: Boolean): Boolean =
+    !allowGitPush && !confirmed
+
+/** True when a gitPush result message carries the needs-confirmation signal. */
+internal fun isGitPushConfirmationRequired(message: String): Boolean =
+    message.startsWith(GIT_PUSH_CONFIRM_REQUIRED_PREFIX)
+
+/**
  * Git domain coordinator (Milestone 1).
  *
  * Explicit owner of the Git state machine: workspace Git commands, the Git
@@ -125,8 +147,11 @@ class GitCoordinator(
         }
     }
 
-    fun gitPush(remote: String = "origin", branch: String = "", onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+    fun gitPush(remote: String = "origin", branch: String = "", confirmed: Boolean = false, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         val project = host.state().activeProject ?: return onResult(false, "No active project")
+        if (gitPushNeedsConfirmation(host.state().allowGitPush, confirmed)) {
+            return onResult(false, "${GIT_PUSH_CONFIRM_REQUIRED_PREFIX}Push commits to remote?")
+        }
         val workspace = workspaceRootFor(project)
         host.scope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -138,6 +163,18 @@ class GitCoordinator(
                 host.updateState { it.copy(toastMessage = "Git: ${res.output}") }
             }
             onResult(res.success, res.output)
+        }
+    }
+
+    /** Reads `git config --get remote.origin.url` for the active project; null when there is no project or no remote. */
+    fun gitRemoteOriginUrl(onResult: (String?) -> Unit = {}) {
+        val project = host.state().activeProject ?: return onResult(null)
+        val workspace = workspaceRootFor(project)
+        host.scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                gitDomainController.executeGit(listOf("config", "--get", "remote.origin.url"), workspace, "/workspace/${project.slug}")
+            }
+            onResult(res.output.trim().takeIf { res.success && it.isNotBlank() })
         }
     }
 

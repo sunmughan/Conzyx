@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.model.WorkspaceEntry
+import com.codeair.mhe.ui.coordinators.isGitPushConfirmationRequired
 
 /**
  * Context action menu for file tree items.
@@ -413,7 +414,10 @@ fun GitOperationsDialog(
     onCheckout: (String, Boolean, (Boolean, String) -> Unit) -> Unit,
     onDiff: ((String) -> Unit) -> Unit,
     onBranchList: ((List<String>) -> Unit) -> Unit,
-    onPush: ((Boolean, String) -> Unit) -> Unit = { _ -> },
+    // First Boolean is confirmed: false asks gitPush, which returns the
+    // CONFIRM_REQUIRED signal while the push toggle is off; true re-invokes
+    // after the user confirmed in the dialog below.
+    onPush: (confirmed: Boolean, onResult: (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onPull: ((Boolean, String) -> Unit) -> Unit = { _ -> },
     onOpenIssues: (() -> Unit)? = null,
 ) {
@@ -421,6 +425,20 @@ fun GitOperationsDialog(
     var commitMessage by rememberSaveable { mutableStateOf("") }
     var branchName by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    var showPushConfirm by remember { mutableStateOf(false) }
+
+    // Shared by the first push attempt and the confirmed retry: a
+    // needs-confirmation signal opens the dialog instead of reading as a
+    // failure; anything else renders as the push result.
+    val handlePushResult: (Boolean, String) -> Unit = { success, out ->
+        loading = false
+        if (!success && isGitPushConfirmationRequired(out)) {
+            showPushConfirm = true
+            gitOutput = "Push needs confirmation."
+        } else {
+            gitOutput = if (success) "Push completed successfully!\n$out" else "Push failed:\n$out"
+        }
+    }
 
     LaunchedEffect(Unit) {
         // Medium: the initial status load used to show no indicator —
@@ -533,10 +551,7 @@ fun GitOperationsDialog(
                     Button(
                         onClick = {
                             loading = true
-                            onPush { success, out ->
-                                loading = false
-                                gitOutput = if (success) "Push completed successfully!\n$out" else "Push failed:\n$out"
-                            }
+                            onPush(false, handlePushResult)
                         },
                         enabled = !loading,
                         modifier = Modifier.weight(1f)
@@ -645,5 +660,27 @@ fun GitOperationsDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
+
+    // Prompt semantics: shown only while the push toggle is off, when
+    // gitPush answers the first attempt with the confirmation signal.
+    if (showPushConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPushConfirm = false },
+            title = { Text("Push commits to remote?") },
+            text = { Text("Push the current branch's commits to the remote repository.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPushConfirm = false
+                        loading = true
+                        onPush(true, handlePushResult)
+                    },
+                ) { Text("Push") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPushConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
 }
 

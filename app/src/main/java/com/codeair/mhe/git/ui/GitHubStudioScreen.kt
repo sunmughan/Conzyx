@@ -130,6 +130,10 @@ fun GitHubStudioScreen(
     onMergeBranch: (branch: String) -> Unit,
     onRebaseBranch: (upstream: String) -> Unit,
     onPush: () -> Unit,
+    // Prompt semantics: onPush already means "confirmed" to the caller
+    // (PocketDevApp passes confirmed=true), so when this is false the
+    // Push button asks first and only calls onPush on confirm.
+    allowGitPush: Boolean = false,
     onPull: () -> Unit,
     onResetToCommit: (hash: String, mode: GitResetMode) -> Unit,
     onCreateIssue: (title: String, body: String) -> Unit,
@@ -233,6 +237,7 @@ fun GitHubStudioScreen(
                     onMergeBranch = onMergeBranch,
                     onRebaseBranch = onRebaseBranch,
                     onPush = onPush,
+                    allowGitPush = allowGitPush,
                     onPull = onPull
                 )
                 GitStudioTab.COMMITS -> CommitsTab(
@@ -451,10 +456,12 @@ private fun BranchesTab(
     onMergeBranch: (String) -> Unit,
     onRebaseBranch: (String) -> Unit,
     onPush: () -> Unit,
+    allowGitPush: Boolean = false,
     onPull: () -> Unit
 ) {
     var newBranchName by rememberSaveable { mutableStateOf("") }
     var selectedBranchForAction by remember { mutableStateOf<GitBranchInfo?>(null) }
+    var showPushConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -468,7 +475,7 @@ private fun BranchesTab(
                     Spacer(Modifier.width(6.dp))
                     Text("Pull")
                 }
-                Button(onClick = onPush, modifier = Modifier.weight(1f)) {
+                Button(onClick = { if (allowGitPush) onPush() else showPushConfirm = true }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Push")
@@ -559,6 +566,27 @@ private fun BranchesTab(
                 }
             }
         }
+    }
+
+    // Prompt semantics: shown only while the push toggle is off; confirm
+    // calls onPush, which the caller treats as a confirmed push.
+    if (showPushConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPushConfirm = false },
+            title = { Text("Push commits to remote?") },
+            text = { Text("Push the current branch's commits to the remote repository.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPushConfirm = false
+                        onPush()
+                    },
+                ) { Text("Push") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPushConfirm = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

@@ -203,6 +203,7 @@ fun SettingsScreen(
     onUpdateAllToolsAndSkills: () -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenGitHubStudio: () -> Unit = {},
     authViewModel: AuthViewModel? = null,
     onNavigateToAuth: () -> Unit = {},
     onBackupWorkspaces: () -> Unit = {},
@@ -1127,6 +1128,35 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenGitHubStudio() }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Default.Code,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("GitHub Studio", fontWeight = FontWeight.Medium)
+                        Text(
+                            "Staging, branches, commits, issues and PRs",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open GitHub Studio",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.height(18.dp))
             }
         }
@@ -1719,6 +1749,9 @@ private fun AppUpdateChannelSection(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isOnline = BuildConfig.APP_VARIANT.equals("online", ignoreCase = true)
+    var manifestUrl by rememberSaveable(initialUrl) { mutableStateOf(initialUrl) }
+    var authToken by rememberSaveable(initialToken) { mutableStateOf(initialToken) }
+    var tokenVisible by rememberSaveable { mutableStateOf(false) }
 
     SettingsAccordion(
         title = "App updates",
@@ -1777,6 +1810,67 @@ private fun AppUpdateChannelSection(
                         )
                     }
                 }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Custom update channel",
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+        )
+        Text(
+            "Point app updates at your own manifest URL instead of the default release channel. The token is only sent to that manifest host.",
+            fontSize = 11.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = manifestUrl,
+            onValueChange = { manifestUrl = it },
+            label = { Text("Manifest URL") },
+            placeholder = { Text("https://example.com/manifest.json") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = authToken,
+            onValueChange = { authToken = it },
+            label = { Text("Auth token (optional)") },
+            singleLine = true,
+            visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                    Icon(
+                        if (tokenVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (tokenVisible) "Hide token" else "Show token",
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { onSave(manifestUrl.trim(), authToken.trim()) },
+                enabled = manifestUrl.isNotBlank(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Save channel")
+            }
+            OutlinedButton(
+                onClick = {
+                    manifestUrl = ""
+                    authToken = ""
+                    onClear()
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Clear channel")
             }
         }
     }

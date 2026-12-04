@@ -128,6 +128,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
@@ -291,15 +292,21 @@ import androidx.compose.ui.text.AnnotatedString
 import com.codeair.mhe.network.ConnectionValidation
 import com.codeair.mhe.network.DiscoveredModel
 import com.codeair.mhe.network.ModelDiscoveryResult
+import com.codeair.mhe.git.ui.GitHubStudioScreen
 import com.codeair.mhe.network.GitHubRepository
+import com.codeair.mhe.workspace.GlobalSearchEngine
+import com.codeair.mhe.workspace.SearchResult
+import com.codeair.mhe.workspace.WorkspaceCheckpoint
 import com.codeair.mhe.ui.theme.PocketBlue
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 import com.codeair.mhe.ui.theme.AppThemeMode
@@ -342,6 +349,16 @@ fun PocketDevApp(
     var showAuthModal by rememberSaveable { mutableStateOf(false) }
     // Milestone 1: overlay navigation separated into PocketDevNavigator.
     val navigator = remember { com.codeair.mhe.ui.navigation.PocketDevNavigator() }
+    // Root tab, hoisted here (not inside RootScreenHost) so an overlay
+    // such as App Factory can navigate to a tab — e.g. provider setup
+    // on the Agent tab when no AI provider is configured.
+    var rootScreen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
+    // GitHub Studio opened from Settings: Settings lives in RootScreenHost
+    // and the workspace Studio overlay lives in WorkspaceScreen, and the
+    // two never compose together — so this flag is hoisted to PocketDevApp,
+    // which owns both, and the Studio renders below as a top-level overlay
+    // (same pattern as the App Factory / Team Studio overlays).
+    var showGitHubStudioFromSettings by rememberSaveable { mutableStateOf(false) }
     val appPreferences = remember { AppPreferences(context) }
     // One-time per-studio onboarding: first open of a studio shows its
     // explainer; Skip/Exit marks it seen so it never shows again.
@@ -424,8 +441,8 @@ fun PocketDevApp(
             onGenerateBlueprint = { prompt, fw, mode, arch ->
                 viewModel.generateAppFactoryBlueprint(prompt, fw, mode, arch)
             },
-            onScaffoldProject = {
-                viewModel.scaffoldAppFactoryProject()
+            onScaffoldProject = { backendHost ->
+                viewModel.scaffoldAppFactoryProject(backendHost = backendHost)
             },
             onRunBuild = { art, mode ->
                 viewModel.buildAppFactoryApp(art, mode)
@@ -439,9 +456,13 @@ fun PocketDevApp(
             onBumpVersion = { type ->
                 viewModel.bumpAppVersion(bumpType = type)
             },
-            onPreparePlayStore = {
-                viewModel.preparePlayStoreListing()
-            }
+            onPreparePlayStore = { contactEmail, privacyPolicyUrl ->
+                viewModel.preparePlayStoreListing(contactEmail = contactEmail, privacyPolicyUrl = privacyPolicyUrl)
+            },
+            onOpenProviderSetup = {
+                navigator.closeOverlay()
+                rootScreen = RootScreen.AGENT
+            },
         )
         return
     }
@@ -484,6 +505,18 @@ fun PocketDevApp(
             onRename = { id, name -> viewModel.renameProject(id, name) },
             onDelete = { id -> viewModel.deleteProject(id) },
             onBack = { navigator.closeOverlay() },
+        )
+        return
+    }
+
+    // GitHub Studio opened from Settings (see the hoisted flag above):
+    // same state fields and viewModel callbacks as the workspace overlay.
+    if (showGitHubStudioFromSettings) {
+        BackHandler(onBack = { showGitHubStudioFromSettings = false })
+        GitHubStudioOverlay(
+            state = state,
+            viewModel = viewModel,
+            onBack = { showGitHubStudioFromSettings = false },
         )
         return
     }
@@ -644,7 +677,7 @@ fun PocketDevApp(
             onGitCheckout = viewModel::gitCheckout,
             onGitDiff = viewModel::gitDiff,
             onGitBranchList = viewModel::gitBranchList,
-            onGitPush = { cb -> viewModel.gitPush(onResult = cb) },
+            onGitPush = { confirmed, cb -> viewModel.gitPush(confirmed = confirmed, onResult = cb) },
             onGitPull = { cb -> viewModel.gitPull(onResult = cb) },
             detectedPorts = detectedPorts,
             onScanPorts = viewModel::scanActiveLocalhostPorts,
@@ -657,6 +690,8 @@ fun PocketDevApp(
         else -> RootScreenHost(
             state = state,
             viewModel = viewModel,
+            screen = rootScreen,
+            onSelectScreen = { rootScreen = it },
             projectsListState = projectsListState,
             authViewModel = authViewModel,
             onNavigateToAuth = { showAuthModal = true },
@@ -665,6 +700,10 @@ fun PocketDevApp(
             onOpenCloudHybrid = { openStudio(OverlayScreen.CLOUD_HYBRID) },
             onOpenDiagnostics = { navigator.openDiagnostics() },
             onOpenAllProjects = { navigator.openAllProjects() },
+            onOpenGitHubStudio = {
+                viewModel.refreshGitStudio()
+                showGitHubStudioFromSettings = true
+            },
         )
     }
 }
@@ -2505,6 +2544,8 @@ private fun formatMegabytes(bytes: Long): String = "%.1f MB".format(bytes / 1_04
 private fun RootScreenHost(
     state: AppUiState,
     viewModel: MainViewModel,
+    screen: RootScreen,
+    onSelectScreen: (RootScreen) -> Unit,
     projectsListState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
     authViewModel: AuthViewModel? = null,
     onNavigateToAuth: () -> Unit = {},
@@ -2513,8 +2554,8 @@ private fun RootScreenHost(
     onOpenCloudHybrid: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
+    onOpenGitHubStudio: () -> Unit = {},
 ) {
-    var screen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -2535,7 +2576,7 @@ private fun RootScreenHost(
                 RootScreen.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = screen == tab,
-                        onClick = { screen = tab },
+                        onClick = { onSelectScreen(tab) },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
@@ -2545,6 +2586,19 @@ private fun RootScreenHost(
                         ),
                     )
                 }
+                // Quick terminal: an action, not a screen — opens the
+                // floating terminal sheet over whatever root tab is showing.
+                NavigationBarItem(
+                    selected = false,
+                    onClick = { showQuickTerminal = true },
+                    icon = { Icon(Icons.Default.Terminal, contentDescription = "Quick terminal") },
+                    label = { Text("Terminal", fontSize = 11.sp) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    ),
+                )
             }
         },
     ) { padding ->
@@ -2580,7 +2634,7 @@ private fun RootScreenHost(
                     onCloneGitHub = viewModel::cloneGitHubRepository,
                     onRenameProject = viewModel::renameProject,
                     onDeleteProject = viewModel::deleteProject,
-                    onSettings = { screen = RootScreen.SETTINGS },
+                    onSettings = { onSelectScreen(RootScreen.SETTINGS) },
                     onPing = viewModel::pingApi,
                     onToggleTheme = viewModel::toggleTheme,
                     onInstallUpdate = viewModel::installAppUpdate,
@@ -2604,6 +2658,14 @@ private fun RootScreenHost(
                     onActivateApiKey = viewModel::activateApiKey,
                     onRemoveApiKey = viewModel::removeApiKey,
                     onSelectAgent = viewModel::selectAgent,
+                    onRunAgent = { kind ->
+                        viewModel.selectAgent(kind)
+                        // Same navigation as opening a project from the list:
+                        // the workspace opens on its Chat tab with the agent active.
+                        val project = state.activeProject
+                        if (project != null) viewModel.openProject(project)
+                        else viewModel.showToast("Open a project first to run the agent in its chat")
+                    },
                     onInstallAgent = viewModel::installAgent,
                     onCancelAgentInstall = viewModel::cancelAgentInstall,
                     onCheckAgentUpdates = viewModel::checkAgentUpdates,
@@ -2657,6 +2719,13 @@ private fun RootScreenHost(
                     mcpBusy = state.mcpBusy,
                     mcpMessage = state.mcpMessage,
                     onInstallMcpTemplate = viewModel::installMcpTemplate,
+                    onInstallMcpTemplateWithSecrets = viewModel::installMcpTemplateWithSecrets,
+                    mcpServerStates = state.mcpServers.mapNotNull { server ->
+                        viewModel.mcpToolRegistry.serverState(server.id)?.let { server.id to it }
+                    }.toMap(),
+                    onStartMcpServer = { server ->
+                        viewModel.mcpToolRegistry.startServer(server.id, state.activeProject?.id)
+                    },
                     onInstallCustomMcp = { server, secrets -> viewModel.installMcpServer(server, secrets) },
                     onToggleMcpServer = viewModel::toggleMcpServer,
                     onRemoveMcpServer = viewModel::removeMcpServer,
@@ -2718,6 +2787,7 @@ private fun RootScreenHost(
                     onTogglePermissionPolicy = viewModel::updatePermissionPolicy,
                     onClearSecurityAuditLogs = viewModel::clearSecurityAuditLogs,
                     onReplayAppTour = viewModel::replayAppTour,
+                    onOpenGitHubStudio = onOpenGitHubStudio,
                 )
             }
         }
@@ -2738,7 +2808,7 @@ private fun RootScreenHost(
                 themeMode = state.themeMode,
                 liveOutput = terminalLiveOutput,
                 currentCommand = terminalCurrentCommand,
-                showThemeAction = false,
+                showThemeAction = true,
                 showQuickCommands = true,
                 compactHeader = true,
             )
@@ -4998,6 +5068,55 @@ private fun ReadOnlyProjectScreen(
     }
 }
 
+/**
+ * GitHub Studio overlay shared by the Files-tab entry point (inside
+ * WorkspaceScreen) and the Settings entry point (PocketDevApp level).
+ * Same state fields and viewModel callbacks at both call sites. Push is
+ * pre-gated by the screen itself via allowGitPush, so by the time onPush
+ * fires the user has confirmed or the toggle allowed it — hence
+ * confirmed=true here.
+ */
+@Composable
+private fun GitHubStudioOverlay(
+    state: AppUiState,
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+) {
+    GitHubStudioScreen(
+        statusInfo = state.gitStatusInfo,
+        branches = state.gitBranches,
+        commits = state.gitCommits,
+        issues = state.gitIssues,
+        pullRequests = state.gitPullRequests,
+        workflowRuns = state.gitWorkflowRuns,
+        releases = state.gitReleases,
+        workflowState = state.gitWorkflowState,
+        connectedRepo = state.gitConnectedRepo,
+        rawDiffOutput = state.gitRawDiff,
+        onBack = onBack,
+        onRefresh = { viewModel.refreshGitStudio() },
+        onStageFile = { viewModel.gitStageFile(it) },
+        onStageAll = { viewModel.gitStageAll() },
+        onUnstageFile = { viewModel.gitUnstageFile(it) },
+        onUnstageAll = { viewModel.gitUnstageAll() },
+        onDiscardFile = { viewModel.gitDiscardFile(it) },
+        onDiscardAll = { viewModel.gitDiscardAll() },
+        onCommit = { message, amend, signOff -> viewModel.gitCommitDetailed(message, amend, signOff) },
+        onCreateBranch = { viewModel.gitCreateBranch(it) },
+        onCheckoutBranch = { viewModel.gitCheckoutBranch(it) },
+        onDeleteBranch = { viewModel.gitDeleteBranch(it) },
+        onMergeBranch = { viewModel.gitMergeBranch(it) },
+        onRebaseBranch = { viewModel.gitRebaseBranch(it) },
+        onPush = { viewModel.gitPush(confirmed = true) },
+        onPull = { viewModel.gitPull() },
+        onResetToCommit = { hash, mode -> viewModel.gitResetBranch(hash, mode) },
+        onCreateIssue = { title, body -> viewModel.createGitHubIssue(title, body) },
+        onMergePullRequest = { number, method -> viewModel.mergeGitHubPullRequest(number, method) },
+        onStartAutonomousWorkflow = { viewModel.startAutonomousIssueWorkflow(it) },
+        allowGitPush = state.allowGitPush,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceScreen(
@@ -5080,7 +5199,7 @@ private fun WorkspaceScreen(
     onGitCheckout: (String, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, _ -> },
     onGitDiff: ((String) -> Unit) -> Unit = {},
     onGitBranchList: ((List<String>) -> Unit) -> Unit = {},
-    onGitPush: (((Boolean, String) -> Unit) -> Unit) = {},
+    onGitPush: (confirmed: Boolean, onResult: (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onGitPull: (((Boolean, String) -> Unit) -> Unit) = {},
     detectedPorts: List<Int> = emptyList(),
     onScanPorts: ((List<Int>) -> Unit) -> Unit = {},
@@ -5202,6 +5321,8 @@ private fun WorkspaceScreen(
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     // Meta Automation dialog + its view model (one per workspace).
     var showMetaAutomation by rememberSaveable { mutableStateOf(false) }
+    // GitHub Studio overlay, opened from the Files tab header.
+    var showGitHubStudio by rememberSaveable { mutableStateOf(false) }
     val metaAutomationViewModel: MetaAutomationViewModel = viewModel()
     // Login-page request for the Meta Automation flow: the browser tab
     // navigates to it once (consumed by PreviewTab, then cleared).
@@ -5270,6 +5391,20 @@ private fun WorkspaceScreen(
         return
     }
 
+    // GitHub Studio: full-screen overlay over the workspace, fed by the
+    // git state MainViewModel already publishes and the GitCoordinator
+    // delegates. Refresh on open is done by the FilesTab entry point.
+    // (Same overlay as the Settings entry point — see GitHubStudioOverlay.)
+    val studioViewModel = viewModel
+    if (showGitHubStudio && studioViewModel != null) {
+        GitHubStudioOverlay(
+            state = state,
+            viewModel = studioViewModel,
+            onBack = { showGitHubStudio = false },
+        )
+        return
+    }
+
     if (showChats) {
         ChatSwitcherDialog(
             chats = state.projectChats,
@@ -5298,6 +5433,10 @@ private fun WorkspaceScreen(
         MetaAutomationDialog(
             viewModel = metaAutomationViewModel,
             onOpenLoginPage = { url ->
+                // Dismiss first so the dialog never covers the browser tab
+                // the login page opens in; the URL request itself is kept
+                // and consumed by the Preview tab after navigation.
+                showMetaAutomation = false
                 metaAutomationUrlRequest = url
                 selectedTab = WorkspaceTab.PREVIEW
             },
@@ -5695,6 +5834,23 @@ private fun WorkspaceScreen(
                     onGitPush = onGitPush,
                     onGitPull = onGitPull,
                     onSendPrompt = onSend,
+                    onOpenGitHubStudio = {
+                        viewModel?.refreshGitStudio()
+                        showGitHubStudio = true
+                    },
+                    onOpenFileAtLine = { path, line -> onOpenFileByPath(path, line) },
+                    workspaceDir = workspaceDir,
+                    onGitRemoteOriginUrl = { cb -> viewModel?.gitRemoteOriginUrl(onResult = cb) },
+                    resolveGitHubToken = { viewModel?.gitHubToken().orEmpty() },
+                    // Same repo matching refreshGitStudio uses: connected repo
+                    // first, then the entry matching the workspace directory.
+                    fallbackRepoFullName = state.gitConnectedRepo
+                        ?: state.githubRepositories.firstOrNull {
+                            val dirName = workspaceDir?.name.orEmpty()
+                            dirName.isNotBlank() && (it.cloneUrl.contains(dirName, ignoreCase = true) || it.fullName.contains(dirName, ignoreCase = true))
+                        }?.fullName
+                        ?: state.githubRepositories.firstOrNull()?.fullName,
+                    allowFileDeletion = state.allowFileDeletion,
                 )
                 WorkspaceTab.TERMINAL -> TerminalScreen(
                     lines = state.projectTerminalLines,
@@ -5713,7 +5869,7 @@ private fun WorkspaceScreen(
                     onCommandDraftConsumed = onTerminalDraftConsumed,
                     promptPath = state.projectTerminalCwd,
                     onStop = onTerminalStop,
-                    showThemeAction = false,
+                    showThemeAction = true,
                     showQuickCommands = false,
                     compactHeader = true,
                     sessions = state.terminalSessions,
@@ -5729,6 +5885,9 @@ private fun WorkspaceScreen(
                     onUndoFileChange,
                     onKeepFileChange,
                     onOpenFile = onOpenFile,
+                    checkpoints = viewModel?.listWorkspaceCheckpoints() ?: emptyList(),
+                    onCreateCheckpoint = { label -> viewModel?.createWorkspaceCheckpoint(label) },
+                    onRollbackCheckpoint = { id -> viewModel?.rollbackWorkspaceCheckpoint(id) ?: false },
                 )
                 WorkspaceTab.PREVIEW -> PreviewTab(
                     ready = state.previewReady,
@@ -6056,9 +6215,17 @@ private fun FilesTab(
     onGitCheckout: (String, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, _ -> },
     onGitDiff: ((String) -> Unit) -> Unit = {},
     onGitBranchList: ((List<String>) -> Unit) -> Unit = {},
-    onGitPush: (((Boolean, String) -> Unit) -> Unit) = {},
+    onGitPush: (confirmed: Boolean, onResult: (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onGitPull: (((Boolean, String) -> Unit) -> Unit) = {},
     onSendPrompt: (String) -> Unit = {},
+    onOpenGitHubStudio: () -> Unit = {},
+    onOpenFileAtLine: (String, Int) -> Unit = { _, _ -> },
+    workspaceDir: java.io.File? = null,
+    onGitRemoteOriginUrl: ((String?) -> Unit) -> Unit = {},
+    // Blocking `gh auth token` call — invoked only inside LaunchedEffect on Dispatchers.IO.
+    resolveGitHubToken: () -> String = { "" },
+    fallbackRepoFullName: String? = null,
+    allowFileDeletion: Boolean = false,
 ) {
     var expandedDirectories by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var fileQuery by rememberSaveable { mutableStateOf("") }
@@ -6070,6 +6237,19 @@ private fun FilesTab(
     var entryToRename by remember { mutableStateOf<WorkspaceEntry?>(null) }
     var entryToMove by remember { mutableStateOf<WorkspaceEntry?>(null) }
     var entryToDelete by remember { mutableStateOf<WorkspaceEntry?>(null) }
+    // GitHub Issues sheet inputs, resolved when the sheet opens: the
+    // project's remote (via `git config --get remote.origin.url`, falling
+    // back to the connected repo) and the `gh auth token` ("" when GitHub
+    // is not signed in — public repos still load).
+    var issuesRepoFullName by remember { mutableStateOf("") }
+    var issuesToken by remember { mutableStateOf("") }
+    LaunchedEffect(showGitHubIssues) {
+        if (!showGitHubIssues) return@LaunchedEffect
+        issuesToken = withContext(Dispatchers.IO) { resolveGitHubToken() }
+        onGitRemoteOriginUrl { url ->
+            issuesRepoFullName = url?.let { repoFullNameFromRemoteUrl(it) } ?: fallbackRepoFullName.orEmpty()
+        }
+    }
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
     LaunchedEffect(files.map { it.path }) {
         val directories = files.asSequence().filter { it.isDirectory }.map { it.path }.toSet()
@@ -6092,6 +6272,29 @@ private fun FilesTab(
     val directChildCounts = files.filter { candidate ->
         candidate.path.contains('/')
     }.groupingBy { candidate -> candidate.path.substringBeforeLast('/') }.eachCount()
+
+    // Content search runs alongside the path filter, on the same
+    // GlobalSearchEngine GlobalSearchDialog uses, off the UI thread.
+    var useRegexSearch by rememberSaveable { mutableStateOf(false) }
+    var contentSearch by remember { mutableStateOf<SearchResult?>(null) }
+    var contentSearching by remember { mutableStateOf(false) }
+    LaunchedEffect(normalizedQuery, useRegexSearch, workspaceDir) {
+        if (normalizedQuery.isBlank() || workspaceDir == null) {
+            contentSearch = null
+            contentSearching = false
+            return@LaunchedEffect
+        }
+        contentSearching = true
+        contentSearch = withContext(Dispatchers.IO) {
+            GlobalSearchEngine.search(workspaceDir, normalizedQuery, isRegex = useRegexSearch)
+        }
+        contentSearching = false
+    }
+    // Content matches grouped by file, excluding files the path filter
+    // already shows above so no file is listed twice.
+    val contentFiles = (contentSearch?.matches.orEmpty())
+        .groupBy { it.filePath }
+        .filterKeys { path -> visibleFiles.none { it.path == path } }
 
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
@@ -6148,6 +6351,9 @@ private fun FilesTab(
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                        IconButton(onClick = onOpenGitHubStudio) {
+                            Icon(Icons.Default.Dashboard, contentDescription = "Open GitHub Studio")
+                        }
                         if (loading) {
                             CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
                         } else {
@@ -6163,11 +6369,20 @@ private fun FilesTab(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("Search project files") },
-                placeholder = { Text("Search by path or filename") },
+                placeholder = { Text("Search by path, filename, or contents") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (fileQuery.isNotEmpty()) {
-                        TextButton(onClick = { fileQuery = "" }) { Text("Clear") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { useRegexSearch = !useRegexSearch }) {
+                            Text(
+                                "Regex",
+                                fontSize = 11.sp,
+                                color = if (useRegexSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (fileQuery.isNotEmpty()) {
+                            TextButton(onClick = { fileQuery = "" }) { Text("Clear") }
+                        }
                     }
                 },
             )
@@ -6248,8 +6463,8 @@ private fun FilesTab(
                     }
                 }
             }
-        } else if (!loading && normalizedQuery.isNotBlank() && visibleFiles.isEmpty()) {
-            item { EmptyState(Icons.Default.Search, "No matching files", "Try a different filename or path.") }
+        } else if (!loading && normalizedQuery.isNotBlank() && visibleFiles.isEmpty() && contentFiles.isEmpty() && !contentSearching) {
+            item { EmptyState(Icons.Default.Search, "No matching files", "Try a different filename, path, or search term.") }
         }
         if (!loading && normalizedQuery.isNotBlank() && visibleFiles.isNotEmpty()) {
             item(key = "file-search-count") {
@@ -6260,6 +6475,54 @@ private fun FilesTab(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        if (!loading && normalizedQuery.isNotBlank() && contentSearching) {
+            item(key = "content-searching") {
+                Text(
+                    "Searching file contents…",
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!loading && normalizedQuery.isNotBlank() && contentFiles.isNotEmpty()) {
+            item(key = "content-search-header") {
+                val shownMatches = contentFiles.values.sumOf { it.size }
+                Text(
+                    "$shownMatches content match" + (if (shownMatches == 1) "" else "es") + " in ${contentFiles.size} file" + (if (contentFiles.size == 1) "" else "s"),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(contentFiles.entries.toList(), key = { entry -> "content:${entry.key}" }) { (path, matches) ->
+                val first = matches.first()
+                val entry = files.firstOrNull { it.path == path }
+                    ?: WorkspaceEntry(path = path, name = path.substringAfterLast('/'), isDirectory = false, depth = path.count { it == '/' })
+                Row(
+                    Modifier.fillMaxWidth().clickable { onOpenFileAtLine(path, first.lineNumber) }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.name, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            "Line ${first.lineNumber}: ${first.lineContent}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (matches.size > 1) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("+${matches.size - 1} more", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f), modifier = Modifier.padding(start = 42.dp))
             }
         }
         items(visibleFiles, key = { it.path }) { entry ->
@@ -6331,7 +6594,10 @@ private fun FilesTab(
                     onRename = { entryToRename = it },
                     onMove = { entryToMove = it },
                     onDuplicate = { onDuplicateEntry(it.path) },
-                    onDelete = { entryToDelete = it },
+                    // Prompt semantics: toggle on deletes immediately; toggle
+                    // off shows the DeleteEntryDialog confirmation below,
+                    // which is the prompt the toggle requires. No second prompt.
+                    onDelete = { if (allowFileDeletion) onDeleteEntry(it.path) else entryToDelete = it },
                     onCopyPath = { path ->
                         clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(path))
                     },
@@ -6417,8 +6683,8 @@ private fun FilesTab(
 
     if (showGitHubIssues) {
         GitHubIssuesBottomSheet(
-            repoFullName = "",
-            token = "",
+            repoFullName = issuesRepoFullName,
+            token = issuesToken,
             onDismiss = { showGitHubIssues = false },
             onSolveWithAI = { issuePrompt ->
                 showGitHubIssues = false
@@ -6426,6 +6692,78 @@ private fun FilesTab(
             },
         )
     }
+}
+
+/** Phase 5: the in-app voice commands list, opened from the help button next to the mic. */
+@Composable
+private fun VoiceCommandsDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Voice commands") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Say exactly one of these phrases. Anything else is dictated into the composer as text.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                VoiceCommandParser.commandHelp.forEach { (phrase, description) ->
+                    Column {
+                        Text("\"$phrase\"", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+/** Phase 5: the real status screen "show status" opens — current task and session state. */
+@Composable
+private fun VoiceStatusDialog(
+    agentKind: AgentKind,
+    isRunning: Boolean,
+    thinkingActive: Boolean,
+    orchestratorSnapshot: com.codeair.mhe.session.OrchestratorSnapshot?,
+    lastTaskOutcome: TaskOutcome?,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Status") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Agent: ${agentKind.title}")
+                Text(
+                    "Task: " + when {
+                        isRunning && thinkingActive -> "Running — thinking"
+                        isRunning -> "Running"
+                        else -> "No task running"
+                    }
+                )
+                val snapshot = orchestratorSnapshot
+                if (snapshot != null) {
+                    Text("Step: ${snapshot.state.name} (${snapshot.currentIteration}/${snapshot.maxIterations})")
+                    snapshot.currentTaskGoal?.let { Text("Goal: $it") }
+                    snapshot.planSteps.getOrNull(snapshot.currentStepIndex)?.let { Text("Current step: $it") }
+                    snapshot.failureSummary?.let { Text("Last failure: $it") }
+                    if (snapshot.pendingApproval != null) Text("Waiting for your approval")
+                    if (snapshot.isPaused) Text("Paused")
+                }
+                lastTaskOutcome?.let { Text("Last outcome: ${it.title} — ${it.state.name}") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 @Composable
@@ -6518,6 +6856,10 @@ private fun ChatTab(
         label = "tools_toggle_rotation",
     )
     var showYouTubeDialog by rememberSaveable { mutableStateOf(false) }
+    // Phase 5: voice commands — the in-app command list and the real
+    // status screen "show status" opens instead of a Toast.
+    var showVoiceCommands by rememberSaveable { mutableStateOf(false) }
+    var showVoiceStatus by rememberSaveable { mutableStateOf(false) }
     var mentionQuery by remember { mutableStateOf<String?>(null) }
     var activeCommentTarget by remember { mutableStateOf<Triple<String, String?, String>?>(null) }
     val chatScope = rememberCoroutineScope()
@@ -6535,6 +6877,21 @@ private fun ChatTab(
                 onSend(videoPrompt)
                 prompt = ""
             },
+        )
+    }
+
+    if (showVoiceCommands) {
+        VoiceCommandsDialog(onDismiss = { showVoiceCommands = false })
+    }
+
+    if (showVoiceStatus) {
+        VoiceStatusDialog(
+            agentKind = agentKind,
+            isRunning = isRunning,
+            thinkingActive = thinkingActive,
+            orchestratorSnapshot = orchestratorSnapshot,
+            lastTaskOutcome = lastTaskOutcome,
+            onDismiss = { showVoiceStatus = false },
         )
     }
 
@@ -6598,10 +6955,7 @@ private fun ChatTab(
                     VoiceCommand.StopTask -> onStop()
                     VoiceCommand.ResumeSession -> onResumeInterruptedSession()
                     VoiceCommand.OpenCommandCenter -> onOpenCommandCenter()
-                    VoiceCommand.ShowStatus -> {
-                        val status = if (isRunning) "Agent is running" else "No task running"
-                        Toast.makeText(context, status, Toast.LENGTH_SHORT).show()
-                    }
+                    VoiceCommand.ShowStatus -> showVoiceStatus = true
                 }
             }
         }
@@ -7202,6 +7556,19 @@ private fun ChatTab(
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = "Voice input",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        // Phase 5: the voice commands list lives here, next
+                        // to the mic that accepts them.
+                        IconButton(
+                            onClick = { showVoiceCommands = true },
+                            modifier = Modifier.size(40.dp).align(if (inputLineCount > 1) Alignment.Bottom else Alignment.CenterVertically),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.HelpOutline,
+                                contentDescription = "Voice commands",
                                 modifier = Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -8016,8 +8383,12 @@ private fun ChangesTab(
     onUndoFile: (String) -> Unit,
     onKeepFile: (String) -> Unit,
     onOpenFile: (WorkspaceEntry) -> Unit,
+    checkpoints: List<WorkspaceCheckpoint> = emptyList(),
+    onCreateCheckpoint: (String) -> WorkspaceCheckpoint? = { null },
+    onRollbackCheckpoint: (String) -> Boolean = { false },
 ) {
     var expandedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var newCheckpointLabel by rememberSaveable { mutableStateOf("") }
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Surface(
@@ -8033,6 +8404,54 @@ private fun ChangesTab(
             }
         }
         if (changes.isEmpty()) item { EmptyState(Icons.Default.Code, "No changes yet", "Ask Conzyx to update your project.") }
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Checkpoints", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Snapshots of the whole workspace. Rolling back restores every file to the checkpoint.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newCheckpointLabel,
+                            onValueChange = { newCheckpointLabel = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Checkpoint name (optional)") },
+                        )
+                        Button(onClick = {
+                            // Blank is fine: the manager names it "Checkpoint: HH:mm:ss".
+                            onCreateCheckpoint(newCheckpointLabel)
+                            newCheckpointLabel = ""
+                        }) { Text("Create") }
+                    }
+                    if (checkpoints.isEmpty()) {
+                        Text("No checkpoints yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        checkpoints.forEach { checkpoint ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(checkpoint.label, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${checkpoint.formattedDate} · ${checkpoint.fileCount} files",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedButton(onClick = { onRollbackCheckpoint(checkpoint.id) }) {
+                                    Text("Rollback")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         items(changes, key = { it.path }) { change ->
             val expanded = expandedPath == change.path
             Card(Modifier.fillMaxWidth()) {

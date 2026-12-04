@@ -1,7 +1,5 @@
 package com.codeair.mhe.runtime
 
-import com.codeair.mhe.security.DangerSeverity
-import com.codeair.mhe.security.DangerousCommandDetector
 import com.codeair.mhe.security.SafetyGateway
 import com.codeair.mhe.security.SafetyOperation
 import com.codeair.mhe.security.SafetyVerdict
@@ -135,13 +133,12 @@ class WorkspaceToolExecutor(
     private val projectSlug: String,
     private val cacheDir: File,
     /**
-     * When set, every run_shell command passes through this gateway before
-     * execution: CRITICAL commands are denied, HIGH commands surface a
-     * per-command approval card via [onShellPrompt], and only ALLOW (or an
-     * approved prompt) executes. When null, the detector still refuses
-     * CRITICAL and HIGH commands with no prompt channel available.
+     * Every run_shell command passes through this gateway before execution:
+     * CRITICAL commands are denied, HIGH commands surface a per-command
+     * approval card via [onShellPrompt], and only ALLOW (or an approved
+     * prompt) executes. Required: the caller passes the shared gateway.
      */
-    private val safetyGateway: SafetyGateway? = null,
+    private val safetyGateway: SafetyGateway,
     private val sessionId: String? = null,
     private val projectId: String? = null,
     private val onShellPrompt: (suspend (SafetyOperation.ShellExec) -> Boolean)? = null,
@@ -211,22 +208,15 @@ class WorkspaceToolExecutor(
             "cd '${cleanWorkdir.replace("'", "'\\''")}' && $command"
         }
         // Safety gate: no model shell command reaches sh -c unchecked.
-        if (safetyGateway != null) {
-            val operation = SafetyOperation.ShellExec(fullCommand)
-            val decision = safetyGateway.authorize(operation, sessionId = sessionId, projectId = projectId)
-            if (decision.verdict == SafetyVerdict.DENY) {
-                return "Error: command refused: ${decision.reason}"
-            }
-            if (decision.verdict == SafetyVerdict.PROMPT) {
-                val approved = onShellPrompt?.invoke(operation) ?: false
-                if (!approved) {
-                    return "Error: command requires approval and was not approved: ${decision.reason}"
-                }
-            }
-        } else {
-            val eval = DangerousCommandDetector().evaluate(fullCommand)
-            if (eval.severity == DangerSeverity.CRITICAL || eval.severity == DangerSeverity.HIGH) {
-                return "Error: command refused: ${eval.reason}"
+        val operation = SafetyOperation.ShellExec(fullCommand)
+        val decision = safetyGateway.authorize(operation, sessionId = sessionId, projectId = projectId)
+        if (decision.verdict == SafetyVerdict.DENY) {
+            return "Error: command refused: ${decision.reason}"
+        }
+        if (decision.verdict == SafetyVerdict.PROMPT) {
+            val approved = onShellPrompt?.invoke(operation) ?: false
+            if (!approved) {
+                return "Error: command requires approval and was not approved: ${decision.reason}"
             }
         }
         val installed = installer.installedRuntime()

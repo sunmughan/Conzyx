@@ -1,5 +1,7 @@
 package com.codeair.mhe.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +67,19 @@ import kotlinx.coroutines.withContext
 /**
  * In-App GitHub Issues & Pull Requests Viewer (Phase 10).
  */
+
+/**
+ * Derives "owner/repo" from a git remote URL, for pre-filling
+ * [GitHubIssuesBottomSheet] from the current project's remote. Accepts the
+ * HTTPS, SSH and git@ forms GitHub remotes use; anything else returns null.
+ */
+internal fun repoFullNameFromRemoteUrl(remoteUrl: String): String? {
+    val cleaned = remoteUrl.trim().removeSuffix("/").removeSuffix(".git")
+    val match = Regex("""github\.com[/:]([^/\s]+)/([^/\s]+)$""").find(cleaned) ?: return null
+    val (owner, repo) = match.destructured
+    return "$owner/$repo".takeIf { owner.isNotBlank() && repo.isNotBlank() }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GitHubIssuesBottomSheet(
@@ -78,6 +94,10 @@ fun GitHubIssuesBottomSheet(
     // an unrelated project — and the only caller passes "" so the sheet
     // ALWAYS showed Google's issues. No default: blank means "ask".
     var currentRepo by remember(repoFullName) { mutableStateOf(repoFullName) }
+    // The passed token is the initial state (same as the repo above): the
+    // caller resolves it from the signed-in GitHub account, and the sheet
+    // uses it for private repos. Blank means unauthenticated API access.
+    var currentToken by remember(token) { mutableStateOf(token) }
     var selectedTab by remember { mutableStateOf(0) } // 0: Issues, 1: PRs
     var issues by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
     var pullRequests by remember { mutableStateOf<List<GitHubPullRequest>>(emptyList()) }
@@ -99,8 +119,8 @@ fun GitHubIssuesBottomSheet(
             try {
                 withContext(Dispatchers.IO) {
                     val client = GitHubClient()
-                    issues = client.issues(token, currentRepo.trim())
-                    pullRequests = client.pullRequests(token, currentRepo.trim())
+                    issues = client.issues(currentToken, currentRepo.trim())
+                    pullRequests = client.pullRequests(currentToken, currentRepo.trim())
                 }
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Failed to fetch repository issues"
@@ -161,6 +181,14 @@ fun GitHubIssuesBottomSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (currentRepo.isNotBlank() && currentToken.isBlank()) {
+                Text(
+                    "No GitHub token was passed in, so private repositories will not load. Sign in to GitHub in Settings to load them.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             // Tab Switcher
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,6 +354,7 @@ private fun IssueCard(
 private fun PullRequestCard(
     pr: GitHubPullRequest,
 ) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
@@ -389,11 +418,27 @@ private fun PullRequestCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            Text(
-                text = "by ${pr.user}",
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "by ${pr.user}",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (pr.htmlUrl.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pr.htmlUrl)))
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("Open", fontSize = 11.sp)
+                    }
+                }
+            }
         }
     }
 }

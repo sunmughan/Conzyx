@@ -1495,6 +1495,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun installMcpTemplate(templateId: String, envOverrides: Map<String, String> = emptyMap(), projectId: String? = _state.value.activeProject?.id) =
         mcpCoordinator.installMcpTemplate(templateId, envOverrides, projectId)
 
+    fun installMcpTemplateWithSecrets(templateId: String, secrets: Map<String, String>, projectId: String? = _state.value.activeProject?.id) =
+        mcpCoordinator.installMcpTemplateWithSecrets(templateId, secrets, projectId)
+
     fun toggleMcpServer(serverId: String, enabled: Boolean) =
         mcpCoordinator.toggleMcpServer(serverId, enabled)
 
@@ -3655,6 +3658,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteEntry(relativePath: String) {
+        // No toggle gate here: the file context menu shows the DeleteEntryDialog
+        // confirmation first when the toggle is off, and deletes immediately
+        // when it is on — the dialog itself is the prompt the toggle requires.
         val project = _state.value.activeProject ?: return
         val root = projectWorkspaceRoot(project)
         val result = fileOperationsController.deleteEntry(root, relativePath)
@@ -3723,8 +3729,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun gitCommit(message: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) =
         gitCoordinator.gitCommit(message, onResult)
 
-    fun gitPush(remote: String = "origin", branch: String = "", onResult: (Boolean, String) -> Unit = { _, _ -> }) =
-        gitCoordinator.gitPush(remote, branch, onResult)
+    fun gitPush(remote: String = "origin", branch: String = "", confirmed: Boolean = false, onResult: (Boolean, String) -> Unit = { _, _ -> }) =
+        gitCoordinator.gitPush(remote, branch, confirmed, onResult)
+
+    fun gitRemoteOriginUrl(onResult: (String?) -> Unit = {}) =
+        gitCoordinator.gitRemoteOriginUrl(onResult)
 
     fun gitPull(remote: String = "origin", branch: String = "", onResult: (Boolean, String) -> Unit = { _, _ -> }) =
         gitCoordinator.gitPull(remote, branch, onResult)
@@ -6271,8 +6280,9 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
 
     fun scaffoldAppFactoryProject(
         targetDirectory: File? = null,
-        blueprint: com.codeair.mhe.factory.model.AppBlueprint? = _state.value.appFactoryBlueprint
-    ) = appFactoryCoordinator.scaffoldAppFactoryProject(targetDirectory, blueprint)
+        blueprint: com.codeair.mhe.factory.model.AppBlueprint? = _state.value.appFactoryBlueprint,
+        backendHost: String = "",
+    ) = appFactoryCoordinator.scaffoldAppFactoryProject(targetDirectory, blueprint, backendHost)
 
     fun buildAppFactoryApp(
         artifactType: com.codeair.mhe.factory.model.BuildArtifactType = com.codeair.mhe.factory.model.BuildArtifactType.APK_DEBUG,
@@ -6296,8 +6306,10 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
 
     fun preparePlayStoreListing(
         targetDirectory: File? = null,
-        blueprint: com.codeair.mhe.factory.model.AppBlueprint? = _state.value.appFactoryBlueprint
-    ) = appFactoryCoordinator.preparePlayStoreListing(targetDirectory, blueprint)
+        blueprint: com.codeair.mhe.factory.model.AppBlueprint? = _state.value.appFactoryBlueprint,
+        contactEmail: String = "",
+        privacyPolicyUrl: String = "",
+    ) = appFactoryCoordinator.preparePlayStoreListing(targetDirectory, blueprint, contactEmail, privacyPolicyUrl)
     // ---- Milestone 1: Git Studio moved to GitCoordinator. ----
     fun refreshGitStudio(targetDirectory: File? = null) =
         gitCoordinator.refreshGitStudio(targetDirectory)
@@ -6346,6 +6358,10 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
 
     fun mergeGitHubPullRequest(prNumber: Int, method: com.codeair.mhe.network.PullRequestMergeMethod = com.codeair.mhe.network.PullRequestMergeMethod.SQUASH) =
         gitCoordinator.mergeGitHubPullRequest(prNumber, method)
+
+    /** Public accessor for the `gh auth token` resolution; "" when GitHub is not signed in (public repos still load). */
+    fun gitHubToken(): String = resolveGitHubToken()
+
     private fun resolveGitHubToken(): String {
         return try {
             val (exit, output) = gitHubAuthCoordinator.runGitHubCli(listOf("auth", "token"))
