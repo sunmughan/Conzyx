@@ -33,8 +33,9 @@ import kotlinx.coroutines.withContext
  * Explicit owner of the app-factory state machine:
  * - Blueprint synthesis is genuinely agentic: [BlueprintSynthesizer] asks
  *   the app's chat AI provider stack to design the app from the user's
- *   prompt. With no provider configured it refuses honestly — there is no
- *   template fallback.
+ *   prompt. With no provider configured the flow opens provider setup
+ *   directly so the user can connect one and continue — there is no
+ *   template fallback, and no blueprint is ever fabricated.
  * - Scaffolding generates the project from that blueprint.
  * - Builds run Gradle inside the Conzyx runtime via a
  *   [GuestBuildSessionFactory] (the app process itself has no toolchain),
@@ -49,7 +50,7 @@ class AppFactoryCoordinator(
     private val workspaceRootFor: (Project) -> File,
     private val refreshProjectFiles: () -> Unit,
     private val buildSessionFactory: GuestBuildSessionFactory? = null,
-    private val safetyGateway: com.codeair.mhe.security.SafetyGateway? = null,
+    private val safetyGateway: com.codeair.mhe.security.SafetyGateway,
     private val blueprintModelProvider: () -> BlueprintModel = {
         ChatProviderBlueprintModel(host.appContext)
     },
@@ -111,9 +112,12 @@ class AppFactoryCoordinator(
 
     fun scaffoldAppFactoryProject(
         targetDirectory: File? = null,
-        blueprint: AppBlueprint? = host.state().appFactoryBlueprint
+        blueprint: AppBlueprint? = host.state().appFactoryBlueprint,
+        backendHost: String = "",
     ) {
-        val bp = blueprint ?: return
+        val bp = blueprint?.let {
+            if (backendHost.isNotBlank()) it.copy(backendHost = backendHost.trim()) else it
+        } ?: return
         val projectDir = targetDirectory ?: host.state().activeProject?.let { workspaceRootFor(it) } ?: File(host.appContext.filesDir, "projects/${bp.name.lowercase().replace(" ", "_")}")
 
         host.scope.launch {
@@ -140,6 +144,9 @@ class AppFactoryCoordinator(
                 host.updateState {
                     it.copy(
                         appFactoryScaffolding = false,
+                        // Keep the supplied backend host on the blueprint
+                        // so the tab still shows it if it is reopened.
+                        appFactoryBlueprint = bp,
                         appFactoryScaffoldFiles = files,
                         appFactoryMessage = "Scaffolded ${files.size} project files in ${projectDir.name}."
                     )
@@ -295,15 +302,27 @@ class AppFactoryCoordinator(
 
     fun preparePlayStoreListing(
         targetDirectory: File? = null,
-        blueprint: AppBlueprint? = host.state().appFactoryBlueprint
+        blueprint: AppBlueprint? = host.state().appFactoryBlueprint,
+        contactEmail: String = "",
+        privacyPolicyUrl: String = "",
     ) {
-        val bp = blueprint ?: return
+        val bp = blueprint?.let {
+            it.copy(
+                playStoreMetadata = it.playStoreMetadata.copy(
+                    contactEmail = contactEmail.ifBlank { it.playStoreMetadata.contactEmail },
+                    privacyPolicyUrl = privacyPolicyUrl.ifBlank { it.playStoreMetadata.privacyPolicyUrl },
+                )
+            )
+        } ?: return
         val projectDir = targetDirectory ?: host.state().activeProject?.let { workspaceRootFor(it) } ?: File(host.appContext.filesDir, "projects/${bp.name.lowercase().replace(" ", "_")}")
 
         try {
             val bundle = PlayStorePreparationEngine.prepareListingBundle(projectDir, bp)
             host.updateState {
                 it.copy(
+                    // Keep the supplied contact details on the blueprint
+                    // so the tab still shows them if it is reopened.
+                    appFactoryBlueprint = bp,
                     appFactoryStoreBundle = bundle,
                     appFactoryMessage = "Play Store listing metadata bundle exported to ${bundle.listingDir.name}"
                 )

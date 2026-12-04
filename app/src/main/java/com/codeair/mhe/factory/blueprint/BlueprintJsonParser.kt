@@ -113,7 +113,7 @@ object BlueprintJsonParser {
                 fullDescription = fullDescription.take(4000),
                 category = category,
                 // Never fabricated: the developer supplies these before a
-                // real submission; the compliance audit flags them as TODO.
+                // real submission; the compliance audit marks them as not set.
                 contactEmail = "",
                 privacyPolicyUrl = "",
                 targetSdkCompliant = true,

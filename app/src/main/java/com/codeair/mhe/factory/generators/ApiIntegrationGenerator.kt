@@ -34,7 +34,13 @@ object ApiIntegrationGenerator {
     }
 
     private fun generateKotlinRetrofitClient(blueprint: AppBlueprint): String {
-        return """
+        val host = blueprint.backendHost.trim()
+        // No placeholder host is ever emitted: with a real backend host
+        // the client uses it; without one, the caller must pass the real
+        // host to create(), so the generated app cannot silently call a
+        // host that does not exist.
+        return if (host.isNotBlank()) {
+            """
             package ${blueprint.packageName}.data.remote
 
             import okhttp3.OkHttpClient
@@ -44,7 +50,7 @@ object ApiIntegrationGenerator {
             import java.util.concurrent.TimeUnit
 
             object ApiClient {
-                private const val BASE_URL = "https://api.example.com/"
+                private const val BASE_URL = "$host"
 
                 private val okHttpClient: OkHttpClient by lazy {
                     OkHttpClient.Builder()
@@ -70,6 +76,40 @@ object ApiIntegrationGenerator {
                 }
             }
         """.trimIndent()
+        } else {
+            """
+            package ${blueprint.packageName}.data.remote
+
+            import okhttp3.OkHttpClient
+            import okhttp3.logging.HttpLoggingInterceptor
+            import retrofit2.Retrofit
+            import retrofit2.converter.gson.GsonConverterFactory
+            import java.util.concurrent.TimeUnit
+
+            object ApiClient {
+                // No backend host was supplied when this client was
+                // generated, so there is no default host. Pass the real
+                // backend URL to create() instead of editing in a
+                // placeholder.
+                fun create(baseUrl: String): ApiService {
+                    val okHttpClient = OkHttpClient.Builder()
+                        .connectTimeout(30, TimeUnit.SECONDS)
+                        .readTimeout(30, TimeUnit.SECONDS)
+                        .writeTimeout(30, TimeUnit.SECONDS)
+                        .addInterceptor(HttpLoggingInterceptor().apply {
+                            level = HttpLoggingInterceptor.Level.BODY
+                        })
+                        .build()
+                    return Retrofit.Builder()
+                        .baseUrl(baseUrl)
+                        .client(okHttpClient)
+                        .addConverterFactory(GsonConverterFactory.create())
+                        .build()
+                        .create(ApiService::class.java)
+                }
+            }
+        """.trimIndent()
+        }
     }
 
     private fun generateKotlinNetworkResult(blueprint: AppBlueprint): String = """
@@ -83,7 +123,13 @@ object ApiIntegrationGenerator {
         }
     """.trimIndent()
 
-    private fun generateFlutterDioClient(blueprint: AppBlueprint): String = """
+    private fun generateFlutterDioClient(blueprint: AppBlueprint): String {
+        val host = blueprint.backendHost.trim()
+        // No placeholder host is ever emitted: with a real backend host
+        // the client uses it; without one, the caller must pass the real
+        // host to the factory.
+        return if (host.isNotBlank()) {
+            """
         import 'package:dio/dio.dart';
 
         class MobileApiClient {
@@ -95,7 +141,7 @@ object ApiIntegrationGenerator {
           MobileApiClient._internal() {
             dio = Dio(
               BaseOptions(
-                baseUrl: 'https://api.example.com',
+                baseUrl: '$host',
                 connectTimeout: const Duration(seconds: 20),
                 receiveTimeout: const Duration(seconds: 20),
                 headers: {
@@ -111,12 +157,52 @@ object ApiIntegrationGenerator {
           }
         }
     """.trimIndent()
+        } else {
+            """
+        import 'package:dio/dio.dart';
 
-    private fun generateReactNativeAxiosClient(blueprint: AppBlueprint): String = """
+        class MobileApiClient {
+          static MobileApiClient? _instance;
+          // No backend host was supplied when this client was generated,
+          // so there is no default host. Pass the real backend URL here.
+          factory MobileApiClient({required String baseUrl}) =>
+              _instance ??= MobileApiClient._internal(baseUrl: baseUrl);
+
+          late final Dio dio;
+
+          MobileApiClient._internal({required String baseUrl}) {
+            dio = Dio(
+              BaseOptions(
+                baseUrl: baseUrl,
+                connectTimeout: const Duration(seconds: 20),
+                receiveTimeout: const Duration(seconds: 20),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json',
+                },
+              ),
+            );
+
+            dio.interceptors.add(
+              LogInterceptor(requestBody: true, responseBody: true),
+            );
+          }
+        }
+    """.trimIndent()
+        }
+    }
+
+    private fun generateReactNativeAxiosClient(blueprint: AppBlueprint): String {
+        val host = blueprint.backendHost.trim()
+        // No placeholder host is ever emitted: with a real backend host
+        // the client uses it; without one, the caller must pass the real
+        // host to createApi().
+        return if (host.isNotBlank()) {
+            """
         import axios from 'axios';
 
         export const api = axios.create({
-          baseURL: 'https://api.example.com',
+          baseURL: '$host',
           timeout: 20000,
           headers: {
             'Content-Type': 'application/json',
@@ -136,6 +222,40 @@ object ApiIntegrationGenerator {
           }
         );
     """.trimIndent()
+        } else {
+            """
+        import axios from 'axios';
+
+        // No backend host was supplied when this client was generated, so
+        // there is no default host. Pass the real backend URL to
+        // createApi() instead of editing in a placeholder.
+        export const createApi = (baseURL: string) => {
+          const api = axios.create({
+            baseURL,
+            timeout: 20000,
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          });
+
+          api.interceptors.request.use((config) => {
+            // Injected auth tokens or telemetry headers
+            return config;
+          });
+
+          api.interceptors.response.use(
+            (response) => response,
+            (error) => {
+              console.error('API Error:', error?.response?.data || error.message);
+              return Promise.reject(error);
+            }
+          );
+
+          return api;
+        };
+    """.trimIndent()
+        }
+    }
 
     private fun generateOpenApiSpec(blueprint: AppBlueprint): String {
         return """

@@ -10,8 +10,41 @@ class VoiceCommandParserTest {
     fun `stop phrases stop the task`() {
         assertEquals(VoiceCommand.StopTask, VoiceCommandParser.parse("stop"))
         assertEquals(VoiceCommand.StopTask, VoiceCommandParser.parse("Stop the task"))
-        assertEquals(VoiceCommand.StopTask, VoiceCommandParser.parse("stop the task please"))
         assertEquals(VoiceCommand.StopTask, VoiceCommandParser.parse("cancel task."))
+    }
+
+    @Test
+    fun `a command word starting a longer sentence is dictation, never a command`() {
+        // Word-boundary / exact-phrase match: the whole transcript must be
+        // the command. "stop the music" must not stop a task.
+        assertEquals(
+            VoiceCommand.Dictate("stop the music"),
+            VoiceCommandParser.parse("stop the music"),
+        )
+        assertEquals(
+            VoiceCommand.Dictate("stop the task please"),
+            VoiceCommandParser.parse("stop the task please"),
+        )
+        assertEquals(
+            VoiceCommand.Dictate("stop the task now"),
+            VoiceCommandParser.parse("stop the task now"),
+        )
+        assertEquals(
+            VoiceCommand.Dictate("status update"),
+            VoiceCommandParser.parse("status update"),
+        )
+        assertEquals(
+            VoiceCommand.Dictate("resume the meeting"),
+            VoiceCommandParser.parse("resume the meeting"),
+        )
+        assertEquals(
+            VoiceCommand.Dictate("open command center please"),
+            VoiceCommandParser.parse("open command center please"),
+        )
+        assertEquals(
+            VoiceCommand.Dictate("show status now"),
+            VoiceCommandParser.parse("show status now"),
+        )
     }
 
     @Test

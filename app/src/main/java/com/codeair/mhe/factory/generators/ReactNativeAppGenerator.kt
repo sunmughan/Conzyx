@@ -112,17 +112,39 @@ object ReactNativeAppGenerator {
     }
 
     private fun generateAxiosService(blueprint: AppBlueprint): String {
-        return """
+        val host = blueprint.backendHost.trim()
+        // No placeholder host is ever emitted: with a real backend host
+        // the client uses it; without one, the caller must pass the real
+        // host to createApiClient().
+        return if (host.isNotBlank()) {
+            """
             import axios from 'axios';
 
             export const apiClient = axios.create({
-              baseURL: 'https://api.example.com',
+              baseURL: '$host',
               timeout: 10000,
               headers: {
                 'Content-Type': 'application/json',
               },
             });
         """
+        } else {
+            """
+            import axios from 'axios';
+
+            // No backend host was supplied when this client was generated,
+            // so there is no default host. Pass the real backend URL to
+            // createApiClient() instead of editing in a placeholder.
+            export const createApiClient = (baseURL: string) =>
+              axios.create({
+                baseURL,
+                timeout: 10000,
+                headers: {
+                  'Content-Type': 'application/json',
+                },
+              });
+        """
+        }
     }
 
     private fun generateScreenTsx(screen: ScreenSpec): String {

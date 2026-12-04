@@ -2,6 +2,7 @@ package com.codeair.mhe.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,12 +18,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+
+/**
+ * The published Conzyx privacy policy (the URL registered in Play
+ * Console). Verified live: the page is the Conzyx Privacy Policy,
+ * effective October 3, 2026, published by Codeair Software Solutions.
+ *
+ * No data-deletion URL exists anywhere in the repo (PRIVACY.md and the
+ * published policy both say account deletion happens inside the app),
+ * so no deletion link is shown here — none is invented.
+ */
+const val CONZYX_PRIVACY_POLICY_URL = "https://telegra.ph/Conzyx-Privacy-Policy-10-23"
 
 const val PRIVACY_POLICY_MARKDOWN = """# Conzyx Privacy Policy
 
@@ -145,6 +160,7 @@ fun PrivacyPolicyScreen(
         },
     ) { padding ->
         val scrollState = rememberScrollState()
+        val uriHandler = LocalUriHandler.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -152,6 +168,22 @@ fun PrivacyPolicyScreen(
                 .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
+            // Real links, above the static text: the published policy
+            // opens in the browser. Account deletion is in-app (see the
+            // policy's Retention section); there is no deletion URL.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Published policy:",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { uriHandler.openUri(CONZYX_PRIVACY_POLICY_URL) }) {
+                    Text(text = "telegra.ph/Conzyx-Privacy-Policy-10-23")
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             MarkdownText(
                 markdown = PRIVACY_POLICY_MARKDOWN.trimIndent(),
                 modifier = Modifier.fillMaxWidth(),

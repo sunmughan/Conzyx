@@ -14,6 +14,7 @@ import com.codeair.mhe.model.ProviderKind
 import com.codeair.mhe.model.ProviderProfile
 import com.codeair.mhe.runtime.AndroidAppInstaller
 import com.codeair.mhe.runtime.AntigravityAuthStatus
+import com.codeair.mhe.runtime.NotificationCoordinator
 import com.codeair.mhe.runtime.RuntimeInstallProgress
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.runtime.RuntimeSetupController
@@ -60,7 +61,7 @@ class RuntimeCoordinator(
     private val openProject: (Project) -> Unit,
     private val selectAgent: (AgentKind) -> Unit,
     private val refreshActiveApiKey: (ProviderKind) -> Unit,
-    private val safetyGateway: com.codeair.mhe.security.SafetyGateway? = null,
+    private val safetyGateway: com.codeair.mhe.security.SafetyGateway,
 ) {
     @Volatile private var setupCompletionHandled: Boolean = false
     private var appUpdateDownloadJob: Job? = null
@@ -376,6 +377,9 @@ class RuntimeCoordinator(
                     host.updateState {
                         it.copy(appUpdate = result.info, appUpdateStatus = AppUpdateStatus.AVAILABLE, appUpdateError = null)
                     }
+                    // The result used to live only in in-app state. Post a
+                    // real system notification on the existing channel too.
+                    NotificationCoordinator.postAppUpdateAvailable(host.appContext, result.info.versionName)
                 }
                 is AppUpdater.AppUpdateCheckResult.UpToDate -> {
                     preferences.lastAppUpdateCheckMillis = System.currentTimeMillis()

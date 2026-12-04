@@ -12,14 +12,25 @@ import java.util.Locale
  *
  * Generates the actual submission text files from the [AppBlueprint] into
  * `<projectDir>/play-listing/`. Content is derived from the blueprint —
- * compliance items are genuinely evaluated ([runComplianceAudit]); anything
- * the developer must still do is marked [TODO], never silently claimed done.
+ * compliance items are genuinely evaluated ([runComplianceAudit]).
+ *
+ * The developer's real contact email and privacy policy URL are required
+ * inputs: when either is missing, [prepareListingBundle] refuses with
+ * [IllegalArgumentException] naming what is missing, and writes nothing.
+ * A submittable document must never carry placeholder text.
  */
 object PlayStorePreparationEngine {
 
     fun prepareListingBundle(projectDir: File, blueprint: AppBlueprint): StoreListingBundle {
-        val listingDir = File(projectDir, "play-listing").apply { mkdirs() }
         val meta = blueprint.playStoreMetadata
+        val missing = buildList {
+            if (meta.contactEmail.isBlank()) add("support email")
+            if (meta.privacyPolicyUrl.isBlank()) add("privacy policy URL")
+        }
+        require(missing.isEmpty()) {
+            "Enter the ${missing.joinToString(" and ")} in the Play Store tab before generating the listing bundle."
+        }
+        val listingDir = File(projectDir, "play-listing").apply { mkdirs() }
         val appName = blueprint.name.ifBlank { "App" }
 
         val titleFile = File(listingDir, "title.txt").apply {
@@ -53,8 +64,8 @@ object PlayStorePreparationEngine {
                 No personal data is sold or shared with third parties for advertising.
 
                 ## Contact Us
-                For privacy questions, contact: ${meta.contactEmail.ifBlank { "[TODO: add support email]" }}
-                Privacy policy URL: ${meta.privacyPolicyUrl.ifBlank { "[TODO: publish this file and add the URL]" }}
+                For privacy questions, contact: ${meta.contactEmail}
+                Privacy policy URL: ${meta.privacyPolicyUrl}
                 """.trimIndent()
             )
         }
@@ -74,7 +85,7 @@ object PlayStorePreparationEngine {
 
                 ## Notes
                 - Target SDK 34+ is required by Google Play for new submissions.
-                - Items marked FAIL or TODO must be resolved in the Play Console before submitting.
+                - Items marked FAIL must be resolved in the Play Console before submitting.
                 """.trimIndent()
             )
         }
@@ -115,14 +126,14 @@ object PlayStorePreparationEngine {
                 name = "Privacy policy URL set",
                 passed = meta.privacyPolicyUrl.startsWith("https://"),
                 details = meta.privacyPolicyUrl.ifBlank {
-                    "[TODO: add privacy policy URL — never auto-generated]"
+                    "Not set — add the published privacy policy URL"
                 }
             ),
             ComplianceAuditItem(
                 name = "Contact email present",
                 passed = meta.contactEmail.contains("@"),
                 details = meta.contactEmail.ifBlank {
-                    "[TODO: add the developer's real contact email — never auto-generated]"
+                    "Not set — add the developer's real contact email"
                 }
             ),
             ComplianceAuditItem(

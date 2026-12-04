@@ -94,9 +94,9 @@ UI composables should consume state exposed by these services rather than implem
 - secure approval UX
 
 ### Phase 5 — Mobile-first capabilities
-- background agent jobs
+- session watchdog reminders (a 15-minute WorkManager check that posts a resume reminder; no background agent execution)
 - resumable sessions
-- intelligent Android notifications
+- grouped notifications with quiet hours (no prioritisation, summarisation, or learning)
 - voice commands
 - offline-first project/editor state
 - mobile command center
@@ -156,9 +156,9 @@ A phase is complete only when production implementation exists, no placeholder/s
 
 The notification system is local-first. Android/Linux runtime work continues to publish local foreground-service and task-result notifications through `NotificationCoordinator`; Firebase is not placed on that execution-critical path.
 
-For the `online` flavor, Firebase Cloud Messaging is an additional remote-event transport. The online-only `MobileHarnessFirebaseMessagingService` accepts data-oriented messages, normalizes their title/body, and delegates presentation to the same `NotificationCoordinator`. The service also persists the current FCM registration token in app-private storage for a future authenticated backend registration flow.
+For the `online` flavor, Firebase Cloud Messaging is an additional remote-event transport. `MheMessagingService` accepts data-oriented messages, normalizes their title/body, and presents the notification itself with its own local notification. No FCM registration token is persisted or sent anywhere: no `getToken` call exists, and no server ever received a token; the token can be fetched on demand via FirebaseMessaging if a backend ever needs it.
 
-The `offline` flavor does not include the Firebase Messaging runtime or messaging service. This preserves the offline runtime's dependency boundary while allowing the shared Android notification policy to remain unchanged.
+Firebase Messaging is shared across both flavors (`app/build.gradle.kts`), so the offline flavor also includes the messaging service. The offline flavor's local runtime does not depend on FCM: local notifications go through the shared Android notification policy unchanged.
 
 Background FCM notification payloads may be displayed directly by the FCM SDK rather than invoking `onMessageReceived`. Remote backends that need Mobile Harness Extended to control notification presentation should therefore use data messages and the documented route/title/body contract.
 

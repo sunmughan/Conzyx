@@ -131,13 +131,18 @@ object FlutterAppGenerator {
     }
 
     private fun generateDioService(blueprint: AppBlueprint): String {
-        return """
+        val host = blueprint.backendHost.trim()
+        // No placeholder host is ever emitted: with a real backend host
+        // the service uses it; without one, the caller must pass the real
+        // host to the constructor.
+        return if (host.isNotBlank()) {
+            """
             import 'package:dio/dio.dart';
 
             class ApiService {
               final Dio _dio = Dio(
                 BaseOptions(
-                  baseUrl: 'https://api.example.com',
+                  baseUrl: '$host',
                   connectTimeout: const Duration(seconds: 10),
                   receiveTimeout: const Duration(seconds: 10),
                 ),
@@ -160,6 +165,43 @@ object FlutterAppGenerator {
               }
             }
         """
+        } else {
+            """
+            import 'package:dio/dio.dart';
+
+            class ApiService {
+              // No backend host was supplied when this service was
+              // generated, so there is no default host. Pass the real
+              // backend URL to the constructor.
+              ApiService({required String baseUrl})
+                  : _dio = Dio(
+                      BaseOptions(
+                        baseUrl: baseUrl,
+                        connectTimeout: const Duration(seconds: 10),
+                        receiveTimeout: const Duration(seconds: 10),
+                      ),
+                    );
+
+              final Dio _dio;
+
+              Future<Response> fetchResource(String path) async {
+                try {
+                  return await _dio.get(path);
+                } catch (e) {
+                  rethrow;
+                }
+              }
+
+              Future<Response> postResource(String path, dynamic data) async {
+                try {
+                  return await _dio.post(path, data: data);
+                } catch (e) {
+                  rethrow;
+                }
+              }
+            }
+        """
+        }
     }
 
     private fun generateDartScreen(screen: ScreenSpec): String {

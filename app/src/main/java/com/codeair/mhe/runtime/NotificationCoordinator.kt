@@ -31,6 +31,7 @@ object NotificationCoordinator {
     const val REMOTE_GROUP_KEY = "conzyx-remote-events"
     const val REMOTE_GROUP_SUMMARY_ID = 44
     const val RESUME_REMINDER_NOTIFICATION_ID = 45
+    const val APP_UPDATE_NOTIFICATION_ID = 46
     private const val REMOTE_NOTIFICATION_BASE_ID = 10_000
     private const val APPROVAL_NOTIFICATION_BASE_ID = 20_000
 
@@ -212,6 +213,34 @@ object NotificationCoordinator {
                 .addAction(0, "Deny", deny)
                 .build(),
         )
+    }
+
+    /**
+     * An app update is available: post a real system notification on the
+     * existing "Conzyx updates" channel, grouped with other remote
+     * updates. Silent during quiet hours like any other non-failure
+     * update — the in-app banner still carries the install action.
+     */
+    fun postAppUpdateAvailable(context: Context, versionName: String) {
+        ensureChannels(context)
+        val silent = isQuietNow(context)
+        val detail = "Conzyx v$versionName is available. Open the app to install it."
+        context.getSystemService(NotificationManager::class.java).notify(
+            APP_UPDATE_NOTIFICATION_ID,
+            NotificationCompat.Builder(context, REMOTE_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Conzyx update available")
+                .setContentText(detail)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+                .setContentIntent(openAppIntent(context))
+                .setAutoCancel(true)
+                .setGroup(REMOTE_GROUP_KEY)
+                .setSilent(silent)
+                .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+                .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_DEFAULT)
+                .build(),
+        )
+        context.getSystemService(NotificationManager::class.java).notify(REMOTE_GROUP_SUMMARY_ID, remoteSummary(context))
     }
 
     private fun resultSummary(context: Context): Notification =

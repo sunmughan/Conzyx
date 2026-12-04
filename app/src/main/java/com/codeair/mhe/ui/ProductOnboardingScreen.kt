@@ -84,9 +84,9 @@ fun ProductOnboardingScreen(
             highlights = listOf(
                 "Ask in plain words, get working code back in seconds",
                 "The agent runs builds and tests right on your device",
-                "Fixes its own errors until the code actually works",
+                "Retries a failed fix up to 3 times, then stops for your input",
             ),
-            badges = listOf("No setup", "On-device", "Self-fixing"),
+            badges = listOf("No setup", "On-device", "Up to 3 retries"),
             quote = "Your pocket pair programmer, available 24/7.",
         ),
         OnboardingTourSlide(
@@ -102,15 +102,15 @@ fun ProductOnboardingScreen(
             quote = "What you build is what you see, the moment you build it.",
         ),
         OnboardingTourSlide(
-            title = "Ship to GitHub in one tap",
+            title = "Ship to GitHub from your phone",
             subtitle = "Commit, push, and open pull requests without touching a terminal.",
             icon = Icons.Default.CloudUpload,
             highlights = listOf(
                 "Sign in with GitHub once, push from any project",
-                "AI writes your commit messages and PR descriptions",
+                "Write your own commit messages and PR descriptions",
                 "Review diffs and merge right from your phone",
             ),
-            badges = listOf("One-tap push", "AI commits", "PR ready"),
+            badges = listOf("GitHub push", "Diff review", "PR ready"),
             quote = "From idea to pull request, entirely from your pocket.",
         ),
     )

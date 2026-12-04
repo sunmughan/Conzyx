@@ -512,6 +512,26 @@ object AndroidComposeGenerator {
             "// ${ep.summary}\n    @$httpMethod(\"${ep.path}\")\n    $signature"
         }
 
+        val host = blueprint.backendHost.trim()
+        // No placeholder host is ever emitted: with a real backend host
+        // the client uses it; without one, create() requires the caller
+        // to pass the real host, so the generated app cannot silently
+        // call a host that does not exist. Data stays local in Room
+        // until a backend is wired up.
+        val baseUrlBlock = if (host.isNotBlank()) {
+            """
+                    private const val BASE_URL = "$host"
+            """.trimIndent()
+        } else {
+            ""
+        }
+        val createSignature = if (host.isNotBlank()) {
+            "fun create(): ApiService {"
+        } else {
+            "fun create(baseUrl: String): ApiService {"
+        }
+        val baseUrlArg = if (host.isNotBlank()) "BASE_URL" else "baseUrl"
+
         return """
             package ${blueprint.packageName}.data.remote
 
@@ -529,14 +549,10 @@ object AndroidComposeGenerator {
                 $methods
 
                 companion object {
-                    // TODO: point this at the real backend for ${blueprint.name} before
-                    // shipping. The placeholder host does not exist; the app stores
-                    // data locally in Room until a backend is wired up.
-                    private const val BASE_URL = "https://api.example.com/"
-
-                    fun create(): ApiService {
+$baseUrlBlock
+                    $createSignature
                         return Retrofit.Builder()
-                            .baseUrl(BASE_URL)
+                            .baseUrl($baseUrlArg)
                             .addConverterFactory(GsonConverterFactory.create())
                             .build()
                             .create(ApiService::class.java)

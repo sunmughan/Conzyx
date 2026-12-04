@@ -83,6 +83,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.factory.blueprint.AppFactoryBlueprintEngine
+import com.codeair.mhe.factory.blueprint.ChatProviderBlueprintModel
 import com.codeair.mhe.factory.model.AppBlueprint
 import com.codeair.mhe.factory.model.AppFramework
 import com.codeair.mhe.factory.model.BuildArtifactType
@@ -120,12 +121,13 @@ fun AppFactoryScreen(
     statusMessage: String?,
     onBack: () -> Unit,
     onGenerateBlueprint: (prompt: String, framework: AppFramework, mode: BuildMode, archetype: AppFactoryBlueprintEngine.Archetype?) -> Unit,
-    onScaffoldProject: () -> Unit,
+    onScaffoldProject: (backendHost: String) -> Unit,
     onRunBuild: (artifactType: BuildArtifactType, buildMode: BuildMode) -> Unit,
     onInstallApk: (apkFile: File) -> Unit,
     onGenerateKeystore: (alias: String, pass: String) -> Unit,
     onBumpVersion: (type: VersionBumpType) -> Unit,
-    onPreparePlayStore: () -> Unit
+    onPreparePlayStore: (contactEmail: String, privacyPolicyUrl: String) -> Unit,
+    onOpenProviderSetup: () -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
@@ -184,8 +186,18 @@ fun AppFactoryScreen(
                         Text(
                             text = statusMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
                         )
+                        // No provider configured: the blueprint flow does
+                        // not refuse and stop — it opens provider setup
+                        // directly so the user can connect one and continue.
+                        if (statusMessage == ChatProviderBlueprintModel.NOT_CONFIGURED_MESSAGE) {
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = onOpenProviderSetup) {
+                                Text("Open provider setup", fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -449,8 +461,11 @@ private fun ScaffoldTab(
     blueprint: AppBlueprint?,
     isScaffolding: Boolean,
     scaffoldedFiles: List<File>,
-    onScaffold: () -> Unit
+    onScaffold: (backendHost: String) -> Unit
 ) {
+    // The generated API client needs a real backend host; the scaffold
+    // asks for it here instead of emitting a placeholder host.
+    var backendHost by rememberSaveable(blueprint?.id) { mutableStateOf(blueprint?.backendHost.orEmpty()) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -480,9 +495,28 @@ private fun ScaffoldTab(
             }
         } else {
             item {
+                Text("Backend API host", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "The generated API client calls this host. Required when the blueprint defines API endpoints; leave blank for a local-only app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = backendHost,
+                    onValueChange = { backendHost = it },
+                    label = { Text("Backend host") },
+                    placeholder = { Text("https://api.yourdomain.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
+
+            item {
                 Button(
-                    onClick = onScaffold,
-                    enabled = !isScaffolding,
+                    onClick = { onScaffold(backendHost.trim()) },
+                    enabled = !isScaffolding && (blueprint.endpoints.isEmpty() || backendHost.isNotBlank()),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp),
@@ -817,9 +851,14 @@ private fun SigningTab(
 private fun PlayStoreTab(
     blueprint: AppBlueprint?,
     storeBundle: StoreListingBundle?,
-    onPrepare: () -> Unit
+    onPrepare: (contactEmail: String, privacyPolicyUrl: String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    // The listing bundle needs the developer's real contact email and
+    // privacy policy URL; the tab asks for them first instead of the
+    // bundle carrying placeholder text.
+    var contactEmail by rememberSaveable(blueprint?.id) { mutableStateOf(blueprint?.playStoreMetadata?.contactEmail.orEmpty()) }
+    var privacyPolicyUrl by rememberSaveable(blueprint?.id) { mutableStateOf(blueprint?.playStoreMetadata?.privacyPolicyUrl.orEmpty()) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -836,9 +875,46 @@ private fun PlayStoreTab(
         }
 
         item {
+            Text("Support email", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Shown in the generated privacy policy. Required before the bundle is generated.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = contactEmail,
+                onValueChange = { contactEmail = it },
+                label = { Text("Support email") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+        }
+
+        item {
+            Text("Privacy policy URL", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                "The published privacy policy for this app. Required before the bundle is generated.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = privacyPolicyUrl,
+                onValueChange = { privacyPolicyUrl = it },
+                label = { Text("Privacy policy URL") },
+                placeholder = { Text("https://yourdomain.com/privacy") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+        }
+
+        item {
             Button(
-                onClick = onPrepare,
-                enabled = blueprint != null,
+                onClick = { onPrepare(contactEmail.trim(), privacyPolicyUrl.trim()) },
+                enabled = blueprint != null && contactEmail.isNotBlank() && privacyPolicyUrl.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -863,12 +939,12 @@ private fun PlayStoreTab(
                         Text("Category: ${blueprint.playStoreMetadata.category}", fontSize = 12.sp)
                         Text(
                             "Contact: " + blueprint.playStoreMetadata.contactEmail
-                                .ifBlank { "[TODO: add the developer's real contact email]" },
+                                .ifBlank { "Not set" },
                             fontSize = 12.sp
                         )
                         Text(
                             "Privacy Policy: " + blueprint.playStoreMetadata.privacyPolicyUrl
-                                .ifBlank { "[TODO: publish a privacy policy and set its URL]" },
+                                .ifBlank { "Not set" },
                             fontSize = 12.sp
                         )
                     }

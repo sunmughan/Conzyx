@@ -445,7 +445,35 @@ class AppFactoryTest {
         val tempDir = Files.createTempDirectory("play_store_test").toFile()
         try {
             val blueprint = blueprintFromJson(FOOD_JSON, "Food delivery app named BiteDash")
-            val bundle = PlayStorePreparationEngine.prepareListingBundle(tempDir, blueprint)
+
+            // The synthesized blueprint leaves contact/privacy blank, so the
+            // audit must FAIL those items — never rubber-stamp them.
+            val auditItems = PlayStorePreparationEngine.runComplianceAudit(blueprint)
+            assertFalse(auditItems.first { it.name == "Contact email present" }.passed)
+            assertFalse(auditItems.first { it.name == "Privacy policy URL set" }.passed)
+
+            // With the developer's real details missing, the bundle refuses
+            // and writes nothing — no placeholder text in a submittable
+            // document.
+            try {
+                PlayStorePreparationEngine.prepareListingBundle(tempDir, blueprint)
+                fail("Expected prepareListingBundle to refuse without contact email and privacy policy URL")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message!!.contains("support email"))
+                assertTrue(e.message!!.contains("privacy policy URL"))
+            }
+            assertFalse(File(tempDir, "play-listing").exists())
+
+            // With the developer's real details supplied, everything passes
+            // and the bundle carries the real details, no placeholders.
+            val complete = blueprint.copy(
+                playStoreMetadata = blueprint.playStoreMetadata.copy(
+                    contactEmail = "support@bitedash.example",
+                    privacyPolicyUrl = "https://bitedash.example/privacy"
+                )
+            )
+            assertTrue(PlayStorePreparationEngine.runComplianceAudit(complete).all { it.passed })
+            val bundle = PlayStorePreparationEngine.prepareListingBundle(tempDir, complete)
 
             assertTrue(bundle.titleFile.exists())
             assertTrue(bundle.titleFile.readText().length <= 30)
@@ -460,29 +488,64 @@ class AppFactoryTest {
             val privacyPolicy = bundle.privacyPolicyFile.readText()
             assertTrue(privacyPolicy.contains("Privacy Policy for BiteDash"))
             assertTrue(privacyPolicy.contains("Contact Us"))
-            // No fabricated contact details leak into the policy.
+            assertTrue(privacyPolicy.contains("support@bitedash.example"))
+            assertTrue(privacyPolicy.contains("https://bitedash.example/privacy"))
+            // No fabricated contact details or placeholders leak into the policy.
             assertFalse(privacyPolicy.contains("support@bitedash.app"))
-            assertTrue(privacyPolicy.contains("[TODO: add support email]"))
+            assertFalse(privacyPolicy.contains("[TODO"))
 
             assertTrue(bundle.complianceReportFile.exists())
             val report = bundle.complianceReportFile.readText()
             assertTrue(report.contains("Target SDK 34+"))
             assertTrue(report.contains("PASS"))
+            assertFalse(report.contains("[TODO"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 
-            // The synthesized blueprint leaves contact/privacy blank, so the
-            // audit must FAIL those items — never rubber-stamp them.
-            val auditItems = PlayStorePreparationEngine.runComplianceAudit(blueprint)
-            assertFalse(auditItems.first { it.name == "Contact email present" }.passed)
-            assertFalse(auditItems.first { it.name == "Privacy policy URL set" }.passed)
+    @Test
+    fun testGeneratedApiClientsUseRealBackendHost() {
+        val tempDir = Files.createTempDirectory("backend_host_test").toFile()
+        try {
+            val blueprint = blueprintFromJson(FOOD_JSON, "Food delivery app named BiteDash")
+                .copy(backendHost = "https://api.bitedash.example")
+            val generatedFiles = AndroidComposeGenerator.generateProject(tempDir, blueprint)
+            val packagePath = blueprint.packageName.replace('.', '/')
+            val apiService = File(tempDir, "app/src/main/java/$packagePath/data/remote/ApiService.kt").readText()
+            assertTrue(apiService.contains("https://api.bitedash.example"))
+            assertFalse(apiService.contains("api.example.com"))
+            assertFalse(apiService.contains("TODO"))
 
-            // With the developer's real details supplied, everything passes.
-            val complete = blueprint.copy(
-                playStoreMetadata = blueprint.playStoreMetadata.copy(
-                    contactEmail = "support@bitedash.example",
-                    privacyPolicyUrl = "https://bitedash.example/privacy"
-                )
-            )
-            assertTrue(PlayStorePreparationEngine.runComplianceAudit(complete).all { it.passed })
+            val apiClientFiles = ApiIntegrationGenerator.generateApiClientBundle(tempDir, blueprint)
+            assertTrue(apiClientFiles.isNotEmpty())
+            val apiClient = File(tempDir, "api_client/ApiClient.kt").readText()
+            assertTrue(apiClient.contains("https://api.bitedash.example"))
+            assertFalse(apiClient.contains("api.example.com"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testGeneratedApiClientsWithoutBackendHostHaveNoPlaceholder() {
+        val tempDir = Files.createTempDirectory("backend_host_blank_test").toFile()
+        try {
+            // No backend host supplied: the generated clients must ask for
+            // the real host at the call site, never emit a placeholder.
+            val blueprint = blueprintFromJson(FOOD_JSON, "Food delivery app named BiteDash")
+            assertTrue(blueprint.backendHost.isBlank())
+            AndroidComposeGenerator.generateProject(tempDir, blueprint)
+            val packagePath = blueprint.packageName.replace('.', '/')
+            val apiService = File(tempDir, "app/src/main/java/$packagePath/data/remote/ApiService.kt").readText()
+            assertFalse(apiService.contains("api.example.com"))
+            assertFalse(apiService.contains("TODO"))
+            assertTrue(apiService.contains("fun create(baseUrl: String): ApiService"))
+
+            ApiIntegrationGenerator.generateApiClientBundle(tempDir, blueprint)
+            val apiClient = File(tempDir, "api_client/ApiClient.kt").readText()
+            assertFalse(apiClient.contains("api.example.com"))
+            assertTrue(apiClient.contains("fun create(baseUrl: String): ApiService"))
         } finally {
             tempDir.deleteRecursively()
         }

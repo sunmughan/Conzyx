@@ -163,5 +163,10 @@ data class AppBlueprint(
     val screens: List<ScreenSpec>,
     val buildConfig: BuildConfigSpec,
     val playStoreMetadata: PlayStoreMetadataSpec,
+    // The developer's real backend host for the generated API client.
+    // Blank by default on purpose: never invented by the factory — the
+    // scaffold flow asks for it, and the generator requires it at the
+    // call site when it is still blank.
+    val backendHost: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )

@@ -49,10 +49,10 @@ In short: Conzyx is an AI mobile IDE and Android IDE for on-device coding, a poc
 
 The app ships in two editions:
 
-| Edition | Size | Description |
-|---|---|---|
-| **Online** | ~150 MB | Lightweight. Downloads Linux runtime stacks on demand from verified releases. Best for devices with limited storage. |
-| **Offline** | ~1.2 GB | Fully bundled. All toolchains (core, Python, Android SDK, Claude Code, DeepSeek, Antigravity) ship inside the APK. Works without network after install. |
+| Edition | Description |
+|---|---|
+| **Online** | Lightweight. Downloads Linux runtime stacks on demand from verified releases. Best for devices with limited storage. |
+| **Offline** | Fully bundled. All toolchains (core, Python, Android SDK, Claude Code, DeepSeek, Antigravity) ship inside the APK. Only the bundled runtime works offline: AI providers, GitHub, and Firebase Auth need network. |
 
 Both editions share the same application ID (`com.codeair.mhe`) and the same feature set; only the runtime delivery differs.
 
@@ -145,7 +145,7 @@ Want the full in-depth guide? Start here:
 
 ### 🔔 Push Notifications
 
-- Firebase Cloud Messaging receiver with token registration at startup
+- Firebase Cloud Messaging receiver for remote event delivery; no registration token is sent to any backend, and push is not wired to any backend
 - Available in both online and offline flavors
 
 ---
@@ -169,7 +169,7 @@ The app runs 100% in rootless userspace. No root, no custom ROM, no special perm
 1. Go to the [v3.5.22 release page](https://github.com/sunmughan/Conzyx/releases/tag/v3.5.22).
 2. Download the edition you want:
    - `app-online-release.apk` - lightweight, downloads runtimes on demand
-   - `app-offline-release.apk` - everything bundled, works offline after install
+   - `app-offline-release.apk` - everything bundled; only the bundled runtime works offline, AI providers, GitHub, and Firebase Auth need network
 3. On your phone, allow **Install unknown apps** for your browser or file manager when prompted.
 4. Open the APK and tap **Install**.
 5. (Online edition) On first launch, the app downloads the verified Linux runtime stacks. Keep the app open and on Wi-Fi during this step.
@@ -202,7 +202,7 @@ sdkmanager "platform-tools" "platforms;android-36" "ndk;26.1.10909125" "cmake;3.
 yes | sdkmanager --licenses
 ```
 
-Key versions used by the project: Android Gradle Plugin `8.13.2`, Kotlin `2.1.0`, Compose BOM `2025.02.00`, Firebase BOM `34.19.0`.
+Key versions used by the project: Android Gradle Plugin `8.13.2`, Kotlin `2.2.21`, Compose BOM `2025.02.00`, Firebase BOM `34.19.0`.
 
 </details>
 

@@ -4,7 +4,7 @@ Mobile Harness Extended uses Firebase Cloud Messaging only as a remote transport
 
 ## Online flavor
 
-The `online` flavor includes Firebase Messaging and registers `MobileHarnessFirebaseMessagingService`.
+Both flavors include Firebase Messaging and register `MheMessagingService`.
 
 The service accepts data-oriented events with this contract:
 
@@ -29,17 +29,15 @@ Example data payload:
 }
 ```
 
-The app posts the resulting notification through `NotificationCoordinator`, so channel setup, icon policy, tap behavior, and notification permissions remain centralized.
+The app presents the resulting notification itself (`MheMessagingService` builds its own local notification), so tap behavior and notification permissions remain with the app.
 
 ## Token lifecycle
 
-FCM registration tokens are persisted in app-private `SharedPreferences` through `PushTokenStore`. The token is not an OAuth credential and is not logged or embedded into source code.
-
-A future authenticated backend may read the token and register it against the signed-in Mobile Harness Extended account. Until that backend exists, the client intentionally does not transmit the token anywhere.
+No FCM registration token is persisted or transmitted anywhere. There is no `getToken` call in the app and no server ever received a token; the earlier `PushTokenStore` was deleted. The token can be fetched on demand via FirebaseMessaging if a backend ever needs it.
 
 ## Offline flavor
 
-The `offline` flavor does not include the Firebase Messaging dependency or the messaging service. Its local runtime remains fully independent of FCM.
+Firebase Messaging is shared across both flavors (`app/build.gradle.kts`), so the offline flavor also includes the messaging service. Its local runtime remains fully independent of FCM.
 
 ## Credential boundary
 

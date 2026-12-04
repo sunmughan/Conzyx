@@ -6,8 +6,10 @@ package com.codeair.mhe.voice
  * Speech recognition already dictates into the composer; this parser
  * lifts control phrases out of the transcript so a spoken "stop" stops
  * the running task instead of being sent to the agent as a prompt.
- * Matching is a normalized exact or leading-phrase match, so dictation
- * can never accidentally fire a command mid-sentence.
+ * Matching is an exact normalized-phrase match: the whole transcript
+ * must be one command phrase. A command word at the start of a longer
+ * sentence ("stop the music", "status update") is dictation, never a
+ * command, so dictation can never accidentally fire a command.
  */
 sealed interface VoiceCommand {
     data object StopTask : VoiceCommand
@@ -30,8 +32,20 @@ object VoiceCommandParser {
     )
 
     /**
-     * Parses a speech transcript. Anything that is not a command phrase
-     * comes back as [VoiceCommand.Dictate] with the original text.
+     * Canonical phrase + what it does, shown in the in-app voice
+     * commands list. One entry per command, in the order above.
+     */
+    val commandHelp: List<Pair<String, String>> = listOf(
+        "Stop" to "Stops the running task",
+        "Resume" to "Resumes an interrupted session",
+        "Open command center" to "Opens the command center",
+        "Show status" to "Shows the current task and session status",
+    )
+
+    /**
+     * Parses a speech transcript. Anything that is not exactly one
+     * command phrase comes back as [VoiceCommand.Dictate] with the
+     * original text.
      */
     fun parse(transcript: String): VoiceCommand {
         val normalized = transcript.trim().lowercase()
@@ -39,9 +53,7 @@ object VoiceCommandParser {
             .replace(Regex("[.,!?;:]+$"), "")
             .replace(Regex("\\s+"), " ")
         for ((phrases, command) in commands) {
-            for (phrase in phrases) {
-                if (normalized == phrase || normalized.startsWith("$phrase ")) return command
-            }
+            if (normalized in phrases) return command
         }
         return VoiceCommand.Dictate(transcript.trim())
     }
