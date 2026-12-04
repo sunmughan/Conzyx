@@ -149,22 +149,42 @@ class GuestMcpProcessFactoryTest {
         // wrote to stdin and appends a stderr diagnostic plus the JSON
         // response to the merged capture file, as the guest launcher does.
         val responders = mcpHandshakeResponders()
-        var handledLines = 0
+        // The responder consumes stdin as a byte stream, like the
+        // production guest reader: it tracks consumed bytes and only
+        // handles complete lines. Counting lines by index loses the
+        // first request, because an empty buffer splits to [""] so the
+        // first poll consumes index 0 as blank and the real request
+        // later lands at that same index and is skipped forever.
+        var handledBytes = 0
+        val pending = StringBuilder()
         val responder = Thread({
             while (process.alive) {
-                val lines = process.stdinBytes.toString(Charsets.UTF_8).lines()
-                while (handledLines < lines.size) {
-                    val written = lines[handledLines++]
-                    if (written.isBlank()) continue
-                    val req = runCatching { JSONObject(written) }.getOrNull() ?: continue
-                    if (req.isNull("id")) continue
-                    val reply = responders[req.optString("method")]?.invoke(req) ?: continue
-                    // The managed process polls the factory's own capture
-                    // file (mcp-server-<nano>.log), not this test's out.log.
-                    val target = spawner.outputFile ?: outputFile
-                    synchronized(target) {
-                        target.appendText("proot: diagnostic noise\n")
-                        target.appendText(reply + "\n")
+                val snapshot = process.stdinBytes.toByteArray()
+                if (snapshot.size > handledBytes) {
+                    pending.append(
+                        snapshot.copyOfRange(handledBytes, snapshot.size).toString(Charsets.UTF_8),
+                    )
+                    var newline = pending.indexOf("\n")
+                    while (newline >= 0) {
+                        val raw = pending.substring(0, newline + 1)
+                        pending.delete(0, newline + 1)
+                        handledBytes += raw.toByteArray(Charsets.UTF_8).size
+                        val written = raw.trimEnd('\r', '\n')
+                        if (written.isNotBlank()) {
+                            val req = runCatching { JSONObject(written) }.getOrNull()
+                            if (req != null && !req.isNull("id")) {
+                                responders[req.optString("method")]?.invoke(req)?.let { reply ->
+                                    // The managed process polls the factory's own capture
+                                    // file (mcp-server-<nano>.log), not this test's out.log.
+                                    val target = spawner.outputFile ?: outputFile
+                                    synchronized(target) {
+                                        target.appendText("proot: diagnostic noise\n")
+                                        target.appendText(reply + "\n")
+                                    }
+                                }
+                            }
+                        }
+                        newline = pending.indexOf("\n")
                     }
                 }
                 Thread.sleep(10)
