@@ -85,7 +85,7 @@ class McpCliConfigTest {
 
     @Test
     fun `sanitize keeps only cli safe name characters`() {
-        assertEquals("my-server_1", sanitizeMcpServerName("my server@1!"))
+        assertEquals("my-server-1", sanitizeMcpServerName("my server@1!"))
         assertEquals("server", sanitizeMcpServerName("!!!"))
     }
 

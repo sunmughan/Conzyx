@@ -45,10 +45,11 @@ fun codexHomeGuestPath(projectSlug: String): String =
 private fun uniqueNames(servers: List<McpCliServer>): List<McpCliServer> {
     val seen = mutableSetOf<String>()
     return servers.map { server ->
-        var name = server.name
+        val base = sanitizeMcpServerName(server.name)
+        var name = base
         var suffix = 2
         while (!seen.add(name)) {
-            name = "${server.name}-$suffix"
+            name = "$base-$suffix"
             suffix++
         }
         if (name != server.name) server.copy(name = name) else server
