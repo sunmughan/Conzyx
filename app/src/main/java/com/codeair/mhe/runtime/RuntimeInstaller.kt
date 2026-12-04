@@ -97,26 +97,6 @@ internal enum class StackVerifyFailureOutcome { FAIL_INSTALL, KEEP_UNVERIFIED }
 internal fun resolveStackVerifyFailure(binariesPresent: Boolean): StackVerifyFailureOutcome =
     if (binariesPresent) StackVerifyFailureOutcome.KEEP_UNVERIFIED else StackVerifyFailureOutcome.FAIL_INSTALL
 
-/**
- * The old apt Chromium is removed only once the new Chromix engine has
- * been verified working: a failed Chromix keeps the old browser as
- * fallback, and an absent apt Chromium is a silent no-op.
- */
-internal fun shouldRemoveLegacyChromium(chromixVerified: Boolean, legacyChromiumInstalled: Boolean): Boolean =
-    chromixVerified && legacyChromiumInstalled
-
-/**
- * One-shot migration for pre-Chromix installs: the old browser stack is
- * present (pocket-browser script or the installed flag) but no Chromix
- * launcher exists. Offline builds can never download Chromix, so they
- * never migrate.
- */
-internal fun shouldMigrateLegacyBrowser(
-    chromixPresent: Boolean,
-    legacyBrowserPresent: Boolean,
-    offlineBuild: Boolean,
-): Boolean = !offlineBuild && !chromixPresent && legacyBrowserPresent
-
 internal class RuntimeExtractionBudget {
     var entries = 0
         private set
@@ -684,9 +664,6 @@ class RuntimeInstaller(private val context: Context) {
                 composerJson.optJSONArray("stable")?.optJSONObject(0)?.optString("version")?.takeIf { it.isNotBlank() }
             }.getOrNull()
         }
-        val browser = async(Dispatchers.IO) {
-            runCatching { JSONObject(fetchText("https://api.github.com/repos/xiaozhou26/Chromix/releases/latest")).getString("tag_name").removePrefix("v") }.getOrNull()
-        }
 
         buildMap {
             claude.await()?.let { put("claude", it) }
@@ -702,9 +679,6 @@ class RuntimeInstaller(private val context: Context) {
 
             // C/C++ GCC & build tools upstream
             put("cpp", "10.2")
-
-            // Chromix & Puppeteer upstream
-            browser.await()?.let { put("browser", it) } ?: put("browser", "1.0")
 
             val composerVer = composer.await()
             put("php", if (!composerVer.isNullOrBlank()) "8.4 (Composer $composerVer)" else "8.4")
@@ -1459,35 +1433,6 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     /**
-     * True when the guest still runs the pre-Chromix browser stack:
-     * legacy markers are present but no Chromix launcher exists.
-     * Cheap disk check, safe to call on every launch.
-     */
-    fun needsBrowserMigration(): Boolean = shouldMigrateLegacyBrowser(
-        chromixPresent = File(rootfs, CHROMIX_GUEST_PATH.removePrefix("/")).isFile,
-        legacyBrowserPresent = File(rootfs, "usr/local/bin/pocket-browser").isFile ||
-            readDevStackState()[DevStack.BROWSER.name] == true,
-        offlineBuild = BuildConfig.OFFLINE_RUNTIME_BUNDLES,
-    )
-
-    /**
-     * Automatic one-shot migration for pre-Chromix installs: installs
-     * Chromix and removes the old apt Chromium, with zero taps. Returns
-     * true only when a migration actually ran and succeeded. Never
-     * throws: a failure leaves the old browser in place and the next
-     * launch retries.
-     */
-    suspend fun migrateLegacyBrowserIfNeeded(
-        onProgress: suspend (RuntimeInstallProgress) -> Unit = {},
-    ): Boolean {
-        if (!needsBrowserMigration()) return false
-        return runCatching {
-            updateStack(DevStack.BROWSER, onProgress)
-            true
-        }.getOrDefault(false)
-    }
-
-    /**
      * Updates an installed optional development stack in place.
      * Bundled stacks use the verified runtime asset; package-backed stacks
      * refresh APT metadata and install the current packages without removing
@@ -1655,20 +1600,21 @@ class RuntimeInstaller(private val context: Context) {
                 onProgress(RuntimeInstallProgress("PHP and Composer updated to latest ($phpVer)", 1f, event = RuntimeInstallEvent.COMPLETED))
             }
             DevStack.BROWSER -> {
-                onProgress(RuntimeInstallProgress("Updating Chromix and Puppeteer tools", 0.1f))
+                onProgress(RuntimeInstallProgress("Updating Puppeteer tools", 0.1f))
                 if (!hasWorkingStack(DevStack.BROWSER)) {
                     // Phantom entry or never installed: repair with a full install.
                     applyStack(runtime.proot, DevStack.BROWSER, 0.1f, 0.95f, onProgress)
                     return
                 }
-                installChromix(runtime.proot, 0.1f, 0.6f, onProgress)
                 onProgress(RuntimeInstallProgress("Updating Puppeteer automation core via npm", 0.6f))
                 runCatching {
                     runGuest(runtime.proot, "npm install -g puppeteer-core@latest", 180_000L)
                 }
                 installPocketBrowserScript()
-                File(rootfs, ".pocket-browser-tools-version").writeText(CHROMIX_VERSION)
-                onProgress(RuntimeInstallProgress("Browser automation tools updated (Chromix $CHROMIX_VERSION)", 1f, event = RuntimeInstallEvent.COMPLETED))
+                puppeteerCoreVersion(runtime.proot)?.let { version ->
+                    File(rootfs, ".pocket-browser-tools-version").writeText(version)
+                }
+                onProgress(RuntimeInstallProgress("Browser automation tools updated", 1f, event = RuntimeInstallEvent.COMPLETED))
             }
             DevStack.WEB -> error("Web tools are part of the core runtime")
         }
@@ -1717,7 +1663,6 @@ class RuntimeInstaller(private val context: Context) {
                     0.45f,
                     onProgress,
                 )
-                removePath(File(rootfs, CHROMIX_GUEST_DIR.removePrefix("/")))
                 removePath(File(rootfs, "usr/local/bin/pocket-browser"))
                 removePath(File(rootfs, ".pocket-browser-tools-version"))
             }
@@ -1913,18 +1858,18 @@ class RuntimeInstaller(private val context: Context) {
                     onProgress(RuntimeInstallProgress("Browser tools are online-only (skipped in offline APK)", to))
                     return
                 }
-                installChromix(proot, from, (from + to) / 2f, onProgress)
                 onProgress(RuntimeInstallProgress("Installing Puppeteer automation core", (from + to) / 2f))
                 runCatching {
                     runGuest(proot, "npm install -g puppeteer-core", 180_000L)
                 }
                 installPocketBrowserScript()
-                verifyGuest(
-                    proot,
-                    "$CHROMIX_GUEST_PATH --version",
-                    "Chromix tools could not be verified",
-                )
-                if (verified) File(rootfs, ".pocket-browser-tools-version").writeText(CHROMIX_VERSION)
+                // The installed puppeteer-core version is the browser tools
+                // version now: no browser binary is installed or verified.
+                // runGuest never throws on a non-zero exit, so a missing
+                // puppeteer-core surfaces here as a null version.
+                val puppeteerVersion = puppeteerCoreVersion(proot)
+                    ?: error("Puppeteer tools could not be verified")
+                File(rootfs, ".pocket-browser-tools-version").writeText(puppeteerVersion)
             }
         }
         if (!verified) return
@@ -2381,9 +2326,7 @@ class RuntimeInstaller(private val context: Context) {
             File(rootfs, "usr/local/bin/composer").isFile ||
             File(rootfs, "usr/bin/composer").isFile ||
             File(rootfs, "usr/local/bin/php").exists()
-        DevStack.BROWSER -> File(rootfs, CHROMIX_GUEST_PATH.removePrefix("/")).exists() ||
-            File(rootfs, "opt/chromix/chrome").exists() ||
-            File(rootfs, "usr/local/bin/pocket-browser").exists()
+        DevStack.BROWSER -> File(rootfs, "usr/local/bin/pocket-browser").exists()
     }
 
     /**
@@ -3471,96 +3414,18 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
     }
 
     /**
-     * Downloads the pinned Chromix release, verifies its SHA-256, and
-     * extracts it to /opt/chromix in the guest. The zip carries a
-     * top-level chromix/ directory (launcher, chrome binary, bundled
-     * fonts); the 243 MB archive is never committed and is deleted after
-     * extraction. System libraries Chrome needs come from apt first.
+     * Installed puppeteer-core version, or null when it is absent.
+     * `npm list` prints the `puppeteer-core@<version>` line only when
+     * the package is installed; anything else means no usable version.
      */
-    private suspend fun installChromix(
-        proot: File,
-        from: Float,
-        to: Float,
-        onProgress: suspend (RuntimeInstallProgress) -> Unit,
-    ) {
-        aptInstall(
-            proot,
-            CHROMIX_SYSTEM_PACKAGES,
-            "Installing Chromix system libraries",
-            from,
-            onProgress,
-        )
-        downloads.mkdirs()
-        val archive = File(downloads, "chromix-linux-arm64.zip")
-        downloadVerified(CHROMIX_RELEASE_URL, archive, CHROMIX_RELEASE_SHA256) { downloaded, total ->
-            val ratio = if (total > 0L) downloaded.toFloat() / total else 0f
-            onProgress(
-                RuntimeInstallProgress(
-                    message = "Downloading Chromix $CHROMIX_VERSION",
-                    fraction = from + ratio * (to - from) * 0.7f,
-                    downloadedBytes = downloaded,
-                    totalBytes = total.takeIf { it > 0L },
-                    event = RuntimeInstallEvent.DOWNLOAD,
-                ),
-            )
-        }
-        onProgress(RuntimeInstallProgress("Extracting Chromix $CHROMIX_VERSION", to, indeterminate = true))
-        val staging = File(rootfs, "opt/.chromix.installing")
-        staging.deleteRecursively()
-        staging.mkdirs()
-        withTimeout(EXTRACTION_TIMEOUT_MS) { extractZipArchive(archive, staging) }
-        val extracted = File(staging, "chromix")
-        check(extracted.isDirectory && File(extracted, "chromix").isFile) { "Chromix archive did not contain the expected launcher" }
-        val destination = File(rootfs, CHROMIX_GUEST_DIR.removePrefix("/"))
-        destination.deleteRecursively()
-        check(extracted.renameTo(destination)) { "Could not activate Chromix" }
-        staging.deleteRecursively()
-        listOf("chromix", "chrome", "chrome-sandbox").forEach { name ->
-            runCatching { Os.chmod(File(destination, name).absolutePath, 0b111101101) }
-        }
-        archive.delete()
-        removeLegacyAptChromium(proot, to, onProgress)
-    }
-
-    /**
-     * Removes the old apt chromium-browser, but only after the new Chromix
-     * engine has proven it launches: a failed Chromix keeps the old browser
-     * as fallback, an absent apt Chromium is a silent no-op, and a purge
-     * failure never fails the Chromix install itself. Purge removes the
-     * package and its config; the system libraries Chromix needs stay.
-     */
-    private suspend fun removeLegacyAptChromium(
-        proot: File,
-        fraction: Float,
-        onProgress: suspend (RuntimeInstallProgress) -> Unit,
-    ) {
-        val chromixVerified = runCatching {
-            verifyGuest(proot, "$CHROMIX_GUEST_PATH --version", "Chromix could not be verified")
-        }.isSuccess
-        val legacyInstalled = runGuestExitCode(proot, "dpkg -s chromium-browser >/dev/null 2>&1") == 0
-        if (!shouldRemoveLegacyChromium(chromixVerified, legacyInstalled)) {
-            if (!chromixVerified && legacyInstalled) {
-                onProgress(
-                    RuntimeInstallProgress(
-                        "Chromix verification failed; keeping the old Chromium browser as fallback",
-                        fraction,
-                    ),
-                )
-            }
-            return
-        }
-        onProgress(RuntimeInstallProgress("Removing old Chromium browser", fraction))
-        runCatching {
-            aptRemove(proot, listOf("chromium-browser"), fraction, onProgress)
-        }.onFailure {
-            onProgress(
-                RuntimeInstallProgress(
-                    "Could not remove the old Chromium browser; it stays installed as fallback",
-                    fraction,
-                ),
-            )
-        }
-    }
+    private suspend fun puppeteerCoreVersion(proot: File): String? = runCatching {
+        runGuest(proot, "npm list -g puppeteer-core --depth=0")
+            .substringAfter("puppeteer-core@", "")
+            .substringBefore("\n")
+            .substringBefore(" ")
+            .trim()
+            .takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     fun installPocketBrowserScript() {
         val target = File(rootfs, "usr/local/bin/pocket-browser")
@@ -3576,7 +3441,6 @@ const { spawn, execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const PID_FILE = '/tmp/pocket-chromium.pid';
 const AGENT_LOG = '/tmp/pocket-browser-agent.log';
 const DISCOVERY_MAX_AGE_MS = 60000;
 
@@ -3860,22 +3724,6 @@ async function main() {
       break;
     }
 
-    case 'stop':
-    case 'close': {
-      clearAttachState();
-      try {
-        if (fs.existsSync(PID_FILE)) {
-          const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10);
-          if (pid) process.kill(pid);
-          fs.unlinkSync(PID_FILE);
-        }
-      } catch (e) {}
-      try { execSync('pkill -f "remote-debugging-port=9222" || true'); } catch (e) {}
-      console.log('Chromix stopped');
-      process.exit(0);
-      break;
-    }
-
     case 'status': {
       const attached = getAttachState();
       if (attached) {
@@ -4046,7 +3894,6 @@ Options:
   --project <slug>          Use another project's browser tab (default: current directory name)
 
 Commands:
-  stop                      Detach and stop any stale headless Chromix (port 9222)
   attach [--cdp <wsUrl>]    Attach to the visible in-app browser tab (user watches live)
   detach                    Release the browser tab back to the user
   status                    Show attach state and active page URL
@@ -4086,36 +3933,6 @@ main().catch((err) => {
         private const val GITHUB_CLI_VERSION = "2.100.0"
         private const val GITHUB_CLI_RELEASE_URL = "https://github.com/cli/cli/releases/download/v2.100.0/gh_2.100.0_linux_arm64.tar.gz"
         private const val GITHUB_CLI_RELEASE_SHA256 = "ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961"
-        /** Pinned Chromix release (BSD-3, https://github.com/xiaozhou26/Chromix): the headless browser engine. */
-        const val CHROMIX_VERSION = "157.0.8103.78"
-        private const val CHROMIX_RELEASE_URL = "https://github.com/xiaozhou26/Chromix/releases/download/v157.0.8103.78/chromix-linux-arm64.zip"
-        private const val CHROMIX_RELEASE_SHA256 = "418b30380eacdd32b013147b6eecf0ca89901b3182feb9648cbea723f2b68ccf"
-        /** Guest path of the Chromix launcher script (sets up fonts, then execs chrome). */
-        const val CHROMIX_GUEST_PATH = "/opt/chromix/chromix"
-        const val CHROMIX_GUEST_DIR = "/opt/chromix"
-        /** System libraries Chromix needs at runtime (apt resolves the rest); replaces the old chromium-browser package deps. */
-        private val CHROMIX_SYSTEM_PACKAGES = listOf(
-            "fonts-liberation",
-            "fonts-noto-color-emoji",
-            "libnss3",
-            "libatk1.0-0",
-            "libatk-bridge2.0-0",
-            "libatspi2.0-0",
-            "libdrm2",
-            "libxkbcommon0",
-            "libxcomposite1",
-            "libxdamage1",
-            "libxrandr2",
-            "libgbm1",
-            "libasound2",
-            "libpango-1.0-0",
-            "libcairo2",
-            "libx11-6",
-            "libxext6",
-            "libxi6",
-            "libxtst6",
-            "libxrender1",
-        )
 
         private const val LEGACY_README = "# Pocket Dev project\n\nThis project is managed locally on Android.\n"
         private const val LEGACY_INDEX = "<!doctype html><title>Pocket Dev</title><h1>Hello from Android</h1>\n"

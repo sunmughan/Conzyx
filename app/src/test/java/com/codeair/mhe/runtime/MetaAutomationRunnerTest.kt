@@ -76,7 +76,7 @@ class MetaAutomationRunnerTest {
     @Test
     fun `upsert env replaces existing keys and appends missing ones`() {
         val out = upsertEnvValues(
-            "FOO=1\nTHREADS_CDP_URL=http://127.0.0.1:9222\n# comment\n",
+            "FOO=1\nTHREADS_CDP_URL=http://127.0.0.1:9223\n# comment\n",
             mapOf("THREADS_CDP_URL" to "http://127.0.0.1:9232", "CONZYX_MODE" to "1"),
         )
         assertTrue(out.contains("FOO=1"))

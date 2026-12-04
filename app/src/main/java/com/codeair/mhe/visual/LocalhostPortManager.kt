@@ -21,7 +21,6 @@ class LocalhostPortManager(
             5000, // Flask, ASP.NET
             4200, // Angular CLI
             8081, // React Native Metro Bundler
-            9222, // Chrome DevTools Protocol
             3001, // Alternative frontend / mock server
             8888, // Jupyter / alternative backend
         )
@@ -43,7 +42,6 @@ class LocalhostPortManager(
                 5000 -> "Flask / Python (5000)"
                 4200 -> "Angular CLI (4200)"
                 8081 -> "Metro Bundler / RN (8081)"
-                9222 -> "Chrome DevTools (9222)"
                 3001 -> "Dev Server (3001)"
                 8888 -> "Notebook / Web Service (8888)"
                 else -> "Local Service ($port)"

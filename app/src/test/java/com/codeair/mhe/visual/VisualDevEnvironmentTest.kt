@@ -20,7 +20,7 @@ class VisualDevEnvironmentTest {
         assertEquals("Flask / Python (5000)", LocalhostPortManager.guessService(5000))
         assertEquals("Angular CLI (4200)", LocalhostPortManager.guessService(4200))
         assertEquals("Metro Bundler / RN (8081)", LocalhostPortManager.guessService(8081))
-        assertEquals("Chrome DevTools (9222)", LocalhostPortManager.guessService(9222))
+        assertEquals("Local Service (9222)", LocalhostPortManager.guessService(9222))
 
         // Header overrides
         assertEquals("Vite Dev Server", LocalhostPortManager.guessService(5173, "vite v5.0"))

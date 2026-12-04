@@ -89,7 +89,7 @@ class VisualCoordinator(
 
     fun scanActiveLocalhostPorts(onComplete: (List<Int>) -> Unit = {}) {
         host.scope.launch(Dispatchers.IO) {
-            val commonPorts = listOf(3000, 5173, 8080, 8000, 4200, 5000, 9222)
+            val commonPorts = listOf(3000, 5173, 8080, 8000, 4200, 5000)
             val openPorts = mutableListOf<Int>()
             for (port in commonPorts) {
                 try {
