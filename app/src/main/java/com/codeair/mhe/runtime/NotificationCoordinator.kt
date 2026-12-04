@@ -32,7 +32,6 @@ object NotificationCoordinator {
     const val REMOTE_GROUP_SUMMARY_ID = 44
     const val RESUME_REMINDER_NOTIFICATION_ID = 45
     const val APP_UPDATE_NOTIFICATION_ID = 46
-    private const val REMOTE_NOTIFICATION_BASE_ID = 10_000
     private const val APPROVAL_NOTIFICATION_BASE_ID = 20_000
 
     fun ensureChannels(context: Context) {
@@ -115,35 +114,6 @@ object NotificationCoordinator {
         .setCategory(if (failed) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
         .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_DEFAULT)
         .build()
-
-    fun postRemote(
-        context: Context,
-        title: String,
-        detail: String,
-        messageId: String?,
-        route: String?,
-    ) {
-        ensureChannels(context)
-        val manager = context.getSystemService(NotificationManager::class.java)
-        val silent = isQuietNow(context)
-        val notificationId = REMOTE_NOTIFICATION_BASE_ID + stableNotificationOffset(messageId, title, detail)
-        manager.notify(
-            notificationId,
-            NotificationCompat.Builder(context, REMOTE_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(title)
-                .setContentText(detail)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
-                .setContentIntent(openAppIntent(context, route))
-                .setAutoCancel(true)
-                .setGroup(REMOTE_GROUP_KEY)
-                .setSilent(silent)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_DEFAULT)
-                .build(),
-        )
-        manager.notify(REMOTE_GROUP_SUMMARY_ID, remoteSummary(context))
-    }
 
     fun postResult(context: Context, title: String, detail: String, failed: Boolean) {
         ensureChannels(context)
@@ -320,9 +290,6 @@ object NotificationCoordinator {
         },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-
-    private fun stableNotificationOffset(messageId: String?, title: String, detail: String): Int =
-        (messageId ?: "$title\u0000$detail").hashCode().and(0x0FFF)
 
     private const val EXTRA_ROUTE = "notification_route"
 }

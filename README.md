@@ -143,11 +143,6 @@ Want the full in-depth guide? Start here:
 - Connect via `gh` CLI; dispatch workflows and poll run status from the app
 - Cost controls: per-job estimates and rolling 30-day budget caps enforced before dispatch
 
-### 🔔 Push Notifications
-
-- Firebase Cloud Messaging receiver for remote event delivery; no registration token is sent to any backend, and push is not wired to any backend
-- Available in both online and offline flavors
-
 ---
 
 ## 📋 System Requirements
@@ -282,7 +277,7 @@ The offline flavor bundles Linux runtime archives (`conzyx-*-arm64-*.tar.zst`). 
 <details>
 <summary><b>Firebase setup</b></summary>
 
-The project uses Firebase for authentication, push notifications, and crash reporting.
+The project uses Firebase for authentication and crash reporting.
 
 1. Create a project in the [Firebase console](https://console.firebase.google.com/).
 2. Add an Android app with package name `com.codeair.mhe`.
@@ -415,8 +410,8 @@ Conzyx/
 |  +--------------------------------------------------------------+  |
 |                                                                    |
 |  +--------------------------------------------------------------+  |
-|  |     Firebase (Auth + FCM + Crashlytics)          |  |
-|  |  Identity - Notifications - Crash Reporting     |  |
+|  |     Firebase (Auth + Crashlytics)              |  |
+|  |  Identity - Crash Reporting                   |  |
 |  +--------------------------------------------------------------+  |
 +-------------------------------------------------------------------+
 ```

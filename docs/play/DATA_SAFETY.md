@@ -34,7 +34,7 @@ Google/Firebase processes the following as a service provider. In Play Data safe
 | Device or other IDs | Firebase Cloud Messaging registration token; Crashlytics installation ID | FCM token on registration/refresh; install ID with crash reports | Required for remote event delivery and crash reporting | Held by Firebase; token rotates |
 | Name, Email address, User IDs (Personal info) | Email, display name, Firebase user ID, sign-in provider | Only when the user creates or signs in to an account (email/password, Google, or GitHub) | Optional — guest mode works without an account | Held by Firebase Authentication; user can delete the account in-app |
 
-Firebase Cloud Messaging is used only as a remote event transport (agent/session completion events); see `docs/FCM_REMOTE_EVENTS.md`. Message content is limited to event title/body and an in-app route string.
+Firebase Cloud Messaging is included only as a receiver for remote events; no registration token is sent to any backend. Message content is limited to event title/body.
 
 ## Other network recipients
 

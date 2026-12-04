@@ -1,23 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- The main source set registers .runtime.MheMessagingService for the
-             same MESSAGING_EVENT action, which delivered every push twice in
-             the online flavor. The online-specific service below is the more
-             complete handler (data payloads, messageId dedup, deep-link
-             routes), so the main one is removed here. -->
-        <service
-            android:name=".runtime.MheMessagingService"
-            tools:node="remove" />
-        <service
-            android:name=".runtime.MobileHarnessFirebaseMessagingService"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.google.firebase.MESSAGING_EVENT" />
-            </intent-filter>
-        </service>
-
+        <!-- Push is received by the main source set's .runtime.MheMessagingService;
+             there is no second messaging service in this flavor. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_notification" />

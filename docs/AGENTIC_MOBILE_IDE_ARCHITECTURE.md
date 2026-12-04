@@ -160,6 +160,6 @@ For the `online` flavor, Firebase Cloud Messaging is an additional remote-event 
 
 Firebase Messaging is shared across both flavors (`app/build.gradle.kts`), so the offline flavor also includes the messaging service. The offline flavor's local runtime does not depend on FCM: local notifications go through the shared Android notification policy unchanged.
 
-Background FCM notification payloads may be displayed directly by the FCM SDK rather than invoking `onMessageReceived`. Remote backends that need Mobile Harness Extended to control notification presentation should therefore use data messages and the documented route/title/body contract.
+Background FCM notification payloads may be displayed directly by the FCM SDK rather than invoking `onMessageReceived`. Remote backends that need Mobile Harness Extended to control notification presentation should therefore use data messages with a title/body payload.
 
 The supplied Firebase configuration contains a matching `com.codeair.mhe` Android client; the project configuration is scoped to that client rather than carrying unrelated sibling-app clients.
