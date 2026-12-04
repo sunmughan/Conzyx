@@ -26,10 +26,10 @@ class SkillManagerTest {
 
             val browser = skills.firstOrNull { it.name == "browser-automation" }
             assertNotNull("browser-automation skill should be provisioned", browser)
-            assertTrue(browser!!.description.contains("Chromix"))
+            assertTrue(browser!!.description.contains("visible"))
             assertEquals("built-in", browser.source)
             assertTrue(File(browser.path, "SKILL.md").isFile)
-            assertTrue(File(browser.path, "SKILL.md").readText().contains("fingerprint seed"))
+            assertTrue(File(browser.path, "SKILL.md").readText().contains("no hidden browser"))
 
             val android = skills.firstOrNull { it.name == "android-development" }
             assertNotNull("android-development skill should be provisioned", android)
