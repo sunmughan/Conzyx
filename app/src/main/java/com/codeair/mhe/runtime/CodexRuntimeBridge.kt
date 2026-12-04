@@ -110,13 +110,14 @@ class CodexRuntimeBridge(
     private val context: Context,
     private val secretFor: (ProviderProfile) -> String?,
     /**
-     * Item 18: the project's enabled MCP servers, secrets resolved. The
-     * CLI runs tools inside its own process, so the servers reach it as
-     * native `[mcp_servers]` tables in a generated `$CODEX_HOME/config.toml`
-     * instead of an in-app hook. Null or empty means no CODEX_HOME override:
-     * the CLI starts exactly as before.
+     * Item 18 (per-bridge): the project's enabled MCP servers, secrets
+     * resolved, in Codex's own shape. This lambda belongs to Codex alone:
+     * no other bridge reads it. The CLI runs tools inside its own process,
+     * so the servers reach it as native `[mcp_servers]` tables in a
+     * generated `$CODEX_HOME/config.toml` instead of an in-app hook. Null
+     * or empty means no CODEX_HOME override: the CLI starts exactly as before.
      */
-    private val mcpServers: ((String?) -> List<McpCliServer>)? = null,
+    private val mcpServers: ((String?) -> List<CodexMcpServer>)? = null,
 ) : RuntimeBridge {
     private val installer = RuntimeInstaller(context)
     private val checkpoints = WorkspaceCheckpoints(context.filesDir)

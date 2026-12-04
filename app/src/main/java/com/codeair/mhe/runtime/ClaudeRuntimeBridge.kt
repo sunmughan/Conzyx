@@ -101,12 +101,13 @@ class ClaudeRuntimeBridge(
      */
     private val safetyGateway: com.codeair.mhe.security.SafetyGateway,
     /**
-     * Item 18: the project's enabled MCP servers, secrets resolved. The
-     * CLI runs tools inside its own process, so the servers reach it as a
-     * native `--mcp-config` file instead of an in-app hook. Null or empty
-     * means no flag: the CLI starts exactly as before.
+     * Item 18 (per-bridge): the project's enabled MCP servers, secrets
+     * resolved, in Claude's own shape. This lambda belongs to Claude alone:
+     * no other bridge reads it. The CLI runs tools inside its own process,
+     * so the servers reach it as a native `--mcp-config` file instead of an
+     * in-app hook. Null or empty means no flag: the CLI starts exactly as before.
      */
-    private val mcpServers: ((String?) -> List<McpCliServer>)? = null,
+    private val mcpServers: ((String?) -> List<ClaudeMcpServer>)? = null,
 ) : RuntimeBridge {
     private val installer = RuntimeInstaller(context)
     private val eventBus = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
