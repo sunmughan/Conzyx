@@ -189,7 +189,7 @@ class CustomAgentBridge(
                 val arguments = args.optJSONObject("arguments")
                     ?: runCatching { JSONObject(args.optString("arguments")) }.getOrNull()
                     ?: JSONObject()
-                router.callTool(args.optString("server_id"), args.optString("tool_name"), arguments, projectId)
+                router.callTool(args.optString("server_id"), args.optString("tool_name"), arguments)
             }
             else -> "Error: unknown tool '${call.name}'."
         }
