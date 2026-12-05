@@ -65,7 +65,11 @@ fun buildConfigString(value: String): String =
 
 android {
     namespace = "com.codeair.mhe"
-    compileSdk = 36
+    // 37, not 36: zstd-jni 1.5.7-13+ declares minCompileSdk 37 in its AAR
+    // metadata, and AGP refuses any lower compileSdk. targetSdk stays 36
+    // for Play builds (see defaultConfig below); this only changes what
+    // the app compiles against, not runtime behavior.
+    compileSdk = 37
     // F-Droid's r26b recipe installs 26.1.10909125. Keep AGP from selecting
     // its newer default NDK; local developers may override this explicitly.
     // Stays r26 on purpose: the app's own native code already links with

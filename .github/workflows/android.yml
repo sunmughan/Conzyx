@@ -49,7 +49,7 @@ jobs:
           set -euxo pipefail
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          "${SDKMANAGER}" "platform-tools" "platforms;android-36" "ndk;26.1.10909125" "cmake;3.22.1"
+          "${SDKMANAGER}" "platform-tools" "platforms;android-36" "platforms;android-37" "ndk;26.1.10909125" "cmake;3.22.1"
 
       - name: Fetch latest verified runtime bundles
         env:
@@ -325,7 +325,7 @@ jobs:
           set -euxo pipefail
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          "${SDKMANAGER}" "platform-tools" "platforms;android-36" "ndk;26.1.10909125" "cmake;3.22.1"
+          "${SDKMANAGER}" "platform-tools" "platforms;android-36" "platforms;android-37" "ndk;26.1.10909125" "cmake;3.22.1"
 
       - name: Configure permanent Codeair release signing key
         shell: bash
