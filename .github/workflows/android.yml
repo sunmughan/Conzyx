@@ -603,6 +603,23 @@ jobs:
             "$APKSIGNER" verify --verbose "$apk"
           done
 
+      - name: Verify critical classes survive R8 in release APK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          # R8 full mode must not strip the launch entry point or the zstd
+          # JNI entry point (runtime bundle extraction depends on it).
+          # Both descriptors are kept by name in the 3.5.23 release APK.
+          for apk in app/build/outputs/apk/online/release/app-online-release.apk app/build/outputs/apk/offline/release/app-offline-release.apk; do
+            echo "Checking $apk"
+            for class in 'Lcom/codeair/mhe/MainActivity;' 'Lcom/github/luben/zstd/ZstdInputStream;'; do
+              unzip -p "$apk" 'classes*.dex' | strings | grep -qF "$class" || {
+                echo "::error::R8 stripped required class $class from $apk"
+                exit 1
+              }
+            done
+          done
+
       - name: Verify in-place update compatibility against previous release
         env:
           GH_TOKEN: ${{ github.token }}

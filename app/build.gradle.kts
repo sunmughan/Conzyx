@@ -27,7 +27,7 @@ val hasUploadSigning = listOf(
     uploadKeyAlias,
     uploadKeyPassword,
 ).all { !it.isNullOrBlank() }
-val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "3.5.23"
+val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "3.5.24"
 val runtimeReleaseBaseUrl =
     "https://github.com/sunmughan/Conzyx/releases/download/v$appVersionName"
 val appUpdateManifestUrl =
@@ -68,6 +68,10 @@ android {
     compileSdk = 36
     // F-Droid's r26b recipe installs 26.1.10909125. Keep AGP from selecting
     // its newer default NDK; local developers may override this explicitly.
+    // Stays r26 on purpose: the app's own native code already links with
+    // max-page-size=16384 (see app/src/main/cpp/CMakeLists.txt), and the one
+    // library Play flagged for 16 KB devices was prebuilt upstream, fixed
+    // by the zstd-jni upgrade above, not by this pin.
     ndkVersion = providers.gradleProperty("mhNdkVersion").orNull ?: "26.1.10909125"
 
     signingConfigs {
@@ -89,7 +93,7 @@ android {
         targetSdk = if (playBuild) 36 else 28
         // Keep literal defaults so F-Droid's static manifest parser can detect
         // the tagged release. Gradle properties may still override Play builds.
-        versionCode = 87
+        versionCode = 88
         versionName = appVersionName
         providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()?.let { versionCode = it }
 
@@ -234,7 +238,10 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
-    implementation("com.github.luben:zstd-jni:1.5.6-9@aar")
+    // 1.5.6-9 shipped a libzstd built with NDK r19; Play flagged it for
+    // 16 KB devices. 1.5.7-16 is built with NDK r29 with 16 KB aligned
+    // segments, and carries the zstd CVE fixes in the 1.5.7.16 release.
+    implementation("com.github.luben:zstd-jni:1.5.7-16@aar")
 
     // Firebase Auth and Identity libraries are shared across both online and offline builds
     // so account management and Google sign-in work seamlessly with project credentials.
