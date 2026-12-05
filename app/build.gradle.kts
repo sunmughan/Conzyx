@@ -65,11 +65,7 @@ fun buildConfigString(value: String): String =
 
 android {
     namespace = "com.codeair.mhe"
-    // 37, not 36: zstd-jni 1.5.7-13+ declares minCompileSdk 37 in its AAR
-    // metadata, and AGP refuses any lower compileSdk. targetSdk stays 36
-    // for Play builds (see defaultConfig below); this only changes what
-    // the app compiles against, not runtime behavior.
-    compileSdk = 37
+    compileSdk = 36
     // F-Droid's r26b recipe installs 26.1.10909125. Keep AGP from selecting
     // its newer default NDK; local developers may override this explicitly.
     // Stays r26 on purpose: the app's own native code already links with
@@ -245,7 +241,13 @@ dependencies {
     // 1.5.6-9 shipped a libzstd built with NDK r19; Play flagged it for
     // 16 KB devices. 1.5.7-16 is built with NDK r29 with 16 KB aligned
     // segments, and carries the zstd CVE fixes in the 1.5.7.16 release.
-    implementation("com.github.luben:zstd-jni:1.5.7-16@aar")
+    // The AAR is NOT used: it declares minCompileSdk 37, which this
+    // project (AGP 8.13.2, compileSdk 36) cannot satisfy, and
+    // platforms;android-37 is not installable from the stable SDK
+    // channel. The JAR holds the same classes; the Android .so from the
+    // AAR is vendored in src/main/jniLibs, where the loader's
+    // System.loadLibrary call finds it first.
+    implementation("com.github.luben:zstd-jni:1.5.7-16")
 
     // Firebase Auth and Identity libraries are shared across both online and offline builds
     // so account management and Google sign-in work seamlessly with project credentials.
