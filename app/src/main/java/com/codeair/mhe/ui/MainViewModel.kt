@@ -437,6 +437,10 @@ data class AppUiState(
     val gitIssues: List<com.codeair.mhe.network.GitHubIssue> = emptyList(),
     val gitPullRequests: List<com.codeair.mhe.network.GitHubPullRequest> = emptyList(),
     val gitConnectedRepo: String? = null,
+    // Project that owns the git fields above; null when they hold no
+    // project's data. A switch clears them before the new refresh lands,
+    // so one project's branches never show under another project.
+    val gitProjectId: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -2351,6 +2355,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         stashActiveChat()
+        // Never show the previous project's git data under this project.
+        clearGitStudioState()
         preferences.lastActiveProjectId = project.id
         val terminal = loadProjectTerminal(project)
         // Milestone 2: restore the persisted editor session (dirty buffers,
@@ -2464,6 +2470,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_state.value.activeProject?.id == project.id) _state.update { it.copy(changes = pending) }
         }
         applyPendingShare()
+        refreshGitStudio()
     }
 
     fun closeProject() {
@@ -2506,6 +2513,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // No active project left: drop its git data too.
+        clearGitStudioState()
         _state.update {
             it.copy(
                 activeProject = null,
@@ -2703,6 +2712,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         configureBridgeRoots(project.id, project.rootPath)
         val guestRoot = guestRootFor(project)
+        // A fresh project has no git data; clear any previous project's.
+        clearGitStudioState()
         _state.update {
             it.copy(
                 projects = listOf(project) + it.projects,
@@ -2735,6 +2746,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.saveProjectChats(project.id, listOf(firstChat))
         _state.update { it.copy(projectChats = listOf(firstChat), activeChatId = firstChat.id) }
         refreshProjectFiles()
+        refreshGitStudio()
     }
 
     // ---- Milestone 1: project lifecycle moved to ProjectsCoordinator. ----
@@ -6337,6 +6349,9 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
     // ---- Milestone 1: Git Studio moved to GitCoordinator. ----
     fun refreshGitStudio(targetDirectory: File? = null) =
         gitCoordinator.refreshGitStudio(targetDirectory)
+
+    fun clearGitStudioState() =
+        gitCoordinator.clearGitStudioState()
 
     fun gitStageFile(path: String, targetDirectory: File? = null) =
         gitCoordinator.gitStageFile(path, targetDirectory)

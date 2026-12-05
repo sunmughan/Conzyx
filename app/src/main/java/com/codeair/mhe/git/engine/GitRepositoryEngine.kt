@@ -43,7 +43,8 @@ class GitRepositoryEngine(
     fun getStatus(workingDir: File): GitStatusInfo {
         val res = execute(listOf("status", "--porcelain=v1", "-b"), workingDir)
         if (!res.success) {
-            return GitStatusInfo()
+            // Not a git repo (or git failed): never show a fake branch.
+            return GitStatusInfo(isGitRepo = false, currentBranch = "")
         }
         return parsePorcelainStatus(res.output)
     }
@@ -150,6 +151,7 @@ class GitRepositoryEngine(
         }
 
         return GitStatusInfo(
+            isGitRepo = true,
             currentBranch = currentBranch,
             trackingBranch = trackingBranch,
             aheadCount = ahead,

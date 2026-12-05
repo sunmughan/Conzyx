@@ -105,6 +105,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
@@ -326,6 +327,7 @@ private enum class WorkspaceTab(val label: String, val icon: ImageVector) {
     // queued prompts, recent session history in one place.
     COMMAND("Command", Icons.Default.Dashboard),
     FILES("Files", Icons.Default.Folder),
+    STUDIO("Studio", Icons.Default.CallMerge),
     TERMINAL("Terminal", Icons.Default.Terminal),
     CHANGES("Changes", Icons.Default.Code),
     PREVIEW("Browser", Icons.Default.Language),
@@ -349,11 +351,6 @@ fun PocketDevApp(
     // can navigate to a tab — e.g. provider setup
     // on the Agent tab when no AI provider is configured.
     var rootScreen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
-    // GitHub Studio opened from Settings: Settings lives in RootScreenHost
-    // and the workspace Studio overlay lives in WorkspaceScreen, and the
-    // two never compose together — so this flag is hoisted to PocketDevApp,
-    // which owns both, and the Studio renders below as a top-level overlay.
-    var showGitHubStudioFromSettings by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.toastMessage) {
         state.toastMessage?.let { message ->
@@ -397,18 +394,6 @@ fun PocketDevApp(
             onRename = { id, name -> viewModel.renameProject(id, name) },
             onDelete = { id -> viewModel.deleteProject(id) },
             onBack = { navigator.closeOverlay() },
-        )
-        return
-    }
-
-    // GitHub Studio opened from Settings (see the hoisted flag above):
-    // same state fields and viewModel callbacks as the workspace overlay.
-    if (showGitHubStudioFromSettings) {
-        BackHandler(onBack = { showGitHubStudioFromSettings = false })
-        GitHubStudioOverlay(
-            state = state,
-            viewModel = viewModel,
-            onBack = { showGitHubStudioFromSettings = false },
         )
         return
     }
@@ -586,10 +571,6 @@ fun PocketDevApp(
             onNavigateToAuth = { showAuthModal = true },
             onOpenDiagnostics = { navigator.openDiagnostics() },
             onOpenAllProjects = { navigator.openAllProjects() },
-            onOpenGitHubStudio = {
-                viewModel.refreshGitStudio()
-                showGitHubStudioFromSettings = true
-            },
         )
     }
 }
@@ -2437,7 +2418,6 @@ private fun RootScreenHost(
     onNavigateToAuth: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
-    onOpenGitHubStudio: () -> Unit = {},
 ) {
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
@@ -2648,7 +2628,6 @@ private fun RootScreenHost(
                     onTogglePermissionPolicy = viewModel::updatePermissionPolicy,
                     onClearSecurityAuditLogs = viewModel::clearSecurityAuditLogs,
                     onReplayAppTour = viewModel::replayAppTour,
-                    onOpenGitHubStudio = onOpenGitHubStudio,
                 )
             }
         }
@@ -4685,55 +4664,6 @@ private fun ReadOnlyProjectScreen(
     }
 }
 
-/**
- * GitHub Studio overlay shared by the Files-tab entry point (inside
- * WorkspaceScreen) and the Settings entry point (PocketDevApp level).
- * Same state fields and viewModel callbacks at both call sites. Push is
- * pre-gated by the screen itself via allowGitPush, so by the time onPush
- * fires the user has confirmed or the toggle allowed it — hence
- * confirmed=true here.
- */
-@Composable
-private fun GitHubStudioOverlay(
-    state: AppUiState,
-    viewModel: MainViewModel,
-    onBack: () -> Unit,
-) {
-    GitHubStudioScreen(
-        statusInfo = state.gitStatusInfo,
-        branches = state.gitBranches,
-        commits = state.gitCommits,
-        issues = state.gitIssues,
-        pullRequests = state.gitPullRequests,
-        workflowRuns = state.gitWorkflowRuns,
-        releases = state.gitReleases,
-        workflowState = state.gitWorkflowState,
-        connectedRepo = state.gitConnectedRepo,
-        rawDiffOutput = state.gitRawDiff,
-        onBack = onBack,
-        onRefresh = { viewModel.refreshGitStudio() },
-        onStageFile = { viewModel.gitStageFile(it) },
-        onStageAll = { viewModel.gitStageAll() },
-        onUnstageFile = { viewModel.gitUnstageFile(it) },
-        onUnstageAll = { viewModel.gitUnstageAll() },
-        onDiscardFile = { viewModel.gitDiscardFile(it) },
-        onDiscardAll = { viewModel.gitDiscardAll() },
-        onCommit = { message, amend, signOff -> viewModel.gitCommitDetailed(message, amend, signOff) },
-        onCreateBranch = { viewModel.gitCreateBranch(it) },
-        onCheckoutBranch = { viewModel.gitCheckoutBranch(it) },
-        onDeleteBranch = { viewModel.gitDeleteBranch(it) },
-        onMergeBranch = { viewModel.gitMergeBranch(it) },
-        onRebaseBranch = { viewModel.gitRebaseBranch(it) },
-        onPush = { viewModel.gitPush(confirmed = true) },
-        onPull = { viewModel.gitPull() },
-        onResetToCommit = { hash, mode -> viewModel.gitResetBranch(hash, mode) },
-        onCreateIssue = { title, body -> viewModel.createGitHubIssue(title, body) },
-        onMergePullRequest = { number, method -> viewModel.mergeGitHubPullRequest(number, method) },
-        onStartAutonomousWorkflow = { viewModel.startAutonomousIssueWorkflow(it) },
-        allowGitPush = state.allowGitPush,
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceScreen(
@@ -4935,8 +4865,6 @@ private fun WorkspaceScreen(
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     // Meta Automation dialog + its view model (one per workspace).
     var showMetaAutomation by rememberSaveable { mutableStateOf(false) }
-    // GitHub Studio overlay, opened from the Files tab header.
-    var showGitHubStudio by rememberSaveable { mutableStateOf(false) }
     val metaAutomationViewModel: MetaAutomationViewModel = viewModel()
     // Login-page request for the Meta Automation flow: the browser tab
     // navigates to it once (consumed by PreviewTab, then cleared).
@@ -5005,20 +4933,6 @@ private fun WorkspaceScreen(
             onShowToast = { message -> viewModel?.showToast(message) },
             onSaveSecondary = { path, text -> onSaveFile(path, text) },
             onCheckRuntimeHealth = { viewModel?.getRuntimeHealthSnapshot() ?: RuntimeHealthSnapshot() },
-        )
-        return
-    }
-
-    // GitHub Studio: full-screen overlay over the workspace, fed by the
-    // git state MainViewModel already publishes and the GitCoordinator
-    // delegates. Refresh on open is done by the FilesTab entry point.
-    // (Same overlay as the Settings entry point — see GitHubStudioOverlay.)
-    val studioViewModel = viewModel
-    if (showGitHubStudio && studioViewModel != null) {
-        GitHubStudioOverlay(
-            state = state,
-            viewModel = studioViewModel,
-            onBack = { showGitHubStudio = false },
         )
         return
     }
@@ -5212,10 +5126,10 @@ private fun WorkspaceScreen(
         },
         bottomBar = {
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                // Bottom nav is Chat, Files, Browser, plus Meta Automation.
+                // Bottom nav is Chat, Files, Studio, Browser, plus Meta Automation.
                 // Command moved to the top bar (left of History); Terminal
                 // lives in the command palette.
-                WorkspaceTab.entries.filter { it == WorkspaceTab.CHAT || it == WorkspaceTab.FILES || it == WorkspaceTab.PREVIEW }.forEach { tab ->
+                WorkspaceTab.entries.filter { it == WorkspaceTab.CHAT || it == WorkspaceTab.FILES || it == WorkspaceTab.STUDIO || it == WorkspaceTab.PREVIEW }.forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
                         onClick = {
@@ -5448,24 +5362,56 @@ private fun WorkspaceScreen(
                     onGitPush = onGitPush,
                     onGitPull = onGitPull,
                     onSendPrompt = onSend,
-                    onOpenGitHubStudio = {
-                        viewModel?.refreshGitStudio()
-                        showGitHubStudio = true
-                    },
                     onOpenFileAtLine = { path, line -> onOpenFileByPath(path, line) },
                     workspaceDir = workspaceDir,
                     onGitRemoteOriginUrl = { cb -> viewModel?.gitRemoteOriginUrl(onResult = cb) },
                     resolveGitHubToken = { viewModel?.gitHubToken().orEmpty() },
-                    // Same repo matching refreshGitStudio uses: connected repo
-                    // first, then the entry matching the workspace directory.
-                    fallbackRepoFullName = state.gitConnectedRepo
-                        ?: state.githubRepositories.firstOrNull {
-                            val dirName = workspaceDir?.name.orEmpty()
-                            dirName.isNotBlank() && (it.cloneUrl.contains(dirName, ignoreCase = true) || it.fullName.contains(dirName, ignoreCase = true))
-                        }?.fullName
-                        ?: state.githubRepositories.firstOrNull()?.fullName,
+                    // The connected repo is the one refreshGitStudio derived
+                    // from this folder's remote origin; never another repo.
+                    fallbackRepoFullName = state.gitConnectedRepo,
                     allowFileDeletion = state.allowFileDeletion,
                 )
+                // GitHub Studio lives here now, as a tab of this project:
+                // the single entry point, fed by this project's git state.
+                // Push is pre-gated by the screen itself via allowGitPush,
+                // so by the time onPush fires the user has confirmed or the
+                // toggle allowed it — hence confirmed=true here.
+                WorkspaceTab.STUDIO -> {
+                    LaunchedEffect(Unit) { viewModel?.refreshGitStudio() }
+                    GitHubStudioScreen(
+                        statusInfo = state.gitStatusInfo,
+                        branches = state.gitBranches,
+                        commits = state.gitCommits,
+                        issues = state.gitIssues,
+                        pullRequests = state.gitPullRequests,
+                        workflowRuns = state.gitWorkflowRuns,
+                        releases = state.gitReleases,
+                        workflowState = state.gitWorkflowState,
+                        connectedRepo = state.gitConnectedRepo,
+                        rawDiffOutput = state.gitRawDiff,
+                        onBack = { selectedTab = WorkspaceTab.FILES },
+                        onRefresh = { viewModel?.refreshGitStudio() },
+                        onStageFile = { viewModel?.gitStageFile(it) },
+                        onStageAll = { viewModel?.gitStageAll() },
+                        onUnstageFile = { viewModel?.gitUnstageFile(it) },
+                        onUnstageAll = { viewModel?.gitUnstageAll() },
+                        onDiscardFile = { viewModel?.gitDiscardFile(it) },
+                        onDiscardAll = { viewModel?.gitDiscardAll() },
+                        onCommit = { message, amend, signOff -> viewModel?.gitCommitDetailed(message, amend, signOff) },
+                        onCreateBranch = { viewModel?.gitCreateBranch(it) },
+                        onCheckoutBranch = { viewModel?.gitCheckoutBranch(it) },
+                        onDeleteBranch = { viewModel?.gitDeleteBranch(it) },
+                        onMergeBranch = { viewModel?.gitMergeBranch(it) },
+                        onRebaseBranch = { viewModel?.gitRebaseBranch(it) },
+                        onPush = { viewModel?.gitPush(confirmed = true) },
+                        onPull = { viewModel?.gitPull() },
+                        onResetToCommit = { hash, mode -> viewModel?.gitResetBranch(hash, mode) },
+                        onCreateIssue = { title, body -> viewModel?.createGitHubIssue(title, body) },
+                        onMergePullRequest = { number, method -> viewModel?.mergeGitHubPullRequest(number, method) },
+                        onStartAutonomousWorkflow = { viewModel?.startAutonomousIssueWorkflow(it) },
+                        allowGitPush = state.allowGitPush,
+                    )
+                }
                 WorkspaceTab.TERMINAL -> TerminalScreen(
                     lines = state.projectTerminalLines,
                     isRunning = state.projectTerminalRunning,
@@ -5830,7 +5776,6 @@ private fun FilesTab(
     onGitPush: (confirmed: Boolean, onResult: (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onGitPull: (((Boolean, String) -> Unit) -> Unit) = {},
     onSendPrompt: (String) -> Unit = {},
-    onOpenGitHubStudio: () -> Unit = {},
     onOpenFileAtLine: (String, Int) -> Unit = { _, _ -> },
     workspaceDir: java.io.File? = null,
     onGitRemoteOriginUrl: ((String?) -> Unit) -> Unit = {},
@@ -5962,9 +5907,6 @@ private fun FilesTab(
                                 contentDescription = "Git operations",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
-                        }
-                        IconButton(onClick = onOpenGitHubStudio) {
-                            Icon(Icons.Default.Dashboard, contentDescription = "Open GitHub Studio")
                         }
                         if (loading) {
                             CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)

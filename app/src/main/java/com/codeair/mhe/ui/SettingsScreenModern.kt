@@ -189,7 +189,6 @@ fun SettingsScreen(
     onUpdateAllToolsAndSkills: () -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
-    onOpenGitHubStudio: () -> Unit = {},
     authViewModel: AuthViewModel? = null,
     onNavigateToAuth: () -> Unit = {},
     onBackupWorkspaces: () -> Unit = {},
@@ -1110,35 +1109,6 @@ fun SettingsScreen(
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "Open diagnostics",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenGitHubStudio() }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Default.Code,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("GitHub Studio", fontWeight = FontWeight.Medium)
-                        Text(
-                            "Staging, branches, commits, issues and PRs",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Open GitHub Studio",
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

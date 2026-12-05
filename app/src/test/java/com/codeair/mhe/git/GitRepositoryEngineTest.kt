@@ -200,4 +200,19 @@ class GitRepositoryEngineTest {
         assertEquals("Feature commit", commits[0].message)
         assertEquals(listOf("parent1", "parent2"), commits[0].parentHashes)
     }
+
+    @Test
+    fun getStatusMarksNonRepoHonestly() {
+        // git failing (not a repo) must never surface a fake "main" branch.
+        val failingEngine = GitRepositoryEngine { _, _ -> 1 to "fatal: not a git repository" }
+        val failed = failingEngine.getStatus(tempDir)
+        assertFalse(failed.isGitRepo)
+        assertEquals("", failed.currentBranch)
+
+        // A parsed status is a real repo.
+        val engine = GitRepositoryEngine { _, _ -> 0 to "## main" }
+        val status = engine.getStatus(tempDir)
+        assertTrue(status.isGitRepo)
+        assertEquals("main", status.currentBranch)
+    }
 }

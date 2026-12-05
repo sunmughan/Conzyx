@@ -159,22 +159,28 @@ fun GitHubStudioScreen(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("GitHub Studio", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            Spacer(Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                            ) {
-                                Text(
-                                    statusInfo.currentBranch,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                )
+                            if (statusInfo.isGitRepo) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                ) {
+                                    Text(
+                                        statusInfo.currentBranch,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                         }
                         Text(
-                            text = connectedRepo ?: "Local Repository",
+                            text = when {
+                                !statusInfo.isGitRepo -> "Not a git repository"
+                                connectedRepo == null -> "No GitHub repo linked"
+                                else -> connectedRepo
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -202,6 +208,23 @@ fun GitHubStudioScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            if (!statusInfo.isGitRepo) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text("Not a git repository", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "This project folder has no git repo yet. Clone a repo or run git init in the terminal to use GitHub Studio.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
             PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 edgePadding = 12.dp
@@ -258,6 +281,7 @@ fun GitHubStudioScreen(
                     workflowState = workflowState,
                     onStartWorkflow = onStartAutonomousWorkflow
                 )
+                }
             }
         }
     }
@@ -715,6 +739,26 @@ private fun GitHubHubTab(
 ) {
     var subTab by rememberSaveable { mutableIntStateOf(0) }
     val subTabs = listOf("Issues (${issues.size})", "PRs (${pullRequests.size})", "Actions (${workflowRuns.size})", "Releases (${releases.size})")
+
+    // No linked repo means no other project's data here: empty on purpose.
+    if (repo == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("No GitHub repo linked", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "This project has no remote origin on github.com, so issues, PRs, Actions and releases stay empty here.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
 
     Column(Modifier.fillMaxSize()) {
         PrimaryScrollableTabRow(selectedTabIndex = subTab) {

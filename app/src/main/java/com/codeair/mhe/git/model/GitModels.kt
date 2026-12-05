@@ -30,6 +30,7 @@ data class GitFileStatus(
  * High-level status of the entire working repository.
  */
 data class GitStatusInfo(
+    val isGitRepo: Boolean = false,
     val currentBranch: String = "main",
     val trackingBranch: String? = null,
     val aheadCount: Int = 0,

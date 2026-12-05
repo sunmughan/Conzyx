@@ -2,12 +2,13 @@ package com.codeair.mhe.ui.coordinators
 
 import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.git.model.GitResetMode
+import com.codeair.mhe.git.workflow.WorkflowExecutionState
 import com.codeair.mhe.model.Project
 import com.codeair.mhe.network.GitHubClient
-import com.codeair.mhe.network.GitHubRepository
 import com.codeair.mhe.network.PullRequestMergeMethod
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.GitHubAuthStatus
+import com.codeair.mhe.ui.repoFullNameFromRemoteUrl
 import com.codeair.mhe.ui.sanitizeTerminalOutput
 import com.codeair.mhe.workspace.GitDomainController
 import java.io.File
@@ -197,17 +198,45 @@ class GitCoordinator(
 
     // ---------- Git Studio ----------
 
+    /** Drops every git field, so a previous project's data is never shown under another project. */
+    fun clearGitStudioState() {
+        host.updateState {
+            it.copy(
+                gitStatusInfo = com.codeair.mhe.git.model.GitStatusInfo(),
+                gitBranches = emptyList(),
+                gitCommits = emptyList(),
+                gitRawDiff = "",
+                gitConnectedRepo = null,
+                gitProjectId = null,
+                gitIssues = emptyList(),
+                gitPullRequests = emptyList(),
+                gitWorkflowRuns = emptyList(),
+                gitReleases = emptyList(),
+                gitWorkflowState = WorkflowExecutionState(),
+            )
+        }
+    }
+
     fun refreshGitStudio(targetDirectory: File? = null) {
         val project = host.state().activeProject
         val dir = targetDirectory ?: project?.let { workspaceRootFor(it) } ?: return
+        val projectId = project?.id
         host.scope.launch(Dispatchers.IO) {
             val status = gitDomainController.getStatusInfo(dir)
             val branches = gitDomainController.listBranchesDetailed(dir)
             val commits = gitDomainController.log(dir, limit = 40)
             val rawDiff = gitDomainController.rawDiff(dir, staged = false).output
-            val repoFullName = host.state().githubRepositories.firstOrNull {
-                it.cloneUrl.contains(dir.name, ignoreCase = true) || it.fullName.contains(dir.name, ignoreCase = true)
-            }?.fullName ?: host.state().githubRepositories.firstOrNull()?.fullName
+            // The repo is whatever THIS folder's origin points at. No
+            // directory-name guessing and never another repo as fallback:
+            // no origin means no linked repo, and the Hub stays empty.
+            val remoteRes = gitDomainController.executeGit(
+                listOf("config", "--get", "remote.origin.url"),
+                dir,
+                project?.let { "/workspace/${it.slug}" } ?: "",
+            )
+            val repoFullName = remoteRes.output.trim()
+                .takeIf { remoteRes.success && it.isNotBlank() }
+                ?.let { repoFullNameFromRemoteUrl(it) }
 
             val issues = if (repoFullName != null && preferences.githubLogin.isNotBlank()) {
                 runCatching { gitHubClient.issues("", repoFullName) }.getOrDefault(emptyList())
@@ -225,13 +254,16 @@ class GitCoordinator(
                 runCatching { gitHubClient.listReleases("", repoFullName) }.getOrDefault(emptyList())
             } else emptyList()
 
-            host.updateState {
-                it.copy(
+            host.updateState { current ->
+                // A slow refresh for the old project must not overwrite the
+                // new project's state after a switch.
+                if (current.activeProject?.id != projectId) current else current.copy(
                     gitStatusInfo = status,
                     gitBranches = branches,
                     gitCommits = commits,
                     gitRawDiff = rawDiff,
                     gitConnectedRepo = repoFullName,
+                    gitProjectId = projectId,
                     gitIssues = issues,
                     gitPullRequests = prs,
                     gitWorkflowRuns = runs,
