@@ -236,7 +236,13 @@ class EnvironmentUpdateManager(
         val latest = runtime.latestEnvironmentVersions()
         return manifest.map { item ->
             val version = latest[item.id] ?: item.version
-            item.copy(version = version, notes = if (latest.containsKey(item.id)) "Live upstream release: $version" else item.notes)
+            // Live release first, then the component's own notes (tool
+            // versions, install source) so that info stays visible while
+            // the comparison below uses the bundle version only.
+            val notes = if (latest.containsKey(item.id)) {
+                "Live upstream release: $version" + item.notes.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            } else item.notes
+            item.copy(version = version, notes = notes)
         }
     }
 
@@ -248,7 +254,7 @@ class EnvironmentUpdateManager(
                 id = item.id,
                 label = item.label,
                 currentVersion = current,
-                latestVersion = item.version.takeIf { current == null || it != current },
+                latestVersion = item.version.takeIf { isEnvironmentUpdateAvailable(current, it) },
                 rollbackVersion = backupVersion(backup),
                 rollbackAvailable = backup.isFile,
                 packageSizeBytes = item.sizeBytes,
@@ -544,6 +550,15 @@ class EnvironmentUpdateManager(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 }
+
+/**
+ * One scheme on both sides: an update is available only when the latest
+ * bundle version differs from the installed bundle version. Comparing a
+ * bundle version ("2026.10.1") against a tool version ("10.2") could
+ * never match, so Update stayed lit forever.
+ */
+internal fun isEnvironmentUpdateAvailable(currentVersion: String?, latestVersion: String): Boolean =
+    currentVersion == null || latestVersion != currentVersion
 
 /**
  * Deletes stale environment-update leftovers: abandoned package zips /

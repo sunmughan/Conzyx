@@ -130,6 +130,7 @@ import com.codeair.mhe.runtime.AntigravityAuthStatus
 import com.codeair.mhe.runtime.EnvironmentComponentState
 import com.codeair.mhe.runtime.EnvironmentManifestComponent
 import com.codeair.mhe.runtime.EnvironmentUpdateManager
+import com.codeair.mhe.runtime.RuntimeInstallProgress
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
 import com.codeair.mhe.ui.theme.PocketGreen
@@ -1370,6 +1371,7 @@ private fun EnvironmentUpdateCenter() {
     var busyId by remember { mutableStateOf<String?>(null) }
     var updateJob by remember { mutableStateOf<Job?>(null) }
     var operationMessage by remember { mutableStateOf<String?>(null) }
+    var busyProgress by remember { mutableStateOf<RuntimeInstallProgress?>(null) }
 
     fun refresh() {
         val updateManager = manager ?: run {
@@ -1518,12 +1520,14 @@ private fun EnvironmentUpdateCenter() {
                             Button(
                                 onClick = {
                                     busyId = component.id
+                                    busyProgress = null
                                     val job = scope.launch {
                                         try {
                                             withContext(Dispatchers.IO) {
                                                 manager?.update(component) { progress ->
                                                     withContext(Dispatchers.Main.immediate) {
                                                         operationMessage = progress.message
+                                                        busyProgress = progress
                                                     }
                                                 }
                                             }
@@ -1534,6 +1538,7 @@ private fun EnvironmentUpdateCenter() {
                                             else error.message ?: "Update failed."
                                         } finally {
                                             busyId = null
+                                            busyProgress = null
                                             refreshAfterEnvironmentAction()
                                         }
                                     }
@@ -1561,12 +1566,14 @@ private fun EnvironmentUpdateCenter() {
                                 OutlinedButton(
                                     onClick = {
                                         busyId = component.id
+                                        busyProgress = null
                                         scope.launch {
                                             try {
                                                 withContext(Dispatchers.IO) {
                                                     manager?.rollback(component) { progress ->
                                                         withContext(Dispatchers.Main.immediate) {
                                                             operationMessage = progress.message
+                                                            busyProgress = progress
                                                         }
                                                     }
                                                 }
@@ -1575,6 +1582,7 @@ private fun EnvironmentUpdateCenter() {
                                                 operationMessage = error.message ?: "Rollback unavailable."
                                             } finally {
                                                 busyId = null
+                                                busyProgress = null
                                                 refreshAfterEnvironmentAction()
                                             }
                                         }
@@ -1584,6 +1592,31 @@ private fun EnvironmentUpdateCenter() {
                                 ) {
                                     Text("Rollback")
                                 }
+                            }
+                        }
+                        if (busyId == component.id && busyProgress != null) {
+                            val progress = busyProgress!!
+                            if (progress.indeterminate) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(7.dp),
+                                    color = PocketOrange,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { progress.fraction.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(7.dp),
+                                    color = PocketOrange,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                )
+                            }
+                            val downloaded = progress.downloadedBytes
+                            val total = progress.totalBytes
+                            if (downloaded != null && total != null && total > 0L) {
+                                Text(
+                                    "${formatTransferMb(downloaded)} of ${formatTransferMb(total)}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     } else {

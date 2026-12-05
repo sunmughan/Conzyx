@@ -9,6 +9,7 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
@@ -80,6 +81,16 @@ internal const val MAX_RUNTIME_EXTRACTED_BYTES = 4_294_967_296L
 internal const val MAX_RUNTIME_ARCHIVE_ENTRIES = 1_000_000
 internal const val MAX_RUNTIME_ARCHIVE_FILE_BYTES = 1_073_741_824L
 internal const val EXTRACTION_TIMEOUT_MS = 1_800_000L
+
+/**
+ * Normalizes a stored Android tools version to the bundle version it
+ * compares against. First-setup installs wrote a composite marker
+ * ("sdk36-build-tools35-gradle8.14.3-maven-2026.09"); the bundle version
+ * is its last segment ("2026.09"). Markers already in bundle form
+ * ("2026.09.1") pass through unchanged.
+ */
+internal fun normalizeAndroidToolsVersion(raw: String): String =
+    raw.substringAfterLast('-').trim().takeIf { it.isNotBlank() } ?: raw.trim()
 
 /**
  * One decision for every stack that verifies after install (Python, C/C++):
@@ -358,7 +369,7 @@ class RuntimeInstaller(private val context: Context) {
                 onProgress(RuntimeInstallProgress("Using the bundled Ubuntu environment", 0.69f))
                 systemUpgradeMarker.writeText(SYSTEM_UPGRADE_VERSION)
             } else {
-                runSystemMaintenance(proot, onProgress)
+                runSystemMaintenance(proot, 0.66f, 0.70f, onProgress)
                 systemUpgradeMarker.writeText(SYSTEM_UPGRADE_VERSION)
             }
         }
@@ -577,6 +588,7 @@ class RuntimeInstaller(private val context: Context) {
         coreVer?.let { put("core", it) }
 
         val androidVer = File(rootfs, "root/.pocket-android-tools-version").readTextOrNull()?.trim()?.takeIf { it.isNotBlank() }
+            ?.let(::normalizeAndroidToolsVersion)
             ?: if (isStackInstalled(DevStack.ANDROID)) ANDROID_BUNDLE.version else null
         androidVer?.let { put("android", it) }
 
@@ -657,12 +669,16 @@ class RuntimeInstaller(private val context: Context) {
                 JSONObject(fetchText("https://pypi.org/pypi/pip/json")).getJSONObject("info").getString("version")
             }.getOrNull()
         }
-        // Live official Composer version from getcomposer.org.
-        val composer = async(Dispatchers.IO) {
-            runCatching {
-                val composerJson = JSONObject(fetchText("https://getcomposer.org/versions"))
-                composerJson.optJSONArray("stable")?.optJSONObject(0)?.optString("version")?.takeIf { it.isNotBlank() }
-            }.getOrNull()
+        // C/C++ and PHP ship as versioned runtime bundles, exactly like
+        // core/python/android: the "latest" value must be the bundle
+        // version (2026.10.1 / 2026.10.2), never the tool version inside
+        // it (GCC 10.2 / PHP 8.4), or the Settings comparison against the
+        // installed bundle marker can never match and Update stays lit.
+        val cppBundle = async(Dispatchers.IO) {
+            runCatching { latestRuntimeBundle("cpp")?.version }.getOrNull()
+        }
+        val phpBundle = async(Dispatchers.IO) {
+            runCatching { latestRuntimeBundle("php")?.version }.getOrNull()
         }
 
         buildMap {
@@ -676,13 +692,40 @@ class RuntimeInstaller(private val context: Context) {
                 put("python", if (!pipVer.isNullOrBlank()) "$base (pip $pipVer)" else base)
             }
             android.await()?.let { put("android", it) }
-
-            // C/C++ GCC & build tools upstream
-            put("cpp", "10.2")
-
-            val composerVer = composer.await()
-            put("php", if (!composerVer.isNullOrBlank()) "8.4 (Composer $composerVer)" else "8.4")
+            cppBundle.await()?.let { put("cpp", it) } ?: put("cpp", CPP_BUNDLE.version)
+            phpBundle.await()?.let { put("php", it) } ?: put("php", PHP_BUNDLE.version)
         }
+    }
+
+    /**
+     * Upgrades pip, setuptools and wheel from official PyPI and records
+     * the truthful installed version ("<bundle> (pip <x>)"). A failed
+     * upgrade throws with the exit code instead of reporting success: the
+     * marker keeps the real installed pip version, so the next Update
+     * retries only the pip step instead of reinstalling the bundle.
+     */
+    private suspend fun upgradePipAndRecordVersion(
+        proot: File,
+        bundleVersion: String,
+        fraction: Float,
+        onProgress: suspend (RuntimeInstallProgress) -> Unit,
+    ): String {
+        onProgress(RuntimeInstallProgress("Upgrading pip, setuptools, and wheel from official PyPI", fraction))
+        val pipExit = runCatching {
+            runGuestExitCode(proot, "python3 -m pip install --upgrade --no-warn-script-location pip setuptools wheel", 120_000L)
+        }.getOrNull()
+        verifyGuest(proot, "python3 --version && pip3 --version", "Python tools could not be verified")
+        val pipVer = runCatching {
+            runGuest(proot, "pip3 --version").split(" ").getOrNull(1)
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        val finalVersion = if (pipVer != null) "$bundleVersion (pip $pipVer)" else bundleVersion
+        if (pipVer != null) {
+            File(rootfs, ".pocket-python-tools-version").writeText(finalVersion)
+        }
+        check(pipExit == 0) {
+            "pip upgrade failed (exit code ${pipExit ?: "unknown"}); pip is still ${pipVer ?: "unknown"}. Check the network and retry from Settings, Python, Update."
+        }
+        return finalVersion
     }
 
     suspend fun installEnvironmentStack(
@@ -700,25 +743,7 @@ class RuntimeInstaller(private val context: Context) {
                 if (bundle != null && currentVer?.substringBefore(" ")?.trim() != cleanExpected) {
                     installRuntimeOverlay(bundle, "Installing Python $cleanExpected", 0.05f, 0.65f, onProgress)
                 }
-                onProgress(RuntimeInstallProgress("Upgrading pip, setuptools, and wheel from official PyPI", 0.70f))
-                val pipUpgradeOk = runCatching {
-                    runGuestExitCode(runtime.proot, "python3 -m pip install --upgrade --no-warn-script-location pip setuptools wheel", 120_000L) == 0
-                }.getOrDefault(false)
-                verifyGuest(runtime.proot, "python3 --version && pip3 --version", "Python tools could not be verified")
-                val pipVer = runCatching {
-                    runGuest(runtime.proot, "pip3 --version").split(" ").getOrNull(1)
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                // QA Medium: the installed pip version used to be computed
-                // then discarded, so the marker never recorded it. The
-                // "python" version carries pip as "3.12 (pip 25.1)" — the
-                // format Settings parses and installEnvironmentStack
-                // already strips on read.
-                val finalVersion = if (pipVer != null) "$cleanExpected (pip $pipVer)" else cleanExpected
-                if (pipUpgradeOk) {
-                    File(rootfs, ".pocket-python-tools-version").writeText(finalVersion)
-                } else {
-                    onProgress(RuntimeInstallProgress("pip upgrade did not complete; keeping the previous version marker so the update is retried later", 0.70f))
-                }
+                val finalVersion = upgradePipAndRecordVersion(runtime.proot, cleanExpected, 0.70f, onProgress)
                 writeDevStackState(readDevStackState().apply { put(DevStack.PYTHON.name, true) })
                 onProgress(RuntimeInstallProgress("Python tools are ready ($finalVersion)", 1f, event = RuntimeInstallEvent.COMPLETED))
             }
@@ -752,7 +777,8 @@ class RuntimeInstaller(private val context: Context) {
             }
             "core" -> {
                 onProgress(RuntimeInstallProgress("Updating core packages and Node tooling", 0.1f))
-                runSystemMaintenance(runtime.proot, onProgress)
+                runSystemMaintenance(runtime.proot, 0.1f, 0.9f, onProgress)
+                onProgress(RuntimeInstallProgress("Updating npm to the latest release", 0.95f))
                 runCatching {
                     runGuest(runtime.proot, "npm install -g npm@latest || true", 120_000L)
                 }
@@ -1467,22 +1493,7 @@ class RuntimeInstaller(private val context: Context) {
                         installRuntimeOverlay(bundle, "Installing Python runtime", 0.1f, 0.6f, onProgress)
                     }
                 }
-                onProgress(RuntimeInstallProgress("Updating pip, setuptools, and wheel from official PyPI", 0.65f))
-                val pipUpgradeOk = runCatching {
-                    runGuestExitCode(runtime.proot, "python3 -m pip install --upgrade --no-warn-script-location pip setuptools wheel", 120_000L) == 0
-                }.getOrDefault(false)
-                verifyGuest(runtime.proot, "python3 --version && pip3 --version", "Python tools could not be verified")
-                val pipVer = runCatching {
-                    runGuest(runtime.proot, "pip3 --version").split(" ").getOrNull(1)
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                // QA Medium: the installed pip version used to be computed
-                // then discarded. Same "(pip …)" format as install above.
-                val finalVer = if (pipVer != null) "${targetVersion.substringBefore(" ").trim()} (pip $pipVer)" else targetVersion
-                if (pipUpgradeOk) {
-                    File(rootfs, ".pocket-python-tools-version").writeText(finalVer)
-                } else {
-                    onProgress(RuntimeInstallProgress("pip upgrade did not complete; keeping the previous version marker so the update is retried later", 0.65f))
-                }
+                val finalVer = upgradePipAndRecordVersion(runtime.proot, targetVersion.substringBefore(" ").trim(), 0.65f, onProgress)
                 onProgress(RuntimeInstallProgress("Python tools updated ($finalVer)", 1f, event = RuntimeInstallEvent.COMPLETED))
             }
             DevStack.ANDROID -> {
@@ -1494,6 +1505,7 @@ class RuntimeInstaller(private val context: Context) {
                     return
                 }
                 val currentVer = File(rootfs, "root/.pocket-android-tools-version").readTextOrNull()?.trim()
+                    ?.takeIf { it.isNotBlank() }?.let(::normalizeAndroidToolsVersion)
                 val currentClean = currentVer?.substringBefore(" ")?.trim()
                 if (currentClean != targetVersion) {
                     installEnvironmentStack("android", targetVersion, onProgress)
@@ -1940,7 +1952,9 @@ class RuntimeInstaller(private val context: Context) {
             "https://getcomposer.org/download/latest-stable/composer.phar",
             staged,
             checksum,
-        ) { _, _ -> }
+        ) { downloaded, total ->
+            onProgress(RuntimeInstallProgress("Downloading Composer", fraction, downloaded, total.takeIf { it > 0 }))
+        }
         composer.parentFile?.mkdirs()
         if (composer.exists()) composer.delete()
         // cacheDir and filesDir can live on different mounts: copy instead of rename.
@@ -1961,8 +1975,8 @@ class RuntimeInstaller(private val context: Context) {
         val androidHome = File(rootfs, "root/android-sdk")
         val gradleHome = File(rootfs, "opt/gradle")
         val localMaven = File(rootfs, "root/maven/localMvnRepository")
-        val expectedBundleVersion = bundleOverride?.version ?: ANDROID_TOOLS_VERSION
-        if (marker.readTextOrNull() != expectedBundleVersion ||
+        val expectedBundleVersion = bundleOverride?.version ?: ANDROID_BUNDLE.version
+        if (marker.readTextOrNull()?.trim()?.takeIf { it.isNotBlank() }?.let(::normalizeAndroidToolsVersion) != expectedBundleVersion ||
             !hasAndroidToolchain(androidHome, gradleHome, localMaven)) {
             installRuntimeOverlay(
                 bundleOverride ?: ANDROID_BUNDLE,
@@ -1999,8 +2013,21 @@ class RuntimeInstaller(private val context: Context) {
         // the offline APK ships every stack bundle inside its assets, while the
         // online APK fetches each one from the release URL on demand.
         val archive = obtainRuntimeBundle(bundle, preferEmbedded = forceEmbedded || BuildConfig.OFFLINE_RUNTIME_BUNDLES, from, to * 0.8f + from * 0.2f, onProgress)
-        onProgress(RuntimeInstallProgress(message, to * 0.8f + from * 0.2f, indeterminate = true))
-        withTimeout(EXTRACTION_TIMEOUT_MS) { extractZstdTar(archive, rootfs) }
+        val extractStart = to * 0.8f + from * 0.2f
+        onProgress(RuntimeInstallProgress(message, extractStart, indeterminate = true))
+        withTimeout(EXTRACTION_TIMEOUT_MS) {
+            extractZstdTar(archive, rootfs) { consumed, total ->
+                val ratio = if (total > 0L) consumed.toFloat() / total else 0f
+                onProgress(
+                    RuntimeInstallProgress(
+                        "Extracting ${bundle.label} bundle",
+                        extractStart + ratio * (to - extractStart),
+                        consumed,
+                        total.takeIf { it > 0L },
+                    ),
+                )
+            }
+        }
         stripMacosMetadataArtifacts(rootfs)
         if (archive.parentFile == downloads) archive.delete()
         onProgress(RuntimeInstallProgress("${bundle.label} tools installed", to))
@@ -2422,12 +2449,14 @@ class RuntimeInstaller(private val context: Context) {
 
     private suspend fun runSystemMaintenance(
         proot: File,
+        from: Float,
+        to: Float,
         onProgress: suspend (RuntimeInstallProgress) -> Unit,
     ) {
         onProgress(
             RuntimeInstallProgress(
                 message = "Updating the private Ubuntu environment",
-                fraction = 0.69f,
+                fraction = from,
                 indeterminate = true,
             ),
         )
@@ -2437,12 +2466,16 @@ class RuntimeInstaller(private val context: Context) {
         // same flags as the old compound command): a stall in any phase
         // now names its own step instead of hiding behind one headline,
         // and a failed phase stops the later phases exactly as && did.
+        // Each phase reports its own fraction across [from, to], so the
+        // progress bar advances through maintenance instead of sitting on
+        // one value while apt works silently.
         val env = "export DEBIAN_FRONTEND=noninteractive; "
+        val step = (to - from) / 4f
         runGuestCommand(
             proot = proot,
             command = env + "dpkg --configure -a",
             displayCommand = "dpkg --configure -a",
-            fraction = 0.69f,
+            fraction = from + step,
             timeoutMs = 35 * 60 * 1_000L,
             onProgress = onProgress,
             failureMessage = "Ubuntu maintenance could not be completed",
@@ -2451,7 +2484,7 @@ class RuntimeInstaller(private val context: Context) {
             proot = proot,
             command = env + "apt-get -o DPkg::Lock::Timeout=120 -f install -y",
             displayCommand = "apt-get -f install -y",
-            fraction = 0.69f,
+            fraction = from + step * 2f,
             timeoutMs = 35 * 60 * 1_000L,
             onProgress = onProgress,
             failureMessage = "Ubuntu maintenance could not be completed",
@@ -2460,7 +2493,7 @@ class RuntimeInstaller(private val context: Context) {
             proot = proot,
             command = env + "apt-get -o DPkg::Lock::Timeout=120 update",
             displayCommand = "apt-get update",
-            fraction = 0.69f,
+            fraction = from + step * 3f,
             timeoutMs = 35 * 60 * 1_000L,
             onProgress = onProgress,
             failureMessage = "Ubuntu maintenance could not be completed",
@@ -2469,7 +2502,7 @@ class RuntimeInstaller(private val context: Context) {
             proot = proot,
             command = env + "apt-get -o DPkg::Lock::Timeout=120 upgrade -y",
             displayCommand = "apt-get upgrade -y",
-            fraction = 0.69f,
+            fraction = to,
             timeoutMs = 35 * 60 * 1_000L,
             onProgress = onProgress,
             failureMessage = "Ubuntu maintenance could not be completed",
@@ -3219,13 +3252,36 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
         }
     }
 
-    private fun extractZstdTar(archive: File, destination: File) {
+    private suspend fun extractZstdTar(
+        archive: File,
+        destination: File,
+        onExtractProgress: (suspend (consumedBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ) {
         checkArchiveSize(archive)
         checkDiskSpaceForExtraction(destination, archive)
         val budget = RuntimeExtractionBudget()
         val deferredLinks = mutableListOf<Pair<File, File>>()
+        // Count compressed bytes consumed so the caller can report real
+        // extraction progress; the counter is read after each entry and
+        // reported in ~1 MB steps, never per read.
+        val totalBytes = archive.length()
+        var consumedBytes = 0L
+        var lastReportedBytes = 0L
+        val countingInput = object : FilterInputStream(archive.inputStream()) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val count = super.read(b, off, len)
+                if (count > 0) consumedBytes += count
+                return count
+            }
+
+            override fun read(): Int {
+                val value = super.read()
+                if (value >= 0) consumedBytes += 1
+                return value
+            }
+        }
         TarArchiveInputStream(
-            ZstdCompressorInputStream(BufferedInputStream(archive.inputStream())),
+            ZstdCompressorInputStream(BufferedInputStream(countingInput)),
         ).use { tar ->
             var entry: TarArchiveEntry? = tar.nextEntry
             while (entry != null) {
@@ -3256,6 +3312,12 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
                             runCatching { Os.chmod(target.absolutePath, entry.mode and 0b111111111) }
                         }
                     }
+                }
+                if (onExtractProgress != null &&
+                    (consumedBytes - lastReportedBytes >= 1_048_576L || consumedBytes >= totalBytes)
+                ) {
+                    lastReportedBytes = consumedBytes
+                    onExtractProgress(consumedBytes, totalBytes)
                 }
                 entry = tar.nextEntry
             }
@@ -3953,16 +4015,8 @@ main().catch((err) => {
         private const val CORE_TOOLS_VERSION = "core-bundle-2026.09.5"
         private const val LEGACY_CORE_TOOLS_VERSION = "core-bundle-2026.09.4"
         private const val SYSTEM_UPGRADE_VERSION = "ubuntu-maintenance-v1"
-        private const val ANDROID_TOOLS_VERSION = "sdk36-build-tools35-gradle8.14.3-maven-2026.09"
         private const val ENV_PYTHON_VERSION = "2026.09.2"
         private const val ENV_ANDROID_VERSION = "2026.09.1"
-        private const val ANDROID_ASSET_BASE = "https://appdevforall.org/dev-assets/debug"
-        private const val ANDROID_SDK_URL = "$ANDROID_ASSET_BASE/android-sdk-arm64-v8a.zip"
-        private const val ANDROID_SDK_SHA256 = "bfe5bc940a7ede14735817a40962256666ce4152b9f3135f34a4ab9bccb87c3f"
-        private const val ANDROID_GRADLE_URL = "$ANDROID_ASSET_BASE/gradle-8.14.3-bin.zip"
-        private const val ANDROID_GRADLE_SHA256 = "8e228b640319a7c739c0a93d002facdeb08e8f3ba394d57d74ee355a5e93072c"
-        private const val ANDROID_MAVEN_URL = "$ANDROID_ASSET_BASE/localMvnRepository.zip"
-        private const val ANDROID_MAVEN_SHA256 = "3ba89892b43377d60743568d1b9004f172c2eab75dac059064f82dec497819f9"
         private const val ANDROID_AAPT2_PROPERTY = "android.aapt2FromMavenOverride"
         private const val ANDROID_AAPT2_GUEST_PATH = "/root/android-sdk/build-tools/35.0.0/aapt2"
         private const val ANDROID_AAPT2_HOST_PATH = "root/android-sdk/build-tools/35.0.0/aapt2"
