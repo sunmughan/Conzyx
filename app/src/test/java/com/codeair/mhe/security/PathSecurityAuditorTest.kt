@@ -199,4 +199,41 @@ class PathSecurityAuditorTest {
         assertTrue("expected Rejected but was $result",
             result is PathSecurityAuditor.PathAuditResult.Rejected)
     }
+
+    @Test
+    fun `ota update apk inside the app updates dir is allowed`() {
+        // Regression test: the 3.5.24 OTA install was denied with
+        // ABSOLUTE_ESCAPE for this exact path because the install was
+        // audited against a null root.
+        val updatesRoot = File("/data/user/0/com.codeair.mhe/files/updates")
+        val result = auditor.audit(
+            "/data/user/0/com.codeair.mhe/files/updates/mobile-harness-online.apk",
+            updatesRoot
+        )
+        assertTrue("expected Safe but was $result",
+            result is PathSecurityAuditor.PathAuditResult.Safe)
+    }
+
+    @Test
+    fun `apk outside the app updates dir is rejected`() {
+        val updatesRoot = File("/data/user/0/com.codeair.mhe/files/updates")
+        val result = auditor.audit("/sdcard/Download/evil.apk", updatesRoot)
+        assertTrue("expected Rejected but was $result",
+            result is PathSecurityAuditor.PathAuditResult.Rejected)
+        val rejected = result as PathSecurityAuditor.PathAuditResult.Rejected
+        assertEquals(PathSecurityAuditor.RejectionKind.ABSOLUTE_ESCAPE, rejected.kind)
+    }
+
+    @Test
+    fun `apk escaping the app updates dir to a sibling is rejected`() {
+        val updatesRoot = File("/data/user/0/com.codeair.mhe/files/updates")
+        val result = auditor.audit(
+            "/data/user/0/com.codeair.mhe/files/updates/../evil.apk",
+            updatesRoot
+        )
+        assertTrue("expected Rejected but was $result",
+            result is PathSecurityAuditor.PathAuditResult.Rejected)
+        val rejected = result as PathSecurityAuditor.PathAuditResult.Rejected
+        assertEquals(PathSecurityAuditor.RejectionKind.ABSOLUTE_ESCAPE, rejected.kind)
+    }
 }

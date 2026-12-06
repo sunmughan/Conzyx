@@ -460,13 +460,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // choke point for Claude Code's per-tool approvals and the
     // session-start gates. Guest tool paths are rooted at /workspace/<slug>,
     // so per-project containment resolves the guest root from the project
-    // id; a missing root fails closed inside the path auditor.
+    // id; a missing root fails closed inside the path auditor. APK installs
+    // carry no project, so the app-private updates dir is their allowed
+    // root: the OTA updater downloads the update APK there.
     val safetyGateway = com.codeair.mhe.security.SafetyGateway(
         policyEngine = permissionPolicyEngine,
         workspaceRoot = null,
         workspaceRootResolver = { slug ->
             slug?.takeIf { it.isNotBlank() }?.let { File("/workspace/$it") }
         },
+        apkInstallRoot = File(application.filesDir, "updates"),
         mcpPermissionManager = mcpPermissionManager,
         mcpServerResolver = { serverId -> mcpRegistry.getServer(serverId) },
     )

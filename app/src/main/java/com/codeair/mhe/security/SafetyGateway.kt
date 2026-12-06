@@ -31,7 +31,11 @@ class SafetyGateway(
     private val workspaceRootResolver: ((projectId: String?) -> File?)? = null,
     private val mcpPermissionManager: McpPermissionManager? = null,
     private val mcpServerResolver: ((serverId: String) -> McpServerInfo?)? = null,
-    private val auditLogger: SecurityAuditLogger = policyEngine.auditLogger
+    private val auditLogger: SecurityAuditLogger = policyEngine.auditLogger,
+    // Allowed root for APK installs when no workspace root resolves.
+    // Installs carry no project: the OTA updater downloads into the
+    // app-private updates dir, so that dir is the install root.
+    private val apkInstallRoot: File? = null
 ) {
 
     data class SafetyDecision(
@@ -57,6 +61,15 @@ class SafetyGateway(
 
         // 2. Path audit for file-bearing operations: hard deny on escape.
         val effectiveRoot = workspaceRootResolver?.invoke(projectId) ?: workspaceRoot
+        // An APK install has no project, so no workspace root ever resolves
+        // for it: without the updates-dir fallback every absolute install
+        // path failed closed here (OTA update 3.5.24). A missing updates
+        // root still fails closed; traversal and symlink checks still apply.
+        val auditRoot = if (operation is SafetyOperation.ApkInstall && effectiveRoot == null) {
+            apkInstallRoot
+        } else {
+            effectiveRoot
+        }
         val pathToAudit: String? = when (operation) {
             is SafetyOperation.FileOp -> operation.path
             is SafetyOperation.ApkInstall -> operation.apkPath
@@ -65,7 +78,7 @@ class SafetyGateway(
             else -> null
         }
         if (pathToAudit != null) {
-            when (val pathResult = pathAuditor.audit(pathToAudit, effectiveRoot)) {
+            when (val pathResult = pathAuditor.audit(pathToAudit, auditRoot)) {
                 is PathSecurityAuditor.PathAuditResult.Rejected -> {
                     val reason = "Path rejected (${pathResult.kind}): ${pathResult.reason}"
                     audit(operation, categoryOf(operation), AuditDecision.BLOCKED_DANGEROUS, reason, sessionId, projectId)

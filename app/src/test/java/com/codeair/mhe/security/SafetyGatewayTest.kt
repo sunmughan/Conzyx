@@ -113,6 +113,70 @@ class SafetyGatewayTest {
     }
 
     @Test
+    fun `ota update apk passes the path audit against the updates root`() {
+        // Regression test: the 3.5.24 OTA install was denied with
+        // ABSOLUTE_ESCAPE because installs carry no project, so no
+        // workspace root resolved. The verdict here is PROMPT, not
+        // ALLOW: the path audit passes and the INSTALL_APK baseline
+        // still requires user consent.
+        val updatesDir = tempFolder.newFolder("updates")
+        val updateGateway = SafetyGateway(
+            policyEngine = policyEngine,
+            workspaceRoot = null,
+            workspaceRootResolver = { null },
+            apkInstallRoot = updatesDir
+        )
+        val apk = File(updatesDir, "mobile-harness-online.apk").absolutePath
+        val decision = updateGateway.authorize(SafetyOperation.ApkInstall(apk))
+        assertEquals(SafetyVerdict.PROMPT, decision.verdict)
+    }
+
+    @Test
+    fun `ota update apk is allowed end to end once install consent is granted`() {
+        val updatesDir = tempFolder.newFolder("updates-allowed")
+        policyEngine.grantPermission(PermissionCategory.INSTALL_APK, PermissionLevel.ALWAYS)
+        val updateGateway = SafetyGateway(
+            policyEngine = policyEngine,
+            workspaceRoot = null,
+            workspaceRootResolver = { null },
+            apkInstallRoot = updatesDir
+        )
+        val apk = File(updatesDir, "mobile-harness-online.apk").absolutePath
+        val decision = updateGateway.authorize(SafetyOperation.ApkInstall(apk))
+        assertEquals(SafetyVerdict.ALLOW, decision.verdict)
+    }
+
+    @Test
+    fun `apk outside the updates root is still denied`() {
+        val updatesDir = tempFolder.newFolder("updates-deny")
+        val updateGateway = SafetyGateway(
+            policyEngine = policyEngine,
+            workspaceRoot = null,
+            workspaceRootResolver = { null },
+            apkInstallRoot = updatesDir
+        )
+        val decision = updateGateway.authorize(
+            SafetyOperation.ApkInstall("/sdcard/Download/evil.apk")
+        )
+        assertEquals(SafetyVerdict.DENY, decision.verdict)
+        assertTrue(decision.reason.contains("ABSOLUTE_ESCAPE"))
+    }
+
+    @Test
+    fun `apk install without an updates root still fails closed`() {
+        val updateGateway = SafetyGateway(
+            policyEngine = policyEngine,
+            workspaceRoot = null,
+            workspaceRootResolver = { null }
+        )
+        val decision = updateGateway.authorize(
+            SafetyOperation.ApkInstall("/data/user/0/com.codeair.mhe/files/updates/mobile-harness-online.apk")
+        )
+        assertEquals(SafetyVerdict.DENY, decision.verdict)
+        assertTrue(decision.reason.contains("ABSOLUTE_ESCAPE"))
+    }
+
+    @Test
     fun `critical shell command is denied`() {
         val decision = gateway.authorize(SafetyOperation.ShellExec("rm -rf /", "project"))
         assertEquals(SafetyVerdict.DENY, decision.verdict)
