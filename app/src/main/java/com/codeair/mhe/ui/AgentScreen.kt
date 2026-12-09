@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -121,7 +122,8 @@ import com.codeair.mhe.network.ConnectionValidation
 import com.codeair.mhe.network.DiscoveredModel
 import com.codeair.mhe.network.ModelDiscoveryResult
 import com.codeair.mhe.runtime.AntigravityAuthStatus
-import com.codeair.mhe.ui.theme.PocketBlue
+import com.codeair.mhe.session.AgentSessionStatus
+import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
 
@@ -153,6 +155,36 @@ internal fun formatAntigravityModelTier(id: String): String = when {
     id.contains("claude") -> "Anthropic"
     id.contains("gpt") -> "Open Source"
     else -> ""
+}
+
+/** Run-button states from artifact 04: Idle / Installing / Running / Needs input / Done. Pure derivation from real state only — installing wins, then a pending tool approval (the agent waits for the user in chat), then a live run, then a finished run. */
+internal enum class AgentRunButtonState { IDLE, INSTALLING, RUNNING, NEEDS_INPUT, DONE }
+
+internal fun agentRunButtonState(
+    installing: Boolean,
+    running: Boolean,
+    needsInput: Boolean,
+    lastRunFinished: Boolean,
+): AgentRunButtonState = when {
+    installing -> AgentRunButtonState.INSTALLING
+    needsInput -> AgentRunButtonState.NEEDS_INPUT
+    running -> AgentRunButtonState.RUNNING
+    lastRunFinished -> AgentRunButtonState.DONE
+    else -> AgentRunButtonState.IDLE
+}
+
+/** Elapsed time as "33s" / "1m 08s". Pure; `nowMillis` is injected so the value stays testable. */
+internal fun formatRunElapsed(startedAtMillis: Long, nowMillis: Long): String {
+    val seconds = ((nowMillis - startedAtMillis) / 1000).coerceAtLeast(0)
+    return if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${"%02d".format(seconds % 60)}s"
+}
+
+/** Session-history status as the artifact's run labels. */
+internal fun sessionRunLabel(status: AgentSessionStatus): String = when (status) {
+    AgentSessionStatus.RUNNING -> "Running"
+    AgentSessionStatus.COMPLETED -> "Done"
+    AgentSessionStatus.FAILED -> "Failed"
+    AgentSessionStatus.INTERRUPTED -> "Stopped"
 }
 
 /**
@@ -337,11 +369,11 @@ fun AgentScreen(
             antigravityTesting -> Triple(PocketOrange, "Testing…", PocketOrange.copy(alpha = 0.13f))
             state.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN || antigravityHelloFailed ->
                 Triple(MaterialTheme.colorScheme.error, "Attention", MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
-            else -> Triple(Color(0xFF58C9A3), "Online", Color(0xFF58C9A3).copy(alpha = 0.13f))
+            else -> Triple(MaterialTheme.colorScheme.onSurface, "Online", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f))
         }
     } else {
         when (state.apiPingStatus) {
-            ApiPingStatus.OK -> Triple(Color(0xFF58C9A3), "Online", Color(0xFF58C9A3).copy(alpha = 0.13f))
+            ApiPingStatus.OK -> Triple(MaterialTheme.colorScheme.onSurface, "Online", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f))
             ApiPingStatus.FAILED -> Triple(MaterialTheme.colorScheme.error, "Attention", MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
             ApiPingStatus.PINGING -> Triple(PocketOrange, "Testing…", PocketOrange.copy(alpha = 0.13f))
             ApiPingStatus.IDLE -> Triple(MaterialTheme.colorScheme.onSurfaceVariant, "Not tested", MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
@@ -405,7 +437,7 @@ fun AgentScreen(
                                 color = if (isSelected) PocketOrange.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isSelected) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    if (isSelected) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -613,7 +645,7 @@ fun AgentScreen(
                         ) {
                             Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Discover Models from API")
+                            Text("Discover Models from API", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
 
                         val recommended = remember(selectedKind) { defaultModelsForProvider(selectedKind) }
@@ -632,7 +664,7 @@ fun AgentScreen(
                                     color = if (isSelected) PocketOrange.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isSelected) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        if (isSelected) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -707,7 +739,7 @@ fun AgentScreen(
                                 color = if (isSelected) PocketOrange.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isSelected) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    if (isSelected) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -844,7 +876,7 @@ fun AgentScreen(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         // Square icon tabs, equal spacing: one 56.dp square
@@ -873,8 +905,12 @@ fun AgentScreen(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) Color.White else Color.Transparent,
-                                    border = if (isHeroTab && !isSelected) BorderStroke(1.dp, PocketOrange.copy(alpha = 0.6f)) else null,
+                                    // Dark tile, not white: the brand icons are
+                                    // all bright, so they stay readable on the
+                                    // near-black card, and the tile matches it.
+                                    color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    else if (isHeroTab && !isSelected) BorderStroke(1.dp, PocketOrange.copy(alpha = 0.6f)) else null,
                                     modifier = Modifier
                                         .size(56.dp)
                                         .alpha(if (state.agentInstalling == null) 1f else 0.4f)
@@ -895,14 +931,14 @@ fun AgentScreen(
                                             )
                                         } else {
                                             // Custom keeps its word, first in tab order.
-                                            // The hero word is orange; on the white
+                                            // The hero word is orange; on the dark
                                             // selected tile it stays readable in
                                             // either theme.
                                             Text(
                                                 "Your API",
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                 fontSize = 11.sp,
-                                                color = if (isHeroTab) PocketOrange else if (isSelected) Color(0xFF111111) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (isHeroTab) PocketOrange else if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                             )
                                         }
@@ -929,7 +965,7 @@ fun AgentScreen(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(Modifier.padding(12.dp)) {
@@ -978,7 +1014,7 @@ fun AgentScreen(
                                 Spacer(Modifier.height(4.dp))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(onClick = onCancelAgentInstall) {
-                                        Text("Cancel install", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                                        Text("Cancel install", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, maxLines = 1)
                                     }
                                 }
                             }
@@ -988,7 +1024,7 @@ fun AgentScreen(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(Modifier.padding(16.dp)) {
@@ -1008,10 +1044,14 @@ fun AgentScreen(
                                 Button(
                                     onClick = { onInstallAgent(viewedAgent) },
                                     enabled = state.agentInstalling == null,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PocketGreen,
+                                        contentColor = Color(0xFF0D0D0D),
+                                    ),
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
                                 ) {
-                                    Text("Install ${viewedAgent.title}", fontWeight = FontWeight.Bold)
+                                    Text("Install ${viewedAgent.title}", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1019,17 +1059,146 @@ fun AgentScreen(
                         // Run: offered only for an installed agent (the
                         // install card above covers the rest). The callback
                         // selects the agent and opens chat; this screen
-                        // never navigates itself.
+                        // never navigates itself. States are Idle /
+                        // Installing / Running / Needs input / Done, each
+                        // visibly distinct; only Idle and Done fire.
                         Spacer(Modifier.height(8.dp))
-                        Button(
-                            onClick = { onRunAgent(viewedAgent) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Text("Run ${viewedAgent.title}", fontWeight = FontWeight.Bold)
+                        val runState = agentRunButtonState(
+                            installing = state.agentInstalling == viewedAgent,
+                            running = state.isRunning && viewedAgent == state.agentKind,
+                            needsInput = state.pendingApproval != null && state.isRunning &&
+                                viewedAgent == state.agentKind,
+                            lastRunFinished = state.taskFinishedAtMillis != null && !state.isRunning &&
+                                viewedAgent == state.agentKind,
+                        )
+                        when (runState) {
+                            AgentRunButtonState.IDLE, AgentRunButtonState.DONE -> Button(
+                                onClick = { onRunAgent(viewedAgent) },
+                                enabled = state.agentInstalling == null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PocketGreen,
+                                    contentColor = Color(0xFF0D0D0D),
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                if (runState == AgentRunButtonState.DONE) {
+                                    Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(
+                                    if (runState == AgentRunButtonState.DONE) "Run again"
+                                    else "Run ${viewedAgent.title}",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            AgentRunButtonState.INSTALLING -> OutlinedButton(
+                                onClick = {},
+                                enabled = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.8.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Installing…", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            AgentRunButtonState.RUNNING -> OutlinedButton(
+                                onClick = {},
+                                enabled = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.8.dp, color = PocketOrange)
+                                Spacer(Modifier.width(8.dp))
+                                val elapsed = state.taskStartedAtMillis?.let {
+                                    formatRunElapsed(it, System.currentTimeMillis())
+                                }
+                                Text(
+                                    if (elapsed != null) "Working… $elapsed" else "Working…",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            AgentRunButtonState.NEEDS_INPUT -> OutlinedButton(
+                                onClick = {},
+                                enabled = false,
+                                border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.7f)),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text(
+                                    "Needs input",
+                                    color = PocketOrange,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (runState == AgentRunButtonState.NEEDS_INPUT) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "The agent is waiting for your answer in the project chat.",
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
+            }
+
+            // ── 1b. Agents list (artifact 04): one row per real agent
+            // with a Ready / Idle badge and a per-agent Run / Install
+            // button. The tabs above stay the selector.
+            item {
+                AgentListSection(
+                    state = state,
+                    agents = orderedAgents,
+                    onView = { agent ->
+                        viewedAgent = agent
+                        val installed = agent == AgentKind.CUSTOM ||
+                            agent == state.agentKind || state.installedAgentVersions.containsKey(agent)
+                        if (installed) onSelectAgent(agent)
+                    },
+                    onRunAgent = onRunAgent,
+                    onInstallAgent = onInstallAgent,
+                )
+            }
+
+            // ── 1c. Agent detail (artifact 04): the viewed agent's
+            // description, model, installed version and real recent runs.
+            item {
+                AgentDetailSection(
+                    state = state,
+                    viewedAgent = viewedAgent,
+                    modelText = when {
+                        viewedAgent == AgentKind.ANTIGRAVITY ->
+                            formatAntigravityModelName(state.antigravityModel.ifBlank { "Select model" })
+                        viewedAgent == AgentKind.CUSTOM -> "Your API"
+                        viewedAgent == state.agentKind -> model.ifBlank { selectedKind.title }
+                        else -> "Select as active to configure"
+                    },
+                )
+            }
+
+            // ── 1d. Agent run (artifact 04): live steps for the real
+            // current run, or its finished state. No stop button: this
+            // screen has no stop callback; stopping lives in chat.
+            item {
+                AgentRunSection(state = state, onRunAgent = onRunAgent)
+            }
+
+            // ── 1e. Team execution / status (artifact 04): per-agent
+            // live status from real state. No team run exists, so no
+            // team progress is simulated; the section says so.
+            item {
+                TeamStatusSection(state = state, agents = orderedAgents)
             }
 
             // ── 2. Primary Configuration Card (Antigravity OR Custom OR Provider) ──
@@ -1080,7 +1249,7 @@ fun AgentScreen(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(Modifier.padding(16.dp)) {
@@ -1099,6 +1268,10 @@ fun AgentScreen(
                                 Spacer(Modifier.height(12.dp))
                                 Button(
                                     onClick = { onSelectAgent(viewedAgent) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PocketGreen,
+                                        contentColor = Color(0xFF0D0D0D),
+                                    ),
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
                                 ) {
@@ -1289,6 +1462,497 @@ fun AgentScreen(
 }
 
 /**
+ * Artifact 04 Agents list: one row per real agent with a Ready / Idle
+ * badge and a per-agent Run (or Install) button. Rows select the agent;
+ * the Run button fires the same onRunAgent callback as the main CTA.
+ */
+@Composable
+private fun AgentListSection(
+    state: AppUiState,
+    agents: List<AgentKind>,
+    onView: (AgentKind) -> Unit,
+    onRunAgent: (AgentKind) -> Unit,
+    onInstallAgent: (AgentKind) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Agents", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                Text(
+                    "${agents.count { it == AgentKind.CUSTOM || it == state.agentKind || state.installedAgentVersions.containsKey(it) }} installed",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            agents.forEach { agent ->
+                val installed = agent == AgentKind.CUSTOM || agent == state.agentKind ||
+                    state.installedAgentVersions.containsKey(agent)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onView(agent) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AgentLetterTile(agent)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                agent.title,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            AgentStatusBadge(agent, state)
+                        }
+                        Text(
+                            agent.subtitle,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { if (installed) onRunAgent(agent) else onInstallAgent(agent) },
+                        enabled = state.agentInstalling == null,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            if (installed) "Run" else "Install",
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Artifact Agent detail for the viewed agent: description, model,
+ * installed version and recent runs from the real session history.
+ * No per-agent tool list exists in state, so none is claimed.
+ */
+@Composable
+private fun AgentDetailSection(state: AppUiState, viewedAgent: AgentKind, modelText: String) {
+    val version = state.installedAgentVersions[viewedAgent]
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AgentLetterTile(viewedAgent)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        viewedAgent.title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        viewedAgent.subtitle,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                AgentStatusBadge(viewedAgent, state)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            AgentDetailRow("Model", modelText)
+            AgentDetailRow(
+                "Installed version",
+                version?.let { "v$it" }
+                    ?: if (viewedAgent == AgentKind.CUSTOM) "Built in" else "Not installed",
+            )
+            Text("Recent runs", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            if (state.sessionHistory.isEmpty()) {
+                Text(
+                    "No runs yet — run an agent to see its runs here.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                state.sessionHistory.take(3).forEach { session ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                session.initialPrompt.ifBlank { session.projectTitle },
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${session.projectTitle} · ${formatRunElapsed(session.startedAt, session.updatedAt)}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            sessionRunLabel(session.status),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (session.status == AgentSessionStatus.RUNNING) PocketOrange
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentDetailRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+        )
+        Text(
+            value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Artifact Agent run: live steps from state.liveProcess, the real
+ * current task, and elapsed time. There is no stop callback on this
+ * screen, so stopping happens in the project chat.
+ */
+@Composable
+private fun AgentRunSection(state: AppUiState, onRunAgent: (AgentKind) -> Unit) {
+    val running = state.isRunning
+    val done = state.taskFinishedAtMillis != null && !running
+    val steps = state.liveProcess
+    val doneSteps = steps.count { it.isComplete }
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Agent run", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                Text(
+                    when {
+                        running -> "Running"
+                        done -> "Done"
+                        else -> "Idle"
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (running) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            when {
+                running -> {
+                    state.currentTaskRequest?.let {
+                        Text(
+                            it,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val elapsed = state.taskStartedAtMillis?.let {
+                        formatRunElapsed(it, System.currentTimeMillis())
+                    }
+                    Text(
+                        buildString {
+                            if (steps.isNotEmpty()) {
+                                append("Step ${minOf(doneSteps + 1, steps.size)} of ${steps.size}")
+                            }
+                            if (elapsed != null) {
+                                if (isNotEmpty()) append(" · ")
+                                append("Working for $elapsed")
+                            }
+                        }.ifBlank { "Starting…" },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PocketOrange,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (steps.isEmpty()) {
+                        Text(
+                            "Starting…",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        steps.forEach { step -> AgentRunStepRow(step) }
+                    }
+                }
+                done -> {
+                    state.currentTaskRequest?.let {
+                        Text(
+                            it,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        "Last run finished.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    steps.forEach { step -> AgentRunStepRow(step) }
+                    Button(
+                        onClick = { onRunAgent(state.agentKind) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PocketGreen,
+                            contentColor = Color(0xFF0D0D0D),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Run again",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                else -> Text(
+                    "No run yet — run an agent to see its live steps here.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentRunStepRow(step: com.codeair.mhe.model.ActivityItem) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (step.isComplete) {
+            Icon(
+                Icons.Default.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            CircularProgressIndicator(
+                Modifier.size(13.dp),
+                strokeWidth = 1.6.dp,
+                color = PocketOrange,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                step.title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (step.detail.isNotBlank()) {
+                Text(
+                    step.detail,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Artifact Team execution / Team status, from real state only. Conzyx
+ * runs one agent at a time: there is no team run, queue, or shared
+ * team progress in state, so this lists each installed agent's live
+ * status and the real recent activity instead of simulating a team.
+ */
+@Composable
+private fun TeamStatusSection(state: AppUiState, agents: List<AgentKind>) {
+    val installed = agents.filter {
+        it == AgentKind.CUSTOM || it == state.agentKind || state.installedAgentVersions.containsKey(it)
+    }
+    val steps = state.liveProcess
+    val progress = if (steps.isNotEmpty()) {
+        steps.count { it.isComplete }.toFloat() / steps.size
+    } else 0f
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Team status", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                Text(
+                    "${installed.size} installed · ${if (state.isRunning) "1 running" else "none running"}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            agents.forEach { agent ->
+                val isActive = agent == state.agentKind
+                val isInstalled = agent == AgentKind.CUSTOM || isActive ||
+                    state.installedAgentVersions.containsKey(agent)
+                val status = when {
+                    isActive && state.isRunning -> "Running"
+                    isActive -> "Ready"
+                    isInstalled -> "Idle"
+                    else -> "Not installed"
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AgentLetterTile(agent)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            agent.title,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            status,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (status == "Running") PocketOrange
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    if (isActive && state.isRunning && steps.isNotEmpty()) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            Text("Recent activity", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            if (state.activity.isEmpty()) {
+                Text(
+                    "No activity yet.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                state.activity.takeLast(3).reversed().forEach { item ->
+                    Text(
+                        item.title,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                "Team runs aren't available yet — Conzyx runs one agent at a time.",
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Ready / Idle / Not installed badge for one agent, from real install state only. */
+@Composable
+private fun AgentStatusBadge(agent: AgentKind, state: AppUiState) {
+    val installed = agent == AgentKind.CUSTOM || agent == state.agentKind ||
+        state.installedAgentVersions.containsKey(agent)
+    val (label, ready) = when {
+        agent == state.agentKind -> "Ready" to true
+        installed -> "Idle" to false
+        else -> "Not installed" to false
+    }
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (ready) PocketOrange.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            1.dp,
+            if (ready) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Text(
+            label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (ready) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+/** Letter tile in the artifact's list style (B / R / T / D / M). */
+@Composable
+private fun AgentLetterTile(agent: AgentKind) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            agent.title.first().toString(),
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+/**
  * Modern Antigravity Configuration Bento Card.
  */
 @Composable
@@ -1320,7 +1984,7 @@ private fun AgentAntigravityCard(
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1337,7 +2001,7 @@ private fun AgentAntigravityCard(
                 onSetModel = onSetGeminiApiModel,
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
             Text("Google account", fontSize = 20.sp, fontWeight = FontWeight.Bold)
 
@@ -1360,7 +2024,7 @@ private fun AgentAntigravityCard(
                             border = BorderStroke(
                                 1.dp,
                                 if (account.isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -1380,7 +2044,7 @@ private fun AgentAntigravityCard(
                                         modifier = Modifier
                                             .size(28.dp)
                                             .background(
-                                                if (account.isActive) Color(0xFF34A853).copy(alpha = 0.15f)
+                                                if (account.isActive) PocketOrange.copy(alpha = 0.15f)
                                                 else MaterialTheme.colorScheme.surfaceVariant,
                                                 CircleShape,
                                             ),
@@ -1390,7 +2054,7 @@ private fun AgentAntigravityCard(
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = "Active account",
-                                                tint = Color(0xFF34A853),
+                                                tint = PocketOrange,
                                                 modifier = Modifier.size(16.dp),
                                             )
                                         } else {
@@ -1459,7 +2123,7 @@ private fun AgentAntigravityCard(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -1492,11 +2156,11 @@ private fun AgentAntigravityCard(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .background(Color(0xFF34A853).copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-                            .border(1.dp, Color(0xFF34A853).copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
+                            .background(PocketOrange.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                            .border(1.dp, PocketOrange.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("G", color = Color(0xFF34A853), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("G", color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -1513,7 +2177,7 @@ private fun AgentAntigravityCard(
                         Text(
                             if (auth.status == AntigravityAuthStatus.SIGNED_IN) "Connected with Google" else "Required for Antigravity",
                             fontSize = 11.sp,
-                            color = if (auth.status == AntigravityAuthStatus.SIGNED_IN) Color(0xFF2E9D72) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (auth.status == AntigravityAuthStatus.SIGNED_IN) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
@@ -1542,7 +2206,7 @@ private fun AgentAntigravityCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Copy Google Sign-in URL")
+                            Text("Copy Google Sign-in URL", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     OutlinedTextField(
@@ -1571,9 +2235,9 @@ private fun AgentAntigravityCard(
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Signing in…")
+                            Text("Signing in…", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         } else {
-                            Text("Complete Sign-in")
+                            Text("Complete Sign-in", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1583,7 +2247,7 @@ private fun AgentAntigravityCard(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(if (auth.status == AntigravityAuthStatus.ERROR) "Reconnect with Google" else "Sign in with Google")
+                        Text(if (auth.status == AntigravityAuthStatus.ERROR) "Reconnect with Google" else "Sign in with Google", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 AntigravityAuthStatus.SIGNED_IN -> {
@@ -1605,14 +2269,14 @@ private fun AgentAntigravityCard(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Sign out all", fontSize = 12.sp)
+                            Text("Sign out all", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
 
             if (auth.status == AntigravityAuthStatus.SIGNED_IN) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
                 // Active Intelligence Model Tile
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -1649,7 +2313,7 @@ private fun AgentAntigravityCard(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenModelSheet() },
@@ -1702,7 +2366,7 @@ private fun AgentAntigravityCard(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
                 // Reasoning Depth (Effort) Segmented Capsule
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -1734,7 +2398,7 @@ private fun AgentAntigravityCard(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -1758,7 +2422,7 @@ private fun AgentAntigravityCard(
                                             effort.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() },
                                             fontSize = 12.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -1787,6 +2451,9 @@ private fun AgentAntigravityCard(
                         if (state.apiPingStatus == ApiPingStatus.PINGING) "Testing connection…" else "Test connection",
                         color = PocketOrange,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -1795,7 +2462,7 @@ private fun AgentAntigravityCard(
                         Icon(
                             if (state.apiPingStatus == ApiPingStatus.FAILED) Icons.Default.Warning else Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = if (state.apiPingStatus == ApiPingStatus.FAILED) MaterialTheme.colorScheme.error else Color(0xFF2E9D72),
+                            tint = if (state.apiPingStatus == ApiPingStatus.FAILED) MaterialTheme.colorScheme.error else PocketOrange,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(7.dp))
@@ -1839,7 +2506,7 @@ private fun GeminiApiModeSection(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1902,7 +2569,7 @@ private fun GeminiApiModeSection(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("Save", fontSize = 12.sp)
+                        Text("Save", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (keySaved) {
@@ -1910,7 +2577,7 @@ private fun GeminiApiModeSection(
                         Icon(
                             Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF2E9D72),
+                            tint = PocketOrange,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(7.dp))
@@ -1924,7 +2591,7 @@ private fun GeminiApiModeSection(
                             onClick = onClearKey,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         ) {
-                            Text("Remove", fontSize = 11.sp)
+                            Text("Remove", fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 } else {
@@ -2022,7 +2689,7 @@ private fun AgentProviderCard(
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -2068,7 +2735,7 @@ private fun AgentProviderCard(
                                     AgentSelectionDot(selectedKind == kind)
                                 }
                                 if (index != visibleKinds.lastIndex) {
-                                    HorizontalDivider(Modifier.padding(start = 13.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                    HorizontalDivider(Modifier.padding(start = 13.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                                 }
                             }
                         }
@@ -2078,7 +2745,7 @@ private fun AgentProviderCard(
             }
 
             if (selectedKind != ProviderKind.CLAUDE) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
                 PremiumSummaryRow(
                     icon = Icons.Default.Info,
@@ -2173,7 +2840,7 @@ private fun AgentProviderCard(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2218,7 +2885,7 @@ private fun AgentProviderCard(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
             PremiumSummaryRow(
                 icon = Icons.Default.Key,
@@ -2244,7 +2911,7 @@ private fun AgentProviderCard(
                         fontSize = 10.sp,
                         lineHeight = 14.sp,
                         color = when (keyStatus.successful) {
-                            true -> Color(0xFF2E9D72)
+                            true -> PocketOrange
                             false -> MaterialTheme.colorScheme.error
                             null -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -2297,7 +2964,7 @@ private fun AgentProviderCard(
                                 keyStatus?.let {
                                     Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (it.successful == null) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp)
-                                        else Icon(if (it.successful) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = if (it.successful) Color(0xFF2E9D72) else MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                        else Icon(if (it.successful) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = if (it.successful) PocketOrange else MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                                         Spacer(Modifier.width(7.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(it.message, fontSize = 10.sp, lineHeight = 14.sp, color = if (it.successful == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2342,7 +3009,7 @@ private fun AgentProviderCard(
                                 enabled = newKeyName.isNotBlank() && newApiKey.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
-                            ) { Text(if (selectedKind == ProviderKind.CLAUDE) "Save token" else "Save API key") }
+                            ) { Text(if (selectedKind == ProviderKind.CLAUDE) "Save token" else "Save API key", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                         }
                     }
                 }
@@ -2373,6 +3040,9 @@ private fun AgentProviderCard(
                     },
                     color = PocketOrange,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -2407,7 +3077,7 @@ private fun PremiumSummaryRow(
                 fontSize = 11.sp,
                 color = when {
                     error -> MaterialTheme.colorScheme.error
-                    positive -> Color(0xFF2E9D72)
+                    positive -> PocketOrange
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 // Medium: the subtitle stayed capped at 2 lines even when
@@ -2515,7 +3185,7 @@ private fun AgentCodexCard(
                 Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(if (savedTick) "Saved" else "Save Codex API", fontWeight = FontWeight.Bold)
+            Text(if (savedTick) "Saved" else "Save Codex API", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
         saveError?.let {
             Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
@@ -2671,7 +3341,7 @@ private fun AgentCustomCard(
                 Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(if (savedTick) "Saved" else "Save Custom API", fontWeight = FontWeight.Bold)
+            Text(if (savedTick) "Saved" else "Save Custom API", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
         saveError?.let {
             Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
@@ -2780,7 +3450,7 @@ private fun AgentUpdateBlock(
                         LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = { onCancelUpdate(agent) }) {
-                                Text("Cancel update", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                                Text("Cancel update", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, maxLines = 1)
                             }
                         }
                     } else {
@@ -2790,7 +3460,7 @@ private fun AgentUpdateBlock(
                             enabled = state.agentUpdating == null && state.agentInstalling == null,
                             shape = RoundedCornerShape(10.dp),
                         ) {
-                            Text("Update ${agent.title}", fontSize = 12.sp)
+                            Text("Update ${agent.title}", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
