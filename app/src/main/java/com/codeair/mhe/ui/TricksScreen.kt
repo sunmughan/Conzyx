@@ -197,7 +197,7 @@ class TricksStore(private val context: Context) {
     }
 }
 
-private fun currentStreak(runDays: Set<Long>): Int {
+internal fun currentStreak(runDays: Set<Long>): Int {
     var day = epochDay(System.currentTimeMillis())
     if (day !in runDays) day -= 1
     var streak = 0
@@ -208,7 +208,7 @@ private fun currentStreak(runDays: Set<Long>): Int {
     return streak
 }
 
-private fun weekDays(): List<Long> {
+internal fun weekDays(): List<Long> {
     val cal = Calendar.getInstance()
     cal.firstDayOfWeek = Calendar.MONDAY
     cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
@@ -223,7 +223,7 @@ private fun weekDays(): List<Long> {
     }
 }
 
-private val weekDayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
+internal val weekDayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
 
 private fun formatDate(millis: Long): String =
     SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(millis))

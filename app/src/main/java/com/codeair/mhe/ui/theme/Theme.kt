@@ -14,10 +14,10 @@ import androidx.core.view.WindowCompat
 val PocketOrange = Color(0xFFF28C52)
 val PocketBlue = Color(0xFF8EA8FF)
 val PocketGreen = Color(0xFF7ED957)
-val PocketBackground = Color(0xFF0B0E14)
-val PocketSurface = Color(0xFF131821)
-val PocketSurfaceVariant = Color(0xFF1B222D)
-val PocketOutline = Color(0xFF2A3240)
+val PocketBackground = Color(0xFF0D0D0D)
+val PocketSurface = Color(0xFF171717)
+val PocketSurfaceVariant = Color(0xFF1E1E1E)
+val PocketOutline = Color(0xFF262626)
 
 private val DarkColors = darkColorScheme(
     primary = PocketOrange,
@@ -33,9 +33,9 @@ private val DarkColors = darkColorScheme(
     surface = PocketSurface,
     onSurface = Color(0xFFE6EDF3),
     surfaceVariant = PocketSurfaceVariant,
-    onSurfaceVariant = Color(0xFF9AA0A6),
+    onSurfaceVariant = Color(0xFFA3A3A3),
     outline = PocketOutline,
-    outlineVariant = Color(0xFF333B4A),
+    outlineVariant = Color(0xFF333333),
 )
 
 private val LightColors = lightColorScheme(

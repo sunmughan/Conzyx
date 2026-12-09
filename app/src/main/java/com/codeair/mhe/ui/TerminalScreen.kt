@@ -41,9 +41,11 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +57,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -128,6 +131,7 @@ fun TerminalScreen(
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var showKeysMap by rememberSaveable { mutableStateOf(false) }
     var commandInput by remember { mutableStateOf(TextFieldValue()) }
     var commandHistory by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var historyIndex by rememberSaveable { mutableStateOf(-1) }
@@ -355,6 +359,66 @@ fun TerminalScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                IconButton(onClick = { showKeysMap = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.Default.Keyboard,
+                        contentDescription = "Keyboard command map",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            // Artifact Terminal: keyboard command map. Every row runs its
+            // real action; Tab, Ctrl+D/Z/R/A/E work in the shell when typed.
+            if (showKeysMap) {
+                AlertDialog(
+                    onDismissRequest = { showKeysMap = false },
+                    title = { Text("Keyboard command map", maxLines = 1, softWrap = false) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TerminalKeyMapRow("Ctrl+C", "Interrupt running command") {
+                                if (isRunning) onInterrupt?.invoke() else commandInput = TextFieldValue()
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Ctrl+L", "Clear output") {
+                                onClear()
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Up", "Previous command") {
+                                commandHistory.getOrNull(if (historyIndex < 0) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0))?.let {
+                                    historyIndex = if (historyIndex < 0) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0)
+                                    commandInput = TextFieldValue(it, TextRange(it.length))
+                                }
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Down", "Next command") {
+                                if (historyIndex >= 0) {
+                                    historyIndex = (historyIndex + 1).takeIf { it < commandHistory.size } ?: -1
+                                    commandInput = TextFieldValue(commandHistory.getOrNull(historyIndex) ?: "", TextRange((commandHistory.getOrNull(historyIndex) ?: "").length))
+                                }
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Esc", "Clear draft, again restores it") {
+                                if (commandInput.text.isEmpty() && escClearedBuffer.isNotEmpty()) {
+                                    commandInput = TextFieldValue(escClearedBuffer, TextRange(escClearedBuffer.length))
+                                    escClearedBuffer = ""
+                                } else {
+                                    escClearedBuffer = commandInput.text
+                                    commandInput = TextFieldValue()
+                                }
+                                showKeysMap = false
+                            }
+                            Text(
+                                "Tab, Ctrl+D, Ctrl+Z, Ctrl+R, Ctrl+A and Ctrl+E work in the shell when typed.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showKeysMap = false }) { Text("Close", maxLines = 1, softWrap = false) }
+                    },
+                )
             }
             if (searchOpen) {
                 Surface(
@@ -701,6 +765,34 @@ private fun TerminalKeyButton(
 private fun TerminalIconKeyButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         Icon(icon, contentDescription = description, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun TerminalKeyMapRow(key: String, description: String, onRun: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onRun).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            Text(
+                key,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        Text("Run", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PocketOrange, maxLines = 1, softWrap = false)
     }
 }
 

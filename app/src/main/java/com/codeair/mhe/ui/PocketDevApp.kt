@@ -60,6 +60,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -129,6 +131,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.BatterySaver
@@ -184,12 +187,17 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -2407,6 +2415,120 @@ private fun StartupErrorScreen(
 private fun formatMegabytes(bytes: Long): String = "%.1f MB".format(bytes / 1_048_576.0)
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Artifact Drawer: icon nav, My Tricks with the real stored count, Daily
+// hours row with the green "4 hrs" badge, real trick streak with week strip,
+// and Trick of the day from the real stored tricks.
+@Composable
+private fun ConzyxDrawer(
+    currentScreen: RootScreen,
+    onNavigate: (RootScreen) -> Unit,
+    onOpenTerminal: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val store = remember { TricksStore(context) }
+    val tricks = remember { store.loadTricks() }
+    val runDays = remember { store.loadRunDays() }
+    val streak = currentStreak(runDays)
+    val week = weekDays()
+    val trickOfDay = tricks.firstOrNull { it.enabled }
+    ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("sunmughan", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "${tricks.size} tricks built",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
+            DrawerNavItem("Agent", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
+            DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
+            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS) { onNavigate(RootScreen.TRICKS); onClose() }
+            DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
+            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS) { onNavigate(RootScreen.SETTINGS); onClose() }
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Daily hours", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Surface(shape = RoundedCornerShape(10.dp), color = PocketGreen) {
+                    Text("4 hrs", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061400), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("$streak day trick streak", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                week.forEachIndexed { index, day ->
+                    val done = day in runDays
+                    Surface(
+                        shape = CircleShape,
+                        color = if (done) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                weekDayLetters[index],
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (done) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            if (trickOfDay != null) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Trick of the day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(trickOfDay.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Button(
+                            onClick = { onNavigate(RootScreen.TRICKS); onClose() },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        ) {
+                            Text("Try it", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerNavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
+    }
+}
+
 @Composable
 private fun RootScreenHost(
     state: AppUiState,
@@ -2421,6 +2543,8 @@ private fun RootScreenHost(
 ) {
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val terminalLines by viewModel.terminalLines.collectAsStateWithLifecycle()
     val isTerminalRunning by viewModel.isTerminalRunning.collectAsStateWithLifecycle()
@@ -2432,6 +2556,17 @@ private fun RootScreenHost(
             onBack = { showPrivacyPolicy = false },
         )
     } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                ConzyxDrawer(
+                    currentScreen = screen,
+                    onNavigate = onSelectScreen,
+                    onOpenTerminal = { showQuickTerminal = true },
+                    onClose = { drawerScope.launch { drawerState.close() } },
+                )
+            },
+        ) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
@@ -2503,6 +2638,7 @@ private fun RootScreenHost(
                     onInstallUpdate = viewModel::installAppUpdate,
                     onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
                     onOpenAllProjects = onOpenAllProjects,
+                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                 )
                 RootScreen.AGENT -> AgentScreen(
                     state = state,
@@ -2634,7 +2770,7 @@ private fun RootScreenHost(
             }
         }
     }
-}
+        }
     if (showQuickTerminal) {
         QuickTerminalSheet(
             onDismiss = { showQuickTerminal = false },
@@ -3706,6 +3842,7 @@ private fun ProjectsScreen(
     onInstallUpdate: () -> Unit,
     onCancelUpdateDownload: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -3754,6 +3891,9 @@ private fun ProjectsScreen(
                     horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    IconButton(onClick = onOpenDrawer, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.Menu, contentDescription = "Open menu")
+                    }
                     BrandMark(compact = false)
                     Spacer(Modifier.width(10.dp))
                     Text(
@@ -5327,6 +5467,7 @@ private fun WorkspaceScreen(
                     onSendQueuedPromptNow = { viewModel?.sendQueuedPromptNow(it) },
                     onOpenCommandCenter = { selectedTab = WorkspaceTab.COMMAND },
                     onResumeInterruptedSession = onResumeInterruptedSession,
+                    onOpenCode = { selectedTab = WorkspaceTab.FILES },
                 )
                 WorkspaceTab.COMMAND -> CommandCenterScreen(
                     state = state,
@@ -6381,6 +6522,9 @@ private fun ChatTab(
     // navigation + resume actions the command center tab already has.
     onOpenCommandCenter: () -> Unit = {},
     onResumeInterruptedSession: () -> Unit = {},
+    // Artifact Home: Code/Chat toggle pill above the chat. Code opens the
+    // file/code view (Files tab in the workspace).
+    onOpenCode: () -> Unit = {},
 ) {
     val view = LocalView.current
     // Keep the screen on while the selected agent is working in this chat. Released automatically
@@ -6680,6 +6824,41 @@ private fun ChatTab(
                 }
             }
         }
+        // Artifact Home: Code/Chat toggle pill. Chat is the active segment
+        // (green); Code opens the Files tab.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Row(modifier = Modifier.padding(3.dp)) {
+                    TextButton(
+                        onClick = onOpenCode,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    ) {
+                        Text("Code", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = PocketGreen,
+                    ) {
+                        Text(
+                            "Chat",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF061400),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+        }
         Box(Modifier.weight(1f)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -6694,11 +6873,45 @@ private fun ChatTab(
                 // stable for the append-only chat list.
                 if (messages.isEmpty() && !isRunning && liveProcess.isEmpty() && !thinkingActive && approval == null) {
                     item {
-                        EmptyState(
-                            Icons.AutoMirrored.Filled.Chat,
-                            "Start a conversation",
-                            "Ask Conzyx anything — describe what to build, or mention a file to discuss.",
-                        )
+                        // Artifact Home empty state: title plus starter chips
+                        // that fill the composer when tapped.
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                "What can I help build?",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                "Ask Conzyx anything — describe what to build, or mention a file to discuss.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(
+                                    "Fix a failing workflow",
+                                    "Build a landing page",
+                                    "Review my repo",
+                                    "Run terminal task",
+                                ).forEach { suggestion ->
+                                    SuggestionChip(
+                                        onClick = { prompt = suggestion },
+                                        label = { Text(suggestion, maxLines = 1, softWrap = false) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 itemsIndexed(messages, key = { index, msg -> "${msg.id}#$index" }) { messageIndex, rawMessage ->
@@ -7045,7 +7258,7 @@ private fun ChatTab(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (canSend) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                        color = if (canSend) PocketGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -7155,7 +7368,8 @@ private fun ChatTab(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .background(
-                                        color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                        // Artifact: the send button is the green accent.
+                                        color = if (canSend) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
                                         shape = CircleShape,
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -7163,7 +7377,7 @@ private fun ChatTab(
                                 Icon(
                                     imageVector = Icons.Default.ArrowUpward,
                                     contentDescription = if (isRunning) "Queue prompt" else "Send",
-                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    tint = if (canSend) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.size(19.dp),
                                 )
                             }
@@ -7713,7 +7927,8 @@ private fun MessageBubble(
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
         Surface(
-            color = if (message.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            // Artifact: the user chat bubble is the green accent.
+            color = if (message.fromUser) PocketGreen else MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth(if (message.fromUser) .82f else .92f),
         ) {
@@ -7742,7 +7957,7 @@ private fun MessageBubble(
                     MarkdownText(
                         markdown = if (roadmapOnly) roadmapIntro else displayText,
                         modifier = Modifier.padding(start = 14.dp, end = 44.dp),
-                        color = if (message.fromUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        color = if (message.fromUser) Color(0xFF061400) else MaterialTheme.colorScheme.onSurface,
                         onOpenUri = fileLinkHandler,
                     )
                 } else SelectionContainer {
@@ -7750,7 +7965,7 @@ private fun MessageBubble(
                         MarkdownText(
                             markdown = message.text,
                             modifier = Modifier.padding(start = 14.dp, end = 44.dp),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = Color(0xFF061400),
                             onOpenUri = fileLinkHandler,
                         )
                     } else if (isStreaming) {
@@ -7795,7 +8010,7 @@ private fun MessageBubble(
                             imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                             contentDescription = if (message.fromUser) "Copy prompt" else "Copy response",
                             tint = if (copied) MaterialTheme.colorScheme.primary
-                            else if (message.fromUser) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+                            else if (message.fromUser) Color(0xFF061400).copy(alpha = 0.7f)
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.size(15.dp),
                         )
