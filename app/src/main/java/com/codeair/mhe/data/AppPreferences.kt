@@ -193,6 +193,36 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getBoolean("notification_quiet_hours_enabled", true)
         set(value) { preferences.edit().putBoolean("notification_quiet_hours_enabled", value).commit() }
 
+    /** Per-event notification toggles (Settings → Notifications). Each one
+     * really gates its sender in NotificationCoordinator / the watchdog;
+     * Workflow result and Team updates have no sender in the app yet, so
+     * those two are stored and reported honestly until a sender exists. */
+    var notificationRunFinishedEnabled: Boolean
+        get() = preferences.getBoolean("notification_run_finished_enabled", true)
+        set(value) { preferences.edit().putBoolean("notification_run_finished_enabled", value).commit() }
+
+    var notificationRunNeedsInputEnabled: Boolean
+        get() = preferences.getBoolean("notification_run_needs_input_enabled", true)
+        set(value) { preferences.edit().putBoolean("notification_run_needs_input_enabled", value).commit() }
+
+    var notificationWorkflowResultEnabled: Boolean
+        get() = preferences.getBoolean("notification_workflow_result_enabled", true)
+        set(value) { preferences.edit().putBoolean("notification_workflow_result_enabled", value).commit() }
+
+    var notificationTrickStreakReminderEnabled: Boolean
+        get() = preferences.getBoolean("notification_trick_streak_reminder_enabled", true)
+        set(value) { preferences.edit().putBoolean("notification_trick_streak_reminder_enabled", value).commit() }
+
+    var notificationTeamUpdatesEnabled: Boolean
+        get() = preferences.getBoolean("notification_team_updates_enabled", true)
+        set(value) { preferences.edit().putBoolean("notification_team_updates_enabled", value).commit() }
+
+    /** Epoch day of the last trick-streak evening reminder, so the watchdog
+     * nudges at most once a day. */
+    var lastTrickStreakReminderDay: Long
+        get() = preferences.getLong("last_trick_streak_reminder_day", -1L)
+        set(value) { preferences.edit().putLong("last_trick_streak_reminder_day", value).commit() }
+
 
     fun saveProvider(profile: ProviderProfile, agent: AgentKind? = null) {
         val editor = preferences.edit()

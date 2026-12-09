@@ -279,6 +279,12 @@ data class AppUiState(
     val githubRepositoriesLoading: Boolean = false,
     val activeProject: Project? = null,
     val workspaceVisible: Boolean = false,
+    /** One-shot requests from Settings → Integrations: open the workspace
+     * and show the Meta bridge dialog / Studio tab / voice commands list.
+     * Consumed by WorkspaceScreen; never a persisted preference. */
+    val requestMetaDialog: Boolean = false,
+    val requestStudioTab: Boolean = false,
+    val requestVoiceCommands: Boolean = false,
     val readOnlyProject: Project? = null,
     val readOnlyProjectChats: List<ProjectChat> = emptyList(),
     val readOnlyChatId: String? = null,
@@ -2620,6 +2626,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun consumeToast() = _state.update { it.copy(toastMessage = null) }
     fun showToast(message: String) = _state.update { it.copy(toastMessage = message) }
+
+    /** Settings → Integrations: open the workspace on the Meta bridge dialog. */
+    fun requestMetaDialog() = _state.update { it.copy(requestMetaDialog = true) }
+
+    fun consumeMetaDialogRequest() = _state.update { it.copy(requestMetaDialog = false) }
+
+    /** Settings → Integrations: open the workspace on the GitHub Studio tab. */
+    fun requestStudioTab() = _state.update { it.copy(requestStudioTab = true) }
+
+    fun consumeStudioTabRequest() = _state.update { it.copy(requestStudioTab = false) }
+
+    /** Settings → Integrations: open the workspace on the voice commands list. */
+    fun requestVoiceCommands() = _state.update { it.copy(requestVoiceCommands = true) }
+
+    fun consumeVoiceCommandsRequest() = _state.update { it.copy(requestVoiceCommands = false) }
 
     fun createProject(name: String, folderUri: Uri? = null) {
         if (name.isBlank() && folderUri == null) return

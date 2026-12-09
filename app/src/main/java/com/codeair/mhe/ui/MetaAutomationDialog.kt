@@ -108,10 +108,43 @@ fun MetaAutomationDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Meta Automation", style = MaterialTheme.typography.titleLarge)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Meta bridge", style = MaterialTheme.typography.titleLarge)
+                        if (state.phase == MetaAutomationPhase.RUNNING) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = PocketGreen,
+                            ) {
+                                Text(
+                                    "Live",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                         Icon(Icons.Default.Close, "Close")
                     }
+                }
+                // Persistent visible-tab warning (11.2): the bridge cannot
+                // resume on its own after the app is killed.
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "The bridge runs in a visible tab. Keep it open while it works, it cannot resume on its own after the app is killed.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp),
+                    )
                 }
 
                 when (state.phase) {
@@ -258,7 +291,26 @@ fun MetaAutomationDialog(
                             Text(message, style = MaterialTheme.typography.bodyMedium)
                         }
                         Spacer(Modifier.height(16.dp))
-                        GoLiveOrderChecklist(MetaAutomationPhase.READY)
+                        AuthChecksSection(
+                            authChecks = state.authChecks,
+                            busy = state.busy,
+                            onCheckNow = { viewModel.checkAuthNow() },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        GoLiveOrderChecklist(state.goLiveSteps)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Go live runs in this exact order. A failed step stops the list.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { viewModel.runGoLive() },
+                            enabled = !state.busy && !state.goLiveRunning,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(if (state.goLiveRunning) "Going live…" else "Run go live", maxLines = 1, softWrap = false) }
                         Spacer(Modifier.height(8.dp))
                         LastPollRow(lastPollMillis)
                         Spacer(Modifier.height(16.dp))
@@ -327,7 +379,19 @@ fun MetaAutomationDialog(
                             )
                         }
                         Spacer(Modifier.height(16.dp))
-                        GoLiveOrderChecklist(MetaAutomationPhase.RUNNING)
+                        AuthChecksSection(
+                            authChecks = state.authChecks,
+                            busy = state.busy,
+                            onCheckNow = { viewModel.checkAuthNow() },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        GoLiveOrderChecklist(state.goLiveSteps)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Go live runs in this exact order. A failed step stops the list.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(8.dp))
                         LastPollRow(lastPollMillis)
                         Spacer(Modifier.height(16.dp))
@@ -365,52 +429,122 @@ fun MetaAutomationDialog(
 }
 
 /**
- * The 5-step Go live order, checked against the real dialog phase.
- * READY means the bridge is installed and setup is answered; login is
- * only proven once the worker is actually running, so it stays pending
- * until then. Shown in READY and RUNNING only, where the derivation
- * above is sound (ERROR cannot tell a failed install from a failed start).
+ * Auth checks (11.3): one real row per platform. A row shows Pass only
+ * when a check actually ran and the session was valid; a failed check
+ * shows Fail honestly, and a never-checked platform says so.
  */
-private fun goLiveSteps(phase: MetaAutomationPhase): List<Pair<String, Boolean>> {
-    val installed = phase != MetaAutomationPhase.NOT_INSTALLED && phase != MetaAutomationPhase.INSTALLING
-    val configured = phase == MetaAutomationPhase.READY || phase == MetaAutomationPhase.WAITING_LOGIN ||
-        phase == MetaAutomationPhase.RUNNING || phase == MetaAutomationPhase.STOPPING
-    val loggedIn = phase == MetaAutomationPhase.RUNNING || phase == MetaAutomationPhase.STOPPING
-    val started = phase == MetaAutomationPhase.RUNNING || phase == MetaAutomationPhase.STOPPING
-    val live = phase == MetaAutomationPhase.RUNNING
-    return listOf(
-        "Install bridge" to installed,
-        "Answer setup questions" to configured,
-        "Log in to social accounts" to loggedIn,
-        "Start the worker" to started,
-        "Watch it go live" to live,
-    )
+@Composable
+private fun AuthChecksSection(
+    authChecks: List<MetaAuthCheck>,
+    busy: Boolean,
+    onCheckNow: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Auth checks", style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = onCheckNow, enabled = !busy) {
+                Text("Check now", maxLines = 1, softWrap = false)
+            }
+        }
+        listOf("facebook" to "Facebook login", "linkedin" to "LinkedIn login").forEach { (platform, label) ->
+            val check = authChecks.firstOrNull { it.platform == platform }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (check == null) {
+                            "Not checked yet"
+                        } else {
+                            "Checked " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(check.checkedAtMillis)) +
+                                ", session " + if (check.passed) "valid" else "invalid"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = when {
+                        check == null -> MaterialTheme.colorScheme.surfaceVariant
+                        check.passed -> PocketGreen
+                        else -> MaterialTheme.colorScheme.errorContainer
+                    },
+                ) {
+                    Text(
+                        when {
+                            check == null -> "—"
+                            check.passed -> "Pass"
+                            else -> "Fail"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            check == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                            check.passed -> Color.Black
+                            else -> MaterialTheme.colorScheme.error
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
 }
 
+/**
+ * The design's 5-step Go live order, driven by the view model's real
+ * step states — never by the dialog phase alone. A failed step stops
+ * the run (see MetaAutomationViewModel.runGoLive).
+ */
 @Composable
-private fun GoLiveOrderChecklist(phase: MetaAutomationPhase) {
+private fun GoLiveOrderChecklist(steps: List<MetaGoLiveStep>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Go live order", style = MaterialTheme.typography.titleMedium)
-        goLiveSteps(phase).forEachIndexed { index, (label, done) ->
+        steps.forEachIndexed { index, step ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = when (step.state) {
+                        MetaGoLiveStepState.DONE -> PocketGreen
+                        MetaGoLiveStepState.FAILED -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
                     modifier = Modifier.size(24.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        if (done) {
-                            Icon(
+                        when (step.state) {
+                            MetaGoLiveStepState.DONE -> Icon(
                                 Icons.Default.Check,
                                 contentDescription = "Done",
                                 modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = Color.Black,
                             )
-                        } else {
-                            Text(
+                            MetaGoLiveStepState.FAILED -> Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Failed",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                            MetaGoLiveStepState.RUNNING -> CircularProgressIndicator(
+                                Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            MetaGoLiveStepState.PENDING -> Text(
                                 "${index + 1}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -419,14 +553,22 @@ private fun GoLiveOrderChecklist(phase: MetaAutomationPhase) {
                         }
                     }
                 }
-                Text(
-                    label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (done) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        step.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (step.state == MetaGoLiveStepState.PENDING) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        step.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

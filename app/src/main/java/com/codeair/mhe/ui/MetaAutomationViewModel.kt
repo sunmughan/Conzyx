@@ -16,6 +16,7 @@ import com.codeair.mhe.runtime.RuntimeTaskController
 import com.codeair.mhe.runtime.socialAuthPlatforms
 import com.codeair.mhe.runtime.socialPlatformLogin
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,32 @@ enum class MetaAutomationPhase {
 /** Which step Try again retries after a failure. */
 private enum class LastFailedStep { INSTALL, CONFIGURE, START, STOP }
 
+/** One per-platform auth inspection, with the real check time. */
+data class MetaAuthCheck(
+    val platform: String,
+    val label: String,
+    val checkedAtMillis: Long,
+    val passed: Boolean,
+    val detail: String,
+)
+
+enum class MetaGoLiveStepState { PENDING, RUNNING, DONE, FAILED }
+
+data class MetaGoLiveStep(
+    val label: String,
+    val detail: String,
+    val state: MetaGoLiveStepState,
+)
+
+/** The design's exact 5 go-live steps, in order. */
+fun defaultGoLiveSteps(): List<MetaGoLiveStep> = listOf(
+    MetaGoLiveStep("Attach the bridge", "Bridge tab open and attached", MetaGoLiveStepState.PENDING),
+    MetaGoLiveStep("Check Facebook auth", "Not checked yet", MetaGoLiveStepState.PENDING),
+    MetaGoLiveStep("Check LinkedIn auth", "Not checked yet", MetaGoLiveStepState.PENDING),
+    MetaGoLiveStep("Start polling", "Waits for the step above", MetaGoLiveStepState.PENDING),
+    MetaGoLiveStep("Go live", "Posting starts after polling is green", MetaGoLiveStepState.PENDING),
+)
+
 data class MetaAutomationUiState(
     val phase: MetaAutomationPhase = MetaAutomationPhase.NOT_INSTALLED,
     val config: MetaAutomationConfig = MetaAutomationConfig(),
@@ -46,6 +73,12 @@ data class MetaAutomationUiState(
     val status: MetaAutomationStatus? = null,
     val loginUrl: String? = null,
     val loginHint: String? = null,
+    val authChecks: List<MetaAuthCheck> = emptyList(),
+    val bridgeAttached: Boolean = false,
+    val pollingStarted: Boolean = false,
+    val goLiveSteps: List<MetaGoLiveStep> = defaultGoLiveSteps(),
+    val goLiveRunning: Boolean = false,
+    val goLiveFailedStep: Int? = null,
 ) {
     val questions get() = config.questions()
     val currentQuestion get() = questions.getOrNull(questionIndex)
@@ -104,6 +137,112 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
             }
             _state.update { it.copy(phase = phase, message = null) }
             if (phase == MetaAutomationPhase.READY) pollStatusOnce()
+        }
+    }
+
+    /** Records one platform's auth result (with its real check time) and
+     * mirrors it onto the matching go-live step. */
+    private fun recordAuthCheck(platform: String, label: String, passed: Boolean, detail: String) {
+        val check = MetaAuthCheck(platform, label, System.currentTimeMillis(), passed, detail)
+        val stepIndex = when (platform) {
+            "facebook" -> 1
+            "linkedin" -> 2
+            else -> null
+        }
+        _state.update { current ->
+            val checks = current.authChecks.filter { it.platform != platform } + check
+            val steps = current.goLiveSteps.toMutableList()
+            if (stepIndex != null) {
+                steps[stepIndex] = steps[stepIndex].copy(
+                    state = if (passed) MetaGoLiveStepState.DONE else MetaGoLiveStepState.FAILED,
+                    detail = if (passed) "Session valid" else "Session invalid",
+                )
+            }
+            current.copy(authChecks = checks, goLiveSteps = steps)
+        }
+    }
+
+    private fun setGoLiveStep(index: Int, state: MetaGoLiveStepState, detail: String) {
+        _state.update { current ->
+            val steps = current.goLiveSteps.toMutableList()
+            if (index in steps.indices) {
+                steps[index] = steps[index].copy(state = state, detail = detail)
+            }
+            current.copy(goLiveSteps = steps)
+        }
+    }
+
+    /** Runs both platform auth checks now and records the real results. */
+    fun checkAuthNow() {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val facebook = async { runCatching { runner.facebookAuth() }.getOrNull() }
+            val linkedIn = async { runCatching { runner.linkedinAuth() }.getOrNull() }
+            val fb = facebook.await()
+            val li = linkedIn.await()
+            recordAuthCheck("facebook", "Facebook login", fb?.authenticated == true, fb?.detail ?: "Check failed")
+            recordAuthCheck("linkedin", "LinkedIn login", li?.authenticated == true, li?.detail ?: "Check failed")
+            _state.update { it.copy(busy = false) }
+        }
+    }
+
+    /**
+     * Runs the go-live order in the design's exact sequence, stopping at
+     * the first failed step: 1 attach the bridge, 2 Facebook auth,
+     * 3 LinkedIn auth, 4 start polling, 5 go live. A failed step stops
+     * the list and names the step.
+     */
+    fun runGoLive() {
+        viewModelScope.launch {
+            val current = _state.value
+            if (current.goLiveRunning || current.phase != MetaAutomationPhase.READY) return@launch
+            _state.update {
+                it.copy(
+                    goLiveRunning = true,
+                    goLiveFailedStep = null,
+                    message = null,
+                    goLiveSteps = defaultGoLiveSteps(),
+                )
+            }
+            fun fail(step: Int, message: String) {
+                _state.update { it.copy(goLiveRunning = false, goLiveFailedStep = step, message = message) }
+            }
+            setGoLiveStep(0, MetaGoLiveStepState.RUNNING, "Attaching to the browser tab…")
+            if (!ensureBridgeReady()) {
+                setGoLiveStep(0, MetaGoLiveStepState.FAILED, "Attach failed")
+                fail(0, "Go live stopped at step 1 (Attach the bridge). Fix it, then tap Run go live again.")
+                return@launch
+            }
+            setGoLiveStep(0, MetaGoLiveStepState.DONE, "Bridge tab open and attached")
+            setGoLiveStep(1, MetaGoLiveStepState.RUNNING, "Checking Facebook login…")
+            val fb = runCatching { runner.facebookAuth() }.getOrNull()
+            recordAuthCheck("facebook", "Facebook login", fb?.authenticated == true, fb?.detail ?: "Check failed")
+            if (fb?.authenticated != true) {
+                fail(1, "Go live stopped at step 2 (Check Facebook auth): session invalid. Log in in the browser tab, then tap Run go live again.")
+                return@launch
+            }
+            setGoLiveStep(2, MetaGoLiveStepState.RUNNING, "Checking LinkedIn login…")
+            val li = runCatching { runner.linkedinAuth() }.getOrNull()
+            recordAuthCheck("linkedin", "LinkedIn login", li?.authenticated == true, li?.detail ?: "Check failed")
+            if (li?.authenticated != true) {
+                fail(2, "Go live stopped at step 3 (Check LinkedIn auth): session invalid. Log in in the browser tab, then tap Run go live again.")
+                return@launch
+            }
+            setGoLiveStep(3, MetaGoLiveStepState.RUNNING, "Starting polling…")
+            startPolling()
+            pollStatusOnce()
+            setGoLiveStep(3, MetaGoLiveStepState.DONE, "Polling started")
+            setGoLiveStep(4, MetaGoLiveStepState.RUNNING, "Starting the worker…")
+            startWorker(
+                onStarted = {
+                    setGoLiveStep(4, MetaGoLiveStepState.DONE, "Live")
+                    _state.update { it.copy(goLiveRunning = false, goLiveFailedStep = null) }
+                },
+                onFailed = {
+                    setGoLiveStep(4, MetaGoLiveStepState.FAILED, "Start failed")
+                    fail(4, "Go live stopped at step 5 (Go live). Tap Run go live again.")
+                },
+            )
         }
     }
 
@@ -260,10 +399,15 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
     private suspend fun checkSocialAuth(): List<String> {
         val missing = mutableListOf<String>()
         for (platform in socialAuthPlatforms(_state.value.config.platforms)) {
-            val authenticated = when (platform) {
-                "facebook" -> runner.facebookAuth().authenticated
-                "linkedin" -> runner.linkedinAuth().authenticated
-                else -> runner.socialAuth().authenticated
+            val result = when (platform) {
+                "facebook" -> runCatching { runner.facebookAuth() }.getOrNull()
+                "linkedin" -> runCatching { runner.linkedinAuth() }.getOrNull()
+                else -> runCatching { runner.socialAuth() }.getOrNull()
+            }
+            val authenticated = result?.authenticated == true
+            if (platform == "facebook" || platform == "linkedin") {
+                val label = if (platform == "facebook") "Facebook login" else "LinkedIn login"
+                recordAuthCheck(platform, label, authenticated, result?.detail ?: "Check failed")
             }
             if (!authenticated) missing += platform
         }
@@ -291,6 +435,10 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
             return false
         }
         return runner.ensureBridge(projectSlug)
+            .onSuccess {
+                setGoLiveStep(0, MetaGoLiveStepState.DONE, "Bridge tab open and attached")
+                _state.update { it.copy(bridgeAttached = true) }
+            }
             .onFailure { error ->
                 lastFailedStep = LastFailedStep.START
                 _state.update {
@@ -303,7 +451,10 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
             }.isSuccess
     }
 
-    private suspend fun startWorker() {
+    private suspend fun startWorker(
+        onStarted: () -> Unit = {},
+        onFailed: () -> Unit = {},
+    ) {
         val config = _state.value.config
         runner.start(config, bridgeUrl)
             .onSuccess {
@@ -312,10 +463,13 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
                 startForegroundSession()
                 RuntimeTaskController.registerStop(MetaAutomationRunner.SESSION_ID) { stopFromNotification() }
                 startPolling()
+                setGoLiveStep(4, MetaGoLiveStepState.DONE, "Live")
+                onStarted()
             }
             .onFailure { error ->
                 lastFailedStep = LastFailedStep.START
                 _state.update { it.copy(phase = MetaAutomationPhase.ERROR, busy = false, message = error.message) }
+                onFailed()
             }
     }
 
@@ -422,6 +576,8 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
     private fun startPolling() {
         pollJob?.cancel()
         pollStartedAtMs = System.currentTimeMillis()
+        _state.update { it.copy(pollingStarted = true) }
+        setGoLiveStep(3, MetaGoLiveStepState.DONE, "Polling started")
         pollJob = viewModelScope.launch {
             while (true) {
                 delay(15_000L)

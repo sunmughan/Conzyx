@@ -118,6 +118,7 @@ private fun pocketCtaColors() = ButtonDefaults.buttonColors(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkillsScreen(
+    initialTab: Int = 0,
     installed: List<SkillInfo>,
     results: List<SkillSearchResult>,
     busy: Boolean,
@@ -167,7 +168,7 @@ fun SkillsScreen(
     mcpRunRunning: Boolean = false,
     onClearMcpRunResult: () -> Unit = {},
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var query by rememberSaveable { mutableStateOf("") }
     // The search box filters the installed list too, not just GitHub
     // results: name, description and source, case-insensitive.

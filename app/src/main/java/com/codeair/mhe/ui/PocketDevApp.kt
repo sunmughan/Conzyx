@@ -481,6 +481,14 @@ fun PocketDevApp(
         state.showAppTour && state.startupStage == StartupStage.READY ->
             ProductOnboardingScreen(
                 onComplete = viewModel::finishAppTour,
+                onSignIn = { showAuthModal = true },
+                onConnectGitHub = viewModel::startGitHubLogin,
+                githubConnected = state.githubAuthStatus == GitHubAuthStatus.CONNECTED,
+                githubLogin = state.githubLogin,
+                onCreateFirstProject = {
+                    viewModel.finishAppTour()
+                    viewModel.createQuickProject()
+                },
             )
         state.readOnlyProject != null -> ReadOnlyProjectScreen(
             state = state,
@@ -545,6 +553,9 @@ fun PocketDevApp(
             onCloseTerminalSession = viewModel::closeTerminalSession,
             onResumeInterruptedSession = viewModel::resumeInterruptedSession,
             onDismissInterruptedSession = viewModel::dismissInterruptedSession,
+            onConsumeMetaDialogRequest = viewModel::consumeMetaDialogRequest,
+            onConsumeStudioTabRequest = viewModel::consumeStudioTabRequest,
+            onConsumeVoiceCommandsRequest = viewModel::consumeVoiceCommandsRequest,
             onRunAutonomousVerification = viewModel::runAutonomousVerification,
             onCreateFile = viewModel::createFile,
             onCreateFolder = viewModel::createFolder,
@@ -2548,6 +2559,9 @@ private fun RootScreenHost(
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showBlueprint by rememberSaveable { mutableStateOf(false) }
+    // Skills tab requested from Settings → Integrations (MCP row = tab 1).
+    var skillsTabRequest by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(screen) { if (screen != RootScreen.SKILLS) skillsTabRequest = 0 }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -2707,6 +2721,7 @@ private fun RootScreenHost(
                     onSetGeminiApiModel = viewModel::setGeminiApiModel,
                 )
                 RootScreen.SKILLS -> SkillsScreen(
+                    initialTab = skillsTabRequest,
                     installed = state.skills,
                     results = state.skillSearchResults,
                     busy = state.skillsBusy,
@@ -2760,6 +2775,43 @@ private fun RootScreenHost(
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
                     onOpenTricks = { onSelectScreen(RootScreen.TRICKS) },
+                    onConnectGitHub = viewModel::startGitHubLogin,
+                    onOpenGitHub = {
+                        val project = state.activeProject
+                        if (project == null) {
+                            viewModel.showToast("Open a project first to use GitHub Studio")
+                        } else {
+                            viewModel.requestStudioTab()
+                            viewModel.openProject(project)
+                        }
+                    },
+                    onOpenMeta = {
+                        val project = state.activeProject
+                        if (project == null) {
+                            viewModel.showToast("Open a project first to use the Meta bridge")
+                        } else {
+                            viewModel.requestMetaDialog()
+                            viewModel.openProject(project)
+                        }
+                    },
+                    onOpenMcp = {
+                        skillsTabRequest = 1
+                        onSelectScreen(RootScreen.SKILLS)
+                    },
+                    onOpenVoice = {
+                        val project = state.activeProject
+                        if (project == null) {
+                            viewModel.showToast("Open a project first to use voice commands")
+                        } else {
+                            viewModel.requestVoiceCommands()
+                            viewModel.openProject(project)
+                        }
+                    },
+                    onInstallAppUpdate = viewModel::installAppUpdate,
+                    mcpRunningCount = state.mcpServers.count { server ->
+                        viewModel.mcpToolRegistry.serverState(server.id) == com.codeair.mhe.mcp.McpSessionState.RUNNING
+                    },
+                    mcpTotalCount = state.mcpServers.size,
                     onSetThemeMode = viewModel::setThemeMode,
                     onClearTerminal = viewModel::clearTerminal,
                     onInstallDevStack = viewModel::installDevStack,
@@ -4516,11 +4568,33 @@ private fun ProjectsScreen(
             // only hides this dialog. Reopen it from the update banner.
             onDismissRequest = { showUpdateDialog = false },
             icon = { Icon(Icons.Default.Download, null, tint = PocketOrange, modifier = Modifier.size(34.dp)) },
-            title = { Text("Update to ${update.versionName}", fontWeight = FontWeight.Bold) },
+            title = { Text("Update available — Conzyx ${update.versionName} is ready", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(update.notes.ifBlank { "Get the latest improvements and fixes for Conzyx." })
+                    Text("What is new", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    // The What's-new list is the REAL release notes from the
+                    // manifest / GitHub release body, split into lines.
+                    // Blank notes fall back to one honest line, never to
+                    // invented changelog entries.
+                    val whatsNew = update.notes.lineSequence()
+                        .map { it.trim().trimStart('-', '•', '*').trim() }
+                        .filter { it.isNotBlank() }
+                        .toList()
+                    if (whatsNew.isEmpty()) {
+                        Text("Get the latest improvements and fixes for Conzyx.", fontSize = 13.sp)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            whatsNew.forEach { line ->
+                                Text("• $line", fontSize = 13.sp)
+                            }
+                        }
+                    }
                     if (update.sizeBytes > 0) Text("Download size: ${formatMegabytes(update.sizeBytes)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Text(
+                        "The update also arrives as a system notification if you close the app.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     if (!canInstall) {
                         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
@@ -4556,7 +4630,7 @@ private fun ProjectsScreen(
                         }
                     },
                 ) {
-                    Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; else -> "Download and install" })
+                    Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; else -> "Update now" })
                 }
             },
             dismissButton = {
@@ -4898,6 +4972,9 @@ private fun WorkspaceScreen(
     onNewTerminalSession: () -> Unit = {},
     onCloseTerminalSession: (String) -> Unit = {},
     onResumeInterruptedSession: () -> Unit = {},
+    onConsumeMetaDialogRequest: () -> Unit = {},
+    onConsumeStudioTabRequest: () -> Unit = {},
+    onConsumeVoiceCommandsRequest: () -> Unit = {},
     onDismissInterruptedSession: () -> Unit = {},
     onRunAutonomousVerification: () -> Unit = {},
     onCreateFile: (String) -> Unit = {},
@@ -5042,6 +5119,21 @@ private fun WorkspaceScreen(
     // Login-page request for the Meta Automation flow: the browser tab
     // navigates to it once (consumed by PreviewTab, then cleared).
     var metaAutomationUrlRequest by remember { mutableStateOf<String?>(null) }
+
+    // One-shot navigation requests from Settings → Integrations.
+    LaunchedEffect(state.requestStudioTab) {
+        if (state.requestStudioTab) {
+            selectedTab = WorkspaceTab.STUDIO
+            onConsumeStudioTabRequest()
+        }
+    }
+    LaunchedEffect(state.requestMetaDialog) {
+        if (state.requestMetaDialog) {
+            metaAutomationViewModel.bind(state.activeProject?.slug, state.activeProject?.name)
+            showMetaAutomation = true
+            onConsumeMetaDialogRequest()
+        }
+    }
 
     // If a file is open, switch to the production code editor surface
     if (state.openedFilePath != null) {
@@ -6590,6 +6682,12 @@ private fun ChatTab(
     // Phase 5: voice commands — the in-app command list and the real
     // status screen "show status" opens instead of a Toast.
     var showVoiceCommands by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.requestVoiceCommands) {
+        if (state.requestVoiceCommands) {
+            showVoiceCommands = true
+            onConsumeVoiceCommandsRequest()
+        }
+    }
     var showVoiceStatus by rememberSaveable { mutableStateOf(false) }
     var mentionQuery by remember { mutableStateOf<String?>(null) }
     var activeCommentTarget by remember { mutableStateOf<Triple<String, String?, String>?>(null) }
