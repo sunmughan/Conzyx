@@ -5900,7 +5900,6 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
-<<<<<<< HEAD
     // Gap fix (drawer 2.10): land on the requested tab (GitHub Studio)
     // once, then clear the request so later opens land on Chat.
     LaunchedEffect(initialWorkspaceTab) {
