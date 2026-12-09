@@ -296,7 +296,6 @@ import com.codeair.mhe.workspace.GlobalSearchEngine
 import com.codeair.mhe.workspace.SearchResult
 import com.codeair.mhe.workspace.WorkspaceCheckpoint
 import com.codeair.mhe.ui.theme.PocketBlue
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
@@ -319,6 +318,7 @@ private enum class RootScreen(val label: String, val icon: ImageVector) {
     PROJECTS("Projects", Icons.Default.Folder),
     AGENT("Agent", Icons.Default.SmartToy),
     SKILLS("Skills", Icons.Default.Extension),
+    TRICKS("Tricks", Icons.Default.Bolt),
     SETTINGS("Settings", Icons.Default.Settings),
 }
 private enum class WorkspaceTab(val label: String, val icon: ImageVector) {
@@ -656,11 +656,11 @@ private fun AntigravityOnboardingScreen(
                     ) { Text("Complete sign-in") }
                 }
                 AntigravityAuthStatus.SIGNED_IN -> {
-                    Surface(color = PocketGreen.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp)) {
+                    Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), shape = RoundedCornerShape(14.dp)) {
                         Text(
                             state.antigravityAuth.accountEmail?.let { "Connected as $it" } ?: "Google account connected",
                             Modifier.fillMaxWidth().padding(16.dp),
-                            color = PocketGreen,
+                            color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -856,7 +856,7 @@ private fun BackgroundTaskSetupScreen(
                             Text("STEP ${currentStep + 1} OF 3", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                             Text(currentTitle, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        if (currentGranted) Icon(Icons.Default.Check, "Granted", tint = PocketGreen)
+                        if (currentGranted) Icon(Icons.Default.Check, "Granted", tint = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(currentDescription, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
@@ -1024,7 +1024,7 @@ private fun PermissionSummaryRow(
         Icon(
             icon,
             null,
-            tint = if (active) MaterialTheme.colorScheme.primary else if (complete) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (active) MaterialTheme.colorScheme.primary else if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(12.dp))
@@ -1036,7 +1036,7 @@ private fun PermissionSummaryRow(
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
         )
         when {
-            complete -> Icon(Icons.Default.Check, "Complete", tint = PocketGreen, modifier = Modifier.size(18.dp))
+            complete -> Icon(Icons.Default.Check, "Complete", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
             active -> Text("Required", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             else -> Text("Next", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
@@ -1239,15 +1239,15 @@ private fun RuntimeSetupPromptScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (compatible) PocketGreen.copy(alpha = 0.15f) else MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
-                                border = BorderStroke(0.5.dp, if (compatible) PocketGreen.copy(alpha = 0.35f) else MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                                color = if (compatible) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
+                                border = BorderStroke(0.5.dp, if (compatible) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                             ) {
                                 Text(
                                     text = if (compatible) "Ready" else "Unsupported",
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (compatible) PocketGreen else MaterialTheme.colorScheme.error,
+                                    color = if (compatible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                 )
                             }
                         }
@@ -1374,7 +1374,7 @@ private fun RuntimeSetupPromptScreen(
                             )
                             Text("Ubuntu  ·  Node.js  ·  npm  ·  Git", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         }
-                        Icon(Icons.Default.Check, "Included", tint = PocketGreen, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Check, "Included", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                     }
                 }
 
@@ -2106,14 +2106,14 @@ private fun WorkspaceLaunchExperience(state: AppUiState) {
                     )
                 }
                 Surface(
-                    color = PocketGreen.copy(alpha = 0.12f),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, PocketGreen.copy(alpha = 0.3f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
                 ) {
                     Text(
                         if (agentReady) "READY" else "STARTING",
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        color = PocketGreen,
+                        color = MaterialTheme.colorScheme.primary,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.7.sp,
@@ -2176,7 +2176,7 @@ private fun LaunchStatusRow(icon: ImageVector, label: String, status: String, co
             Modifier
                 .size(28.dp)
                 .background(
-                    if (complete) PocketGreen.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surfaceVariant,
+                    if (complete) MaterialTheme.colorScheme.primary.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surfaceVariant,
                     RoundedCornerShape(9.dp),
                 ),
             contentAlignment = Alignment.Center,
@@ -2184,7 +2184,7 @@ private fun LaunchStatusRow(icon: ImageVector, label: String, status: String, co
             Icon(
                 if (complete) Icons.Default.Check else icon,
                 contentDescription = null,
-                tint = if (complete) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(15.dp),
             )
         }
@@ -2192,7 +2192,7 @@ private fun LaunchStatusRow(icon: ImageVector, label: String, status: String, co
         Text(label, modifier = Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Text(
             status,
-            color = if (complete) PocketGreen else MaterialTheme.colorScheme.primary,
+            color = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -2590,8 +2590,10 @@ private fun RootScreenHost(
                     mcpRunRunning = state.mcpRunRunning,
                     onClearMcpRunResult = viewModel::clearMcpRunResult,
                 )
+                RootScreen.TRICKS -> TricksScreen()
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
+                    onOpenTricks = { onSelectScreen(RootScreen.TRICKS) },
                     onSetThemeMode = viewModel::setThemeMode,
                     onClearTerminal = viewModel::clearTerminal,
                     onInstallDevStack = viewModel::installDevStack,
@@ -2952,14 +2954,14 @@ private fun DeviceCheckStep(context: Context, onContinue: () -> Unit) {
 private fun CheckRow(icon: ImageVector, title: String, value: String, passed: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Icon(icon, null, Modifier.padding(11.dp).size(22.dp), tint = if (passed) PocketGreen else MaterialTheme.colorScheme.error)
+            Icon(icon, null, Modifier.padding(11.dp).size(22.dp), tint = if (passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         }
-        Icon(if (passed) Icons.Default.Check else Icons.Default.Warning, null, tint = if (passed) PocketGreen else MaterialTheme.colorScheme.error)
+        Icon(if (passed) Icons.Default.Check else Icons.Default.Warning, null, tint = if (passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
     }
 }
 
@@ -2983,16 +2985,16 @@ private fun ProviderChoiceStep(
             )
             Spacer(Modifier.weight(1f))
             Surface(
-                color = PocketGreen.copy(alpha = 0.10f),
+                color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(50),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.Shield, null, tint = PocketGreen, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Default.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Secure setup", color = PocketGreen, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Secure setup", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -3350,7 +3352,7 @@ private fun ProviderCredentialsStep(
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(option.displayName, modifier = Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (option.isFree) Text("  FREE", color = MaterialTheme.colorScheme.tertiary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        if (option.isFree) Text("  FREE", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                     if (option.displayName != option.id) {
                                         Text(option.id, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -4022,7 +4024,7 @@ private fun ProjectsScreen(
                                 .padding(vertical = 8.dp),
                             shape = RoundedCornerShape(14.dp),
                         ) {
-                            Text("View All ${projects.size} Projects", color = PocketOrange)
+                            Text("View All ${projects.size} Projects", color = PocketOrange, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -4366,7 +4368,7 @@ private fun ProjectsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (installing) Text("Download verified. Opening Android installer…", color = PocketGreen, fontSize = 13.sp)
+                    if (installing) Text("Download verified. Opening Android installer…", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
                     state.appUpdateError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 }
             },
@@ -4426,7 +4428,7 @@ private fun ImportSourceButton(
 @Composable
 private fun ApiStatusChip(state: AppUiState, onSettings: () -> Unit, onPing: () -> Unit) {
     val dotColor = when (state.apiPingStatus) {
-        ApiPingStatus.OK -> PocketGreen
+        ApiPingStatus.OK -> MaterialTheme.colorScheme.primary
         ApiPingStatus.FAILED -> MaterialTheme.colorScheme.error
         ApiPingStatus.PINGING -> PocketOrange
         ApiPingStatus.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
@@ -5249,7 +5251,7 @@ private fun WorkspaceScreen(
                             Icon(Icons.Default.Code, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Files changed", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text("+$added", color = PocketGreen, fontWeight = FontWeight.SemiBold)
+                            Text("+$added", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.width(8.dp))
                             Text("-$deleted", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.width(8.dp))
@@ -5504,7 +5506,7 @@ private fun WorkspaceScreen(
                             )
                             Box(
                                 Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 9.dp).size(8.dp)
-                                    .background(PocketGreen, CircleShape),
+                                    .background(MaterialTheme.colorScheme.primary, CircleShape),
                             )
                         }
                     }
@@ -5683,7 +5685,7 @@ private fun ChatSwitcherDialog(
                                     }
                                 }
                                 if (chat.id == activeChatId) {
-                                    Icon(Icons.Default.Check, "Current", tint = PocketGreen, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Check, "Current", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -7792,7 +7794,7 @@ private fun MessageBubble(
                         Icon(
                             imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                             contentDescription = if (message.fromUser) "Copy prompt" else "Copy response",
-                            tint = if (copied) PocketGreen
+                            tint = if (copied) MaterialTheme.colorScheme.primary
                             else if (message.fromUser) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.size(15.dp),
@@ -8042,7 +8044,7 @@ private fun ChangesTab(
                         }) {
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open file")
                         }
-                        Text("+${change.additions}", color = PocketGreen)
+                        Text("+${change.additions}", color = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(7.dp))
                         Text("-${change.deletions}", color = MaterialTheme.colorScheme.error)
                     }

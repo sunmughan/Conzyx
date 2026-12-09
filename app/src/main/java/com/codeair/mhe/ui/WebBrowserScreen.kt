@@ -57,7 +57,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -565,7 +564,7 @@ fun PreviewTab(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = "Reload",
                                     modifier = Modifier.size(16.dp),
-                                    tint = if (currentTab.activeUrl != null) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (currentTab.activeUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
 
@@ -750,7 +749,7 @@ fun PreviewTab(
                                     text = {
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                             if (preset == activeViewportPreset) {
-                                                Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = PocketGreen)
+                                                Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                             } else {
                                                 Spacer(Modifier.size(16.dp))
                                             }
@@ -798,7 +797,7 @@ fun PreviewTab(
                         Icon(
                             imageVector = Icons.Default.HighlightAlt,
                             contentDescription = "Inspect Element",
-                            tint = if (isInspectorActive) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isInspectorActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -854,7 +853,7 @@ fun PreviewTab(
                                         Icon(Icons.Default.DesktopWindows, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Text("Desktop site", modifier = Modifier.weight(1f))
                                         if (currentTab.isDesktopMode) {
-                                            Icon(Icons.Default.Check, contentDescription = "Active", tint = PocketGreen, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.Check, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 },
@@ -1662,7 +1661,7 @@ fun PreviewTab(
                 }
 
                 if (bookmarksList.isNotEmpty()) {
-                    Text("Bookmarks", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = PocketGreen, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                    Text("Bookmarks", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     bookmarksList.forEach { bm ->
                         Row(
                             modifier = Modifier
@@ -1872,7 +1871,7 @@ fun PreviewTab(
                     }
 
                     if (scriptOutputText != null) {
-                        Text("Output: $scriptOutputText", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = PocketGreen)
+                        Text("Output: $scriptOutputText", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             },
@@ -1949,7 +1948,7 @@ fun PreviewTab(
                             onRequestSwitchToChat()
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 ) {
                     Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -1963,7 +1962,7 @@ fun PreviewTab(
             },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.AutoAwesome, null, tint = PocketGreen)
+                    Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                     Text("AI Visual Debugger", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
             },
@@ -1977,7 +1976,7 @@ fun PreviewTab(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(Modifier.padding(6.dp)) {
-                                Text("Selected: ${inspectedDomElement.displayName}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PocketGreen)
+                                Text("Selected: ${inspectedDomElement.displayName}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                 Text("Selector: ${inspectedDomElement.selector}", fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                             }
                         }
@@ -1992,7 +1991,7 @@ fun PreviewTab(
                             Text("$netFailCount failed request(s)", fontSize = 11.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                         }
                         if (errCount == 0 && netFailCount == 0) {
-                            Text("No runtime errors detected", fontSize = 11.sp, color = PocketGreen)
+                            Text("No runtime errors detected", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                     if (aiDebuggerSnapshot != null) {

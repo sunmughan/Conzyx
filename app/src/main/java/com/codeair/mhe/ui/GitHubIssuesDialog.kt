@@ -297,7 +297,7 @@ private fun IssueCard(
                         // Medium: hardcoded dark green/purple text on a
                         // 20% tint of itself was unreadable in dark theme.
                         // Theme containers pair correctly per theme.
-                        color = if (issue.state == "open") MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        color = if (issue.state == "open") MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                     ) {
                         Text(
                             text = issue.state.uppercase(),
@@ -381,7 +381,7 @@ private fun PullRequestCard(
                         // Medium: hardcoded dark green/purple text on a
                         // 20% tint of itself was unreadable in dark theme.
                         // Theme containers pair correctly per theme.
-                        color = if (pr.state == "open") MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        color = if (pr.state == "open") MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                     ) {
                         Text(
                             text = pr.state.uppercase(),

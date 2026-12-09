@@ -1078,8 +1078,8 @@ fun CodeEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(vertical = 16.dp),
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = com.codeair.mhe.ui.theme.PocketGreen)
-                        Text("No syntax errors or warnings detected in file.", color = com.codeair.mhe.ui.theme.PocketGreen)
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("No syntax errors or warnings detected in file.", color = MaterialTheme.colorScheme.primary)
                     }
                 } else {
                     androidx.compose.foundation.lazy.LazyColumn {
@@ -1906,7 +1906,7 @@ fun CodeEditorScreen(
                                 if (errorCount > 0) Icons.Default.Error else if (warnCount > 0) Icons.Default.Warning else Icons.Default.Check,
                                 contentDescription = "Diagnostics",
                                 modifier = Modifier.size(12.dp),
-                                tint = if (errorCount > 0) MaterialTheme.colorScheme.error else if (warnCount > 0) MaterialTheme.colorScheme.primary else com.codeair.mhe.ui.theme.PocketGreen,
+                                tint = if (errorCount > 0) MaterialTheme.colorScheme.error else if (warnCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
                             )
                             Text(
                                 if (errorCount > 0) "$errorCount err" else if (warnCount > 0) "$warnCount warn" else "0 err",

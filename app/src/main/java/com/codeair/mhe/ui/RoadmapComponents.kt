@@ -90,7 +90,6 @@ import com.codeair.mhe.model.TaskStatus
 import com.codeair.mhe.session.EngineeringState
 import com.codeair.mhe.session.EngineeringStepEvent
 import com.codeair.mhe.session.OrchestratorSnapshot
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 
 /**
@@ -211,13 +210,13 @@ fun ScratchpadPill(
                 Box(
                     modifier = Modifier
                         .size(7.dp)
-                        .background(PocketGreen, CircleShape)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
                 )
                 Text(
                     "$finishedCount done",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = PocketGreen,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
 
@@ -321,8 +320,8 @@ private fun ScratchpadItemRow(item: ScratchpadItem) {
             "RUNNING",
         )
         TaskStatus.FINISHED -> Triple(
-            PocketGreen.copy(alpha = 0.18f),
-            PocketGreen,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+            MaterialTheme.colorScheme.primary,
             "DONE",
         )
         TaskStatus.FAILED -> Triple(
@@ -414,7 +413,7 @@ fun RoadmapCard(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(
             1.dp,
-            if (isAllCompleted || isApproved) PocketGreen.copy(alpha = 0.6f) else PocketOrange.copy(alpha = 0.4f)
+            if (isAllCompleted || isApproved) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else PocketOrange.copy(alpha = 0.4f)
         ),
     ) {
         Column(
@@ -436,7 +435,7 @@ fun RoadmapCard(
                         imageVector = if (isAllCompleted || isApproved) Icons.Default.CheckCircle else Icons.Default.RocketLaunch,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
-                        tint = if (isAllCompleted || isApproved) PocketGreen else PocketOrange,
+                        tint = if (isAllCompleted || isApproved) MaterialTheme.colorScheme.primary else PocketOrange,
                     )
                     Text(
                         text = roadmap.title.ifBlank { "Implementation Roadmap" },
@@ -450,7 +449,7 @@ fun RoadmapCard(
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isAllCompleted || isApproved) PocketGreen.copy(alpha = 0.15f) else PocketOrange.copy(alpha = 0.15f),
+                    color = if (isAllCompleted || isApproved) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else PocketOrange.copy(alpha = 0.15f),
                 ) {
                     Text(
                         text = when {
@@ -461,7 +460,7 @@ fun RoadmapCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isAllCompleted || isApproved) PocketGreen else PocketOrange,
+                        color = if (isAllCompleted || isApproved) MaterialTheme.colorScheme.primary else PocketOrange,
                     )
                 }
                 IconButton(onClick = { isExpanded = !isExpanded }) {
@@ -532,14 +531,14 @@ fun RoadmapCard(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
-                        tint = PocketGreen,
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         "All steps completed",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = PocketGreen,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             } else if (!roadmap.isApproved && actionsEnabled) {
@@ -609,7 +608,7 @@ private fun RoadmapStepRow(
         Surface(
             shape = CircleShape,
             color = when {
-                isCompleted -> PocketGreen.copy(alpha = 0.2f)
+                isCompleted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                 isInProgress -> PocketOrange.copy(alpha = 0.2f)
                 else -> MaterialTheme.colorScheme.surfaceVariant
             },
@@ -621,7 +620,7 @@ private fun RoadmapStepRow(
                         imageVector = Icons.Default.Check,
                         contentDescription = null,
                         modifier = Modifier.size(12.dp),
-                        tint = PocketGreen,
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 } else {
                     Text(
@@ -813,7 +812,7 @@ fun EngineeringStateBanner(
         EngineeringState.RETESTING -> Triple("Retesting Fix", PocketOrange, Icons.Default.Refresh)
         EngineeringState.REVIEWING -> Triple("Reviewing Changes", MaterialTheme.colorScheme.primary, Icons.Default.FactCheck)
         EngineeringState.WAITING_FOR_APPROVAL -> Triple("Waiting for Approval", MaterialTheme.colorScheme.primary, Icons.Default.Pending)
-        EngineeringState.COMPLETED -> Triple("Verified & Completed", PocketGreen, Icons.Default.CheckCircle)
+        EngineeringState.COMPLETED -> Triple("Verified & Completed", MaterialTheme.colorScheme.primary, Icons.Default.CheckCircle)
         EngineeringState.FAILED -> Triple("Task Failed", MaterialTheme.colorScheme.error, Icons.Default.Error)
         EngineeringState.ROLLED_BACK -> Triple("Rolled Back to Baseline", MaterialTheme.colorScheme.error, Icons.Default.History)
     }

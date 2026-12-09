@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.visual.VisualComparisonPair
 import java.io.File
 
@@ -72,7 +71,7 @@ fun VisualComparisonViewer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Compare, contentDescription = null, tint = PocketGreen)
+                    Icon(Icons.Default.Compare, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text("Visual Comparison", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
                 IconButton(onClick = onDismiss) {
@@ -134,7 +133,7 @@ fun VisualComparisonViewer(
                         shape = RoundedCornerShape(8.dp),
                     ) {
                         Column(Modifier.padding(8.dp)) {
-                            Text("AFTER (Updated)", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = PocketGreen)
+                            Text("AFTER (Updated)", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                             Text(pair.afterSnapshot.title, fontSize = 11.sp, maxLines = 1)
                             Text("Errors: ${pair.afterSnapshot.consoleErrorsCount}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -225,7 +224,7 @@ fun VisualComparisonViewer(
                                     .fillMaxHeight()
                                     .offset(x = splitX - 1.dp)
                                     .width(2.dp)
-                                    .background(PocketGreen),
+                                    .background(MaterialTheme.colorScheme.primary),
                             )
 
                             // Draggable Handle
@@ -234,7 +233,7 @@ fun VisualComparisonViewer(
                                     .offset(x = splitX - 16.dp, y = maxHeight / 2 - 16.dp)
                                     .size(32.dp)
                                     .background(MaterialTheme.colorScheme.surface, CircleShape)
-                                    .border(2.dp, PocketGreen, CircleShape)
+                                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
                                     .pointerInput(Unit) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
@@ -244,7 +243,7 @@ fun VisualComparisonViewer(
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("↔", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PocketGreen)
+                                Text("↔", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }

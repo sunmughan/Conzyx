@@ -41,8 +41,10 @@ import com.codeair.mhe.runtime.BackgroundProtectionHelper
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Code
@@ -133,7 +135,6 @@ import com.codeair.mhe.runtime.EnvironmentUpdateManager
 import com.codeair.mhe.runtime.RuntimeInstallProgress
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -196,6 +197,7 @@ fun SettingsScreen(
     onTogglePermissionPolicy: (com.codeair.mhe.security.PermissionCategory, Boolean) -> Unit = { _, _ -> },
     onClearSecurityAuditLogs: () -> Unit = {},
     onReplayAppTour: () -> Unit = {},
+    onOpenTricks: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val runtimeInstaller = remember { RuntimeInstaller(context) }
@@ -325,6 +327,56 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(9.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "My Tricks",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Text(
+                                "Build automations that run for you",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
 
             item {
                 val currentAuth = authViewModel?.authState?.collectAsStateWithLifecycle()?.value ?: AuthState.Unauthenticated
@@ -526,7 +578,7 @@ fun SettingsScreen(
                                 Text(
                                     statusLabel,
                                     fontSize = 11.sp,
-                                    color = if (installed) PocketGreen else PocketOrange,
+                                    color = if (installed) MaterialTheme.colorScheme.primary else PocketOrange,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -737,7 +789,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.Upload, null, Modifier.size(17.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text("Backup all projects to storage")
+                        Text("Backup all projects to storage", maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = onRestoreWorkspaces,
@@ -745,13 +797,13 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.Download, null, Modifier.size(17.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text("Restore projects from backup")
+                        Text("Restore projects from backup", maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = { showReliabilityHelp = !showReliabilityHelp },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Advanced runtime reliability")
+                        Text("Advanced runtime reliability", maxLines = 1, softWrap = false)
                     }
                     AnimatedVisibility(showReliabilityHelp) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1304,7 +1356,7 @@ fun SettingsScreen(
                                             maxLines = 1,
                                             softWrap = false,
                                             color = when (entry.decision) {
-                                                com.codeair.mhe.security.AuditDecision.ALLOWED -> MaterialTheme.colorScheme.tertiary
+                                                com.codeair.mhe.security.AuditDecision.ALLOWED -> MaterialTheme.colorScheme.primary
                                                 com.codeair.mhe.security.AuditDecision.BLOCKED_DANGEROUS, com.codeair.mhe.security.AuditDecision.DENIED -> MaterialTheme.colorScheme.error
                                                 else -> PocketOrange
                                             },

@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import com.codeair.mhe.visual.*
 import java.text.SimpleDateFormat
@@ -85,7 +84,7 @@ fun VisualDevToolsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.DeveloperMode, null, tint = PocketGreen)
+                    Icon(Icons.Default.DeveloperMode, null, tint = MaterialTheme.colorScheme.primary)
                     Text("Embedded DevTools", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -258,7 +257,7 @@ fun VisualDevToolsSheet(
                             items(networkLogs, key = { it.id }) { net ->
                                 val statusColor = when {
                                     net.isFailed -> MaterialTheme.colorScheme.error
-                                    net.statusCode != null && net.statusCode in 200..299 -> PocketGreen
+                                    net.statusCode != null && net.statusCode in 200..299 -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                                 Surface(
@@ -324,8 +323,8 @@ fun VisualDevToolsSheet(
                         // Toggle inspector banner
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isInspectorActive) PocketGreen.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(1.dp, if (isInspectorActive) PocketGreen else MaterialTheme.colorScheme.outlineVariant),
+                            color = if (isInspectorActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            border = BorderStroke(1.dp, if (isInspectorActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -344,7 +343,7 @@ fun VisualDevToolsSheet(
                                 Button(
                                     onClick = { onToggleInspector(!isInspectorActive) },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isInspectorActive) MaterialTheme.colorScheme.error else PocketGreen,
+                                        containerColor = if (isInspectorActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                     ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 ) {
@@ -374,7 +373,7 @@ fun VisualDevToolsSheet(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text(inspectedElement.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PocketGreen)
+                                                Text(inspectedElement.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
                                                 IconButton(
                                                     onClick = {
                                                         clipboardManager.setText(AnnotatedString(inspectedElement.selector))
@@ -486,7 +485,7 @@ fun VisualDevToolsSheet(
                                         ) {
                                             Column {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Box(Modifier.size(8.dp).background(PocketGreen, CircleShape))
+                                                    Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                                                     Text("Port ${portInfo.port}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                                     Text("${portInfo.responseTimeMs}ms", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
@@ -530,7 +529,7 @@ fun VisualDevToolsSheet(
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 ) {
-                                    Icon(Icons.Default.Compare, null, Modifier.size(14.dp), tint = PocketGreen)
+                                    Icon(Icons.Default.Compare, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.width(4.dp))
                                     Text("View Diff", fontSize = 11.sp)
                                 }
@@ -554,7 +553,7 @@ fun VisualDevToolsSheet(
                                         shape = RoundedCornerShape(8.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isBefore) MaterialTheme.colorScheme.error else if (isAfter) PocketGreen else MaterialTheme.colorScheme.outlineVariant,
+                                            if (isBefore) MaterialTheme.colorScheme.error else if (isAfter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                         ),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
@@ -570,7 +569,7 @@ fun VisualDevToolsSheet(
                                                         Badge(containerColor = MaterialTheme.colorScheme.error) { Text("BEFORE", fontSize = 9.sp) }
                                                     }
                                                     if (isAfter) {
-                                                        Badge(containerColor = PocketGreen) { Text("AFTER", fontSize = 9.sp) }
+                                                        Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("AFTER", fontSize = 9.sp) }
                                                     }
                                                 }
                                                 Text(timeFormat.format(Date(snap.timestamp)), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -93,7 +93,6 @@ import androidx.compose.ui.unit.sp
 import com.codeair.mhe.BuildConfig
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -296,7 +295,7 @@ fun TerminalScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(7.dp)
-                                            .background(PocketGreen, CircleShape),
+                                            .background(MaterialTheme.colorScheme.primary, CircleShape),
                                     )
                                 }
                                 Text(
@@ -442,7 +441,7 @@ fun TerminalScreen(
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
             }
             val terminalBg = if (isDark) Color(0xFF090D14) else MaterialTheme.colorScheme.surface
-            val promptGreen = if (isDark) PocketGreen else Color(0xFF0D7A3E)
+            val promptGreen = MaterialTheme.colorScheme.onSurface
             val commandTextColor = if (isDark) Color(0xFFF0F6FC) else MaterialTheme.colorScheme.onSurface
             val outputTextColor = if (isDark) Color(0xFFC9D1D9) else MaterialTheme.colorScheme.onSurface
             val emptyStateColor = if (isDark) Color(0xFF8B949E) else MaterialTheme.colorScheme.onSurfaceVariant
@@ -707,7 +706,7 @@ private fun TerminalIconKeyButton(icon: androidx.compose.ui.graphics.vector.Imag
 
 @Composable
 private fun TerminalCommandPrompt(promptPath: String, command: String, isDark: Boolean = true) {
-    val promptGreen = if (isDark) PocketGreen else Color(0xFF0D7A3E)
+    val promptGreen = MaterialTheme.colorScheme.onSurface
     val commandColor = if (isDark) Color(0xFFF0F6FC) else MaterialTheme.colorScheme.onSurface
     val promptText = remember(promptPath, command, isDark) {
         buildAnnotatedString {

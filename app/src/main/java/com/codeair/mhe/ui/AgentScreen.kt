@@ -740,7 +740,7 @@ fun AgentScreen(
                                                 // Medium: hardcoded mint was low-contrast
                                                 // on light surfaces; theme tertiary is
                                                 // the same hue, darker in light mode.
-                                                Text("FREE", color = MaterialTheme.colorScheme.tertiary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                Text("FREE", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                         if (option.displayName != option.id) {
@@ -1102,7 +1102,7 @@ fun AgentScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
                                 ) {
-                                    Text("Make ${viewedAgent.title} active", fontWeight = FontWeight.Bold)
+                                    Text("Make ${viewedAgent.title} active", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

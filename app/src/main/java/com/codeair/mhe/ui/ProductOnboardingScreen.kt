@@ -54,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
 
@@ -220,7 +219,7 @@ fun ProductOnboardingScreen(
                                         modifier = Modifier
                                             .size(16.dp)
                                             .padding(top = 2.dp),
-                                        tint = PocketGreen,
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                     Text(
                                         text = highlight,
