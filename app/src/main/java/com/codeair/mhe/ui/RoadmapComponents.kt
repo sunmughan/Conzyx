@@ -116,6 +116,7 @@ fun ModeSelectorBar(
                 ExecutionMode.PLAN -> Icons.Default.Lightbulb to "Plan"
                 ExecutionMode.BUILD -> Icons.Default.Build to "Build"
                 ExecutionMode.UNIFIED -> Icons.Default.RocketLaunch to "Unified"
+                ExecutionMode.CODE -> Icons.Default.Code to "Code"
             }
 
             Surface(

@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.codeair.mhe.data.AppPreferences
+import com.codeair.mhe.model.META_POLL_INTERVAL_SECONDS
 import com.codeair.mhe.runtime.MetaAutomationConfig
 import com.codeair.mhe.runtime.MetaAutomationMode
 import com.codeair.mhe.runtime.MetaAutomationRunner
@@ -46,6 +47,10 @@ data class MetaAutomationUiState(
     val status: MetaAutomationStatus? = null,
     val loginUrl: String? = null,
     val loginHint: String? = null,
+    /** Wall time of the last successful status poll, null before the first one. */
+    val lastPollMillis: Long? = null,
+    /** How many status polls have errored since the dialog opened. */
+    val pollErrorCount: Int = 0,
 ) {
     val questions get() = config.questions()
     val currentQuestion get() = questions.getOrNull(questionIndex)
@@ -414,9 +419,13 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private suspend fun pollStatusOnce() {
-        runCatching { runner.status() }.onSuccess { status ->
-            _state.update { it.copy(status = status) }
-        }
+        runCatching { runner.status() }
+            .onSuccess { status ->
+                _state.update { it.copy(status = status, lastPollMillis = System.currentTimeMillis()) }
+            }
+            .onFailure {
+                _state.update { it.copy(pollErrorCount = it.pollErrorCount + 1) }
+            }
     }
 
     private fun startPolling() {
@@ -424,14 +433,16 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
         pollStartedAtMs = System.currentTimeMillis()
         pollJob = viewModelScope.launch {
             while (true) {
-                delay(15_000L)
-                val status = runCatching { runner.status() }.getOrNull() ?: continue
-                _state.update { it.copy(status = status) }
+                delay(META_POLL_INTERVAL_SECONDS * 1000L)
+                val status = runCatching { runner.status() }.onFailure {
+                    _state.update { it.copy(pollErrorCount = it.pollErrorCount + 1) }
+                }.getOrNull() ?: continue
+                _state.update { it.copy(status = status, lastPollMillis = System.currentTimeMillis()) }
                 if (!status.socialRunning && !status.jobRunning) {
                     // Grace period: the PID file may not be written yet
                     // right after start, so never end a healthy run on
-                    // an early empty poll.
-                    if (System.currentTimeMillis() - pollStartedAtMs < 30_000L) continue
+                    // an early empty poll. Two polls at the 30s interval.
+                    if (System.currentTimeMillis() - pollStartedAtMs < 60_000L) continue
                     // Worker died on its own: drop the session, show Ready.
                     pollJob?.cancel()
                     RuntimeTaskController.unregisterStop(MetaAutomationRunner.SESSION_ID)

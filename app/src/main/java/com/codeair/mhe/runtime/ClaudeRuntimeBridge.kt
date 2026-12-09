@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.codeair.mhe.BuildConfig
+import com.codeair.mhe.data.autoCheckpointsEnabled
 import com.codeair.mhe.model.ChatMessage
 import com.codeair.mhe.model.ChangeItem
 import com.codeair.mhe.model.DiffLine
@@ -182,7 +183,7 @@ class ClaudeRuntimeBridge(
             val installed = installer.installedRuntime()
             installer.ensureSettingsAndHooks()
             val workspace = ensureWorkspace(projectId)
-            createCheckpoint(projectId, workspace)
+            if (context.autoCheckpointsEnabled()) createCheckpoint(projectId, workspace)
             val before = snapshot(workspace)
             formatGateway = if (provider.kind.protocol in setOf(
                     com.codeair.mhe.model.ProviderProtocol.OPENAI_CHAT,

@@ -367,7 +367,18 @@ enum class ExecutionMode(
         "Unified",
         "Plan first with an interactive roadmap for approval before building",
     ),
+    CODE(
+        "Code",
+        "Code mode gives the agent your repo, terminal and GitHub tools",
+    ),
     ;
+
+    /**
+     * Direct, full-tools modes: the agent implements end-to-end with no
+     * roadmap approval gate. CODE is BUILD with the design's name — it
+     * never plans-only and never waits on a roadmap.
+     */
+    val isDirect: Boolean get() = this == BUILD || this == CODE
 
     companion object {
         fun fromStored(value: String?): ExecutionMode = entries.firstOrNull {

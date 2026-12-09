@@ -777,7 +777,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val projectWorkspaceController = com.codeair.mhe.workspace.ProjectWorkspaceController(application)
     val fileOperationsController = com.codeair.mhe.workspace.FileOperationsController()
     val projectMemoryStore = com.codeair.mhe.runtime.ProjectMemoryStore(application.filesDir)
-    val agentOrchestrator = com.codeair.mhe.session.AgentOrchestrator(checkpointManager, projectMemoryStore)
+    val agentOrchestrator = com.codeair.mhe.session.AgentOrchestrator(
+        checkpointManager,
+        projectMemoryStore,
+        autoCheckpointsEnabled = { preferences.autoCheckpointsEnabled },
+    )
     val mcpCredentialStore = com.codeair.mhe.mcp.McpCredentialStore(File(application.filesDir, "mcp"))
     // The live MCP implementation: NDJSON wire protocol, permission gating,
     // audit logging, discovery cache, remote support, credential resolution.
@@ -5256,7 +5260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     val newlyParsedRoadmap = messagesWithRoadmap.mapNotNull { it.roadmap }.lastOrNull()
-                    val latestRoadmap = if (current.executionMode != ExecutionMode.BUILD && newlyParsedRoadmap != null && newlyParsedRoadmap.id != current.activeRoadmap?.id) {
+                    val latestRoadmap = if (!current.executionMode.isDirect && newlyParsedRoadmap != null && newlyParsedRoadmap.id != current.activeRoadmap?.id) {
                         newlyParsedRoadmap
                     } else {
                         completedActiveRoadmap ?: newlyParsedRoadmap ?: current.activeRoadmap
@@ -5380,7 +5384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         val failedNewlyParsedRoadmap = messagesWithRoadmap.mapNotNull { it.roadmap }.lastOrNull()
-                        val latestRoadmap = if (current.executionMode != ExecutionMode.BUILD && failedNewlyParsedRoadmap != null && failedNewlyParsedRoadmap.id != current.activeRoadmap?.id) {
+                        val latestRoadmap = if (!current.executionMode.isDirect && failedNewlyParsedRoadmap != null && failedNewlyParsedRoadmap.id != current.activeRoadmap?.id) {
                             failedNewlyParsedRoadmap
                         } else {
                             completedActiveRoadmap ?: failedNewlyParsedRoadmap ?: current.activeRoadmap
@@ -5792,6 +5796,14 @@ Start with a short explanation before the roadmap: at most 3 short bullets namin
 <execution_mode name="BUILD">
 You are running in BUILD mode.
 Your objective: Directly understand the user request, plan internally, and immediately begin implementing all required changes end-to-end.
+- Read relevant files, edit code, execute build/test commands, verify changes, and report progress.
+- Once finished, summarize what was accomplished with full verification details.
+</execution_mode>
+""".trimIndent()
+            mode == ExecutionMode.CODE -> """
+<execution_mode name="CODE">
+You are running in CODE mode.
+Your objective: Directly understand the user request, plan internally, and immediately begin implementing all required changes end-to-end, using the repo, the terminal and GitHub tools.
 - Read relevant files, edit code, execute build/test commands, verify changes, and report progress.
 - Once finished, summarize what was accomplished with full verification details.
 </execution_mode>

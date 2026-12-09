@@ -171,8 +171,31 @@ class AppPreferences(private val context: Context) {
         set(value) { preferences.edit().putLong("last_tools_auto_update_check_millis", value).commit() }
 
     var executionMode: String
-        get() = preferences.getString("execution_mode", ExecutionMode.UNIFIED.name) ?: ExecutionMode.UNIFIED.name
+        get() = preferences.getString("execution_mode", ExecutionMode.CODE.name) ?: ExecutionMode.CODE.name
         set(value) { preferences.edit().putString("execution_mode", value).commit() }
+
+    /** Settings → General: save a checkpoint before every agent edit. On by default, as the design shows. */
+    var autoCheckpointsEnabled: Boolean
+        get() = preferences.getBoolean("auto_checkpoints_enabled", true)
+        set(value) { preferences.edit().putBoolean("auto_checkpoints_enabled", value).commit() }
+
+    /** Settings → General: editor font size label (Small / Medium / Large). */
+    var editorFontSize: String
+        get() = preferences.getString("editor_font_size", "Medium") ?: "Medium"
+        set(value) { preferences.edit().putString("editor_font_size", value).commit() }
+
+    /** Settings → General: stored name of the project terminal shell (bash / sh / zsh). */
+    var terminalShell: String
+        get() = preferences.getString("terminal_shell", "bash") ?: "bash"
+        set(value) { preferences.edit().putString("terminal_shell", value).commit() }
+
+    /**
+     * Settings → General: app language code. Only English ships in the app,
+     * so the picker offers English alone; the stored value stays "en".
+     */
+    var appLanguage: String
+        get() = preferences.getString("app_language", "en") ?: "en"
+        set(value) { preferences.edit().putString("app_language", value).commit() }
 
     /**
      * Identity keys of completion-banner events the user (or the 3-second
@@ -749,3 +772,7 @@ const val MAX_TRANSCRIPT_MESSAGES = 1000
  */
 internal fun trimTranscriptForPersist(messages: List<ChatMessage>): List<ChatMessage> =
     if (messages.size <= MAX_TRANSCRIPT_MESSAGES) messages else messages.takeLast(MAX_TRANSCRIPT_MESSAGES)
+
+/** Settings → General auto-checkpoints toggle, read by the agent bridges to gate their pre-run checkpoint. */
+fun android.content.Context.autoCheckpointsEnabled(): Boolean =
+    AppPreferences(this).autoCheckpointsEnabled

@@ -22,6 +22,8 @@ class AgentOrchestrator(
     private val memoryStore: ProjectMemoryStore? = null,
     private val gitDomainController: GitDomainController? = null,
     val maxSelfHealingIterations: Int = 3,
+    /** Settings → General auto-checkpoints toggle; when off, no pre-task checkpoint is saved. */
+    private val autoCheckpointsEnabled: () -> Boolean = { true },
 ) {
     val selfHealing = SelfHealingLoop(maxSelfHealingIterations)
 
@@ -56,8 +58,13 @@ class AgentOrchestrator(
         activeProjectId = projectId
         approvalGranted = false
 
-        // Save pre-task checkpoint if manager is configured
-        val cp = checkpointManager?.createCheckpoint(projectId, workspaceDir, "Pre-task baseline: $userGoal")
+        // Save pre-task checkpoint if manager is configured and the
+        // Settings → General auto-checkpoints toggle is on.
+        val cp = if (autoCheckpointsEnabled()) {
+            checkpointManager?.createCheckpoint(projectId, workspaceDir, "Pre-task baseline: $userGoal")
+        } else {
+            null
+        }
         baselineCheckpointId = cp?.id
 
         val initialEvent = EngineeringStepEvent(

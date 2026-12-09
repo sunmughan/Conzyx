@@ -3,6 +3,7 @@ package com.codeair.mhe.runtime
 import android.content.Context
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.codeair.mhe.data.autoCheckpointsEnabled
 import com.codeair.mhe.model.ChangeItem
 import com.codeair.mhe.model.ChatMessage
 import com.codeair.mhe.model.DevStack
@@ -128,7 +129,7 @@ class DshRuntimeBridge(
             }
             installer.ensureDshAndroidCompatibility()
             val workspace = checkpoints.ensureWorkspace(projectId)
-            checkpoints.createCheckpoint(projectId, workspace)
+            if (context.autoCheckpointsEnabled()) checkpoints.createCheckpoint(projectId, workspace)
             val before = checkpoints.snapshot(workspace)
             val baseRoute = DshRouteMapper.forProfile(provider)
             openRouterGateway = if (
