@@ -2423,6 +2423,7 @@ private fun ConzyxDrawer(
     currentScreen: RootScreen,
     onNavigate: (RootScreen) -> Unit,
     onOpenTerminal: () -> Unit,
+    onOpenBlueprint: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2448,6 +2449,7 @@ private fun ConzyxDrawer(
             DrawerNavItem("Agent", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS) { onNavigate(RootScreen.TRICKS); onClose() }
+            DrawerNavItem("Blueprint", Icons.Default.Description, false) { onOpenBlueprint(); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
             DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS) { onNavigate(RootScreen.SETTINGS); onClose() }
             Spacer(Modifier.height(8.dp))
@@ -2529,6 +2531,7 @@ private fun DrawerNavItem(label: String, icon: ImageVector, selected: Boolean, o
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RootScreenHost(
     state: AppUiState,
@@ -2543,6 +2546,7 @@ private fun RootScreenHost(
 ) {
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    var showBlueprint by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -2555,6 +2559,30 @@ private fun RootScreenHost(
         PrivacyPolicyScreen(
             onBack = { showPrivacyPolicy = false },
         )
+    } else if (showBlueprint) {
+        // Artifact Blueprint: provider setup over the real stored profile.
+        // No blueprint generator exists in the app yet, so the Generated
+        // output section honestly reports that nothing was generated.
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Blueprint", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                    navigationIcon = {
+                        IconButton(onClick = { showBlueprint = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                )
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                BlueprintScreen(
+                    currentProfile = state.provider,
+                    onSaveProvider = { profile ->
+                        viewModel.updateProvider(profile, viewModel.getSavedApiKey(profile.kind))
+                    },
+                )
+            }
+        }
     } else {
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -2563,6 +2591,7 @@ private fun RootScreenHost(
                     currentScreen = screen,
                     onNavigate = onSelectScreen,
                     onOpenTerminal = { showQuickTerminal = true },
+                    onOpenBlueprint = { showBlueprint = true },
                     onClose = { drawerScope.launch { drawerState.close() } },
                 )
             },
