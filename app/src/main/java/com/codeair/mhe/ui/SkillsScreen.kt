@@ -26,7 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -47,6 +46,7 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -100,12 +100,20 @@ import com.codeair.mhe.runtime.SkillInfo
 import com.codeair.mhe.runtime.SkillScanReport
 import com.codeair.mhe.runtime.SkillSearchResult
 import com.codeair.mhe.ui.coordinators.McpToolApproval
+import com.codeair.mhe.ui.theme.PocketGreen
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+// Green (#7ED957) lives ONLY on primary CTA buttons, nowhere else:
+// status chips, headers and decorative elements stay white/grey.
 @Composable
-private fun successGreen(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF81C784) else Color(0xFF2E7D32)
+private fun pocketCtaColors() = ButtonDefaults.buttonColors(
+    containerColor = PocketGreen,
+    contentColor = Color.Black,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -177,6 +185,7 @@ fun SkillsScreen(
     var secretTemplate by remember { mutableStateOf<McpCatalogTemplate?>(null) }
     var runDialogServer by remember { mutableStateOf<McpServerInfo?>(null) }
     var runDialogTool by remember { mutableStateOf<McpToolDefinition?>(null) }
+    var detailSkill by remember { mutableStateOf<SkillInfo?>(null) }
 
     val zipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(onImportZip)
@@ -229,13 +238,13 @@ fun SkillsScreen(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("Agent Skills (${installed.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                        text = { Text("Agent Skills (${installed.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         icon = { Icon(Icons.Default.Extension, contentDescription = null, Modifier.size(18.dp)) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("MCP Servers (${mcpServers.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                        text = { Text("MCP Servers (${mcpServers.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         icon = { Icon(Icons.Default.Terminal, contentDescription = null, Modifier.size(18.dp)) }
                     )
                 }
@@ -255,6 +264,7 @@ fun SkillsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -282,6 +292,7 @@ fun SkillsScreen(
                                 enabled = query.trim().length >= 2 && !busy,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(8.dp),
+                                colors = pocketCtaColors(),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             ) {
                                 if (busy) {
@@ -290,7 +301,7 @@ fun SkillsScreen(
                                     Icon(Icons.Default.Search, null, Modifier.size(16.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text("Search skills", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("Search skills", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -302,6 +313,7 @@ fun SkillsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -333,12 +345,13 @@ fun SkillsScreen(
                                     enabled = githubUrl.startsWith("https://github.com/") && !busy && !scanBusy,
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(8.dp),
+                                    colors = pocketCtaColors(),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 ) {
                                     if (scanBusy) {
                                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                     } else {
-                                        Text("Scan URL", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text("Scan URL", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 OutlinedButton(
@@ -351,7 +364,7 @@ fun SkillsScreen(
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 ) {
-                                    Text("Import directly", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("Import directly", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -364,7 +377,7 @@ fun SkillsScreen(
                                 ) {
                                     Icon(Icons.Default.FileUpload, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Upload ZIP", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("Upload ZIP", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 OutlinedButton(
                                     onClick = { folderLauncher.launch(null) },
@@ -375,7 +388,7 @@ fun SkillsScreen(
                                 ) {
                                     Icon(Icons.Default.FolderOpen, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Pick Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("Pick Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -401,6 +414,7 @@ fun SkillsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -430,7 +444,7 @@ fun SkillsScreen(
                                     Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text("Check updates", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("Check updates", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             message?.let { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary) }
                         }
@@ -460,6 +474,7 @@ fun SkillsScreen(
                                 skill = skill,
                                 updateAvailable = skill.name in skillUpdates,
                                 busy = busy,
+                                onClick = { detailSkill = skill },
                                 onUpdate = { onUpdate(skill.name) },
                                 onRemove = { onRemove(skill.name) },
                                 onToggleEnabled = { onToggleSkill(skill.name, it) },
@@ -472,14 +487,22 @@ fun SkillsScreen(
                 if (results.isNotEmpty()) {
                     item { Text("GitHub results", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                     items(results, key = { it.repositoryUrl }) { result ->
-                        Card(Modifier.fillMaxWidth()) {
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        ) {
                             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(result.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(result.description, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                     Text(result.repositoryUrl, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Button(onClick = { onScanGitHub(result.repositoryUrl) }, enabled = !busy && !scanBusy) { Text("Scan") }
+                                Button(
+                                    onClick = { onScanGitHub(result.repositoryUrl) },
+                                    enabled = !busy && !scanBusy,
+                                    colors = pocketCtaColors(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                ) { Text("Scan", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }
@@ -551,7 +574,7 @@ fun SkillsScreen(
                         TextButton(onClick = { showAddCustomMcpDialog = true }) {
                             Icon(Icons.Default.Add, contentDescription = null, Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Add Custom", fontSize = 12.sp)
+                            Text("Add Custom", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -635,7 +658,7 @@ fun SkillsScreen(
                             TextButton(onClick = onClearMcpAuditLogs) {
                                 Icon(Icons.Default.DeleteSweep, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                                 Spacer(Modifier.width(4.dp))
-                                Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -656,7 +679,7 @@ fun SkillsScreen(
                                         if (entry.success) "SUCCESS (${entry.durationMs}ms)" else "ERROR",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (entry.success) successGreen() else MaterialTheme.colorScheme.error
+                                        color = if (entry.success) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
                                     )
                                 }
                                 if (entry.argumentsJson != "{}") {
@@ -760,9 +783,25 @@ fun SkillsScreen(
             },
             confirmButton = {
                 TextButton(onClick = onClearMcpRunResult, enabled = !mcpRunRunning) {
-                    Text("Close")
+                    Text("Close", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        )
+    }
+
+    // Skill detail: tap an installed skill to see its real fields and act
+    // on it (enable, update, export, remove) with the same callbacks.
+    val selectedSkill = detailSkill
+    if (selectedSkill != null) {
+        SkillDetailDialog(
+            skill = selectedSkill,
+            updateAvailable = selectedSkill.name in skillUpdates,
+            busy = busy,
+            onDismiss = { detailSkill = null },
+            onUpdate = { onUpdate(selectedSkill.name) },
+            onRemove = { onRemove(selectedSkill.name); detailSkill = null },
+            onToggleEnabled = { onToggleSkill(selectedSkill.name, it) },
+            onExport = { onExport(selectedSkill.name) },
         )
     }
 }
@@ -795,7 +834,8 @@ private fun McpServerCard(
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -805,17 +845,20 @@ private fun McpServerCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(server.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(server.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.width(6.dp))
+                        // Live/Off comes from the real session state, not
+                        // the enabled flag: a running server is Live.
+                        val isLive = displayState == McpSessionState.RUNNING
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = if (server.enabled) successGreen().copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant
+                            color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
                             Text(
-                                if (server.enabled) "ACTIVE" else "DISABLED",
+                                if (isLive) "Live" else "Off",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (server.enabled) successGreen() else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
@@ -838,26 +881,41 @@ private fun McpServerCard(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            starting = true
-                            startOutcome = onStart(server)
-                            starting = false
-                        }
-                    },
-                    enabled = !busy && server.enabled && !starting && displayState != McpSessionState.RUNNING,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    if (starting) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(14.dp))
+                if (displayState == McpSessionState.RUNNING) {
+                    // Stop is the real lifecycle stop: disabling a server
+                    // stops its running session (McpCoordinator).
+                    OutlinedButton(
+                        onClick = { onToggle(false) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(0.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text("Stop", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (starting) "Starting…" else "Start", fontSize = 11.sp)
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                starting = true
+                                startOutcome = onStart(server)
+                                starting = false
+                            }
+                        },
+                        enabled = !busy && server.enabled && !starting,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        if (starting) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(14.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (starting) "Starting…" else "Start", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
 
                 OutlinedButton(
@@ -869,7 +927,7 @@ private fun McpServerCard(
                 ) {
                     Icon(Icons.Default.Visibility, contentDescription = null, Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Discover Tools", fontSize = 11.sp)
+                    Text("Tools", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 IconButton(
@@ -881,7 +939,7 @@ private fun McpServerCard(
             }
 
             when (displayState) {
-                McpSessionState.RUNNING -> Text("Running", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = successGreen())
+                McpSessionState.RUNNING -> Text("Running", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 McpSessionState.STARTING, McpSessionState.INITIALIZING -> Text("Starting…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 McpSessionState.FAILED -> Text(
                     "Failed to start" + (startOutcome?.error?.let { ": $it" } ?: ""),
@@ -901,7 +959,7 @@ private fun McpServerCard(
                         Text("Available Tools (${tools.size})", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
                         tools.forEach { tool ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("• ${tool.name}", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                                Text("• ${tool.name}", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (tool.description.isNotBlank()) {
                                     Text(" — ${tool.description}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                 } else {
@@ -912,7 +970,7 @@ private fun McpServerCard(
                                     enabled = !busy && server.enabled,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                 ) {
-                                    Text("Run", fontSize = 11.sp)
+                                    Text("Run", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -994,16 +1052,16 @@ private fun McpRunToolDialog(
         confirmButton = {
             if (confirming) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { confirming = false }) { Text("Back") }
-                    Button(onClick = { tryRun(McpToolApproval.ONE_TIME) }) { Text("Allow once") }
-                    Button(onClick = { tryRun(McpToolApproval.ALWAYS_ALLOW) }) { Text("Always allow") }
+                    TextButton(onClick = { confirming = false }) { Text("Back", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Button(onClick = { tryRun(McpToolApproval.ONE_TIME) }, colors = pocketCtaColors()) { Text("Allow once", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Button(onClick = { tryRun(McpToolApproval.ALWAYS_ALLOW) }) { Text("Always allow", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             } else {
-                Button(onClick = { tryRun(McpToolApproval.ONE_TIME) }) { Text("Run") }
+                Button(onClick = { tryRun(McpToolApproval.ONE_TIME) }, colors = pocketCtaColors()) { Text("Run", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     )
 }
@@ -1017,7 +1075,8 @@ private fun McpCatalogCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -1047,12 +1106,12 @@ private fun McpCatalogCard(
             if (isInstalled) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = successGreen().copy(alpha = 0.15f)
+                    color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = successGreen(), modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(2.dp))
-                        Text("Installed", fontSize = 11.sp, color = successGreen(), fontWeight = FontWeight.SemiBold)
+                        Text("Installed", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             } else {
@@ -1060,10 +1119,11 @@ private fun McpCatalogCard(
                     onClick = onInstall,
                     enabled = !busy,
                     shape = RoundedCornerShape(6.dp),
+                    colors = pocketCtaColors(),
                     modifier = Modifier.heightIn(min = 48.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                 ) {
-                    Text("Install", fontSize = 11.sp)
+                    Text("Install", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1100,6 +1160,14 @@ private fun McpTemplateSecretsDialog(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    "Command: ${template.defaultCommand}",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 template.requiredEnv.forEach { name ->
                     val state = values.getValue(name)
                     OutlinedTextField(
@@ -1115,14 +1183,15 @@ private fun McpTemplateSecretsDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(template.requiredEnv.associateWith { values.getValue(it).value }) },
-                enabled = complete
+                enabled = complete,
+                colors = pocketCtaColors(),
             ) {
-                Text("Install")
+                Text("Save & install", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     )
@@ -1204,14 +1273,14 @@ private fun AddCustomMcpDialog(
                                 modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(0.dp),
-                            ) { Text(label, fontSize = 11.sp) }
+                            ) { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         } else {
                             OutlinedButton(
                                 onClick = { transport = option },
                                 modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(0.dp),
-                            ) { Text(label, fontSize = 11.sp) }
+                            ) { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                     }
                 }
@@ -1237,14 +1306,14 @@ private fun AddCustomMcpDialog(
                                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(0.dp),
-                                ) { Text(label, fontSize = 11.sp) }
+                                ) { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             } else {
                                 OutlinedButton(
                                     onClick = { authType = option },
                                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(0.dp),
-                                ) { Text(label, fontSize = 11.sp) }
+                                ) { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }
@@ -1348,14 +1417,78 @@ private fun AddCustomMcpDialog(
                     remoteUrl.isNotBlank() && (authType == McpAuthType.NONE || credentialValue.isNotBlank())
                 } else {
                     command.isNotBlank()
-                }
+                },
+                colors = pocketCtaColors(),
             ) {
-                Text("Add Server")
+                Text("Add Server", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    )
+}
+
+// Skill detail: only fields SkillInfo actually carries (name, description,
+// source, install date, on-disk path, enabled). No invented capabilities.
+@Composable
+private fun SkillDetailDialog(
+    skill: SkillInfo,
+    updateAvailable: Boolean,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onUpdate: () -> Unit,
+    onRemove: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onExport: () -> Unit,
+) {
+    val installedDate = remember(skill.installedAtMillis) {
+        SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(skill.installedAtMillis))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(skill.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (skill.description.isNotBlank()) {
+                    Text(skill.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("Source: ${skill.source}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Installed: $installedDate", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(skill.path, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Enabled", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Switch(checked = skill.enabled, onCheckedChange = onToggleEnabled, enabled = !busy)
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (updateAvailable && skill.source.startsWith("https://github.com/", ignoreCase = true)) {
+                    Button(onClick = onUpdate, enabled = !busy, colors = pocketCtaColors()) {
+                        Text("Update", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                OutlinedButton(onClick = onExport, enabled = !busy) {
+                    Text("Export", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onRemove, enabled = !busy) {
+                    Text("Remove", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(onClick = onDismiss) { Text("Close", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
     )
@@ -1366,12 +1499,17 @@ private fun SkillCard(
     skill: SkillInfo,
     updateAvailable: Boolean,
     busy: Boolean,
+    onClick: () -> Unit = {},
     onUpdate: () -> Unit,
     onRemove: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onExport: () -> Unit = {},
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
         Column(
             Modifier
                 .padding(14.dp)
@@ -1400,9 +1538,9 @@ private fun SkillCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (updateAvailable && skill.source.startsWith("https://github.com/", ignoreCase = true)) {
-                    TextButton(onClick = onUpdate, enabled = !busy) { Text("Update", fontSize = 12.sp) }
+                    TextButton(onClick = onUpdate, enabled = !busy) { Text("Update", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
-                TextButton(onClick = onExport, enabled = !busy) { Text("Export", fontSize = 12.sp) }
+                TextButton(onClick = onExport, enabled = !busy) { Text("Export", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 IconButton(onClick = onRemove, enabled = !busy, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "Remove skill", modifier = Modifier.size(18.dp))
                 }
@@ -1419,7 +1557,7 @@ private fun SkillScanReportCard(
     onInstallRelease: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val verdictColor = if (report.isSkill) successGreen() else MaterialTheme.colorScheme.error
+    val verdictColor = if (report.isSkill) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -1506,8 +1644,9 @@ private fun SkillScanReportCard(
                         enabled = !busy,
                         modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                         shape = RoundedCornerShape(8.dp),
+                        colors = pocketCtaColors(),
                     ) {
-                        Text("Install", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("Install", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     val release = report.release
                     if (release != null && release.newerThanBranch) {
@@ -1517,7 +1656,7 @@ private fun SkillScanReportCard(
                             modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                             shape = RoundedCornerShape(8.dp),
                         ) {
-                            Text("Install ${release.tag}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Install ${release.tag}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
