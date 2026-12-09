@@ -151,6 +151,8 @@ import com.codeair.mhe.ui.components.YouTubeVideoDialog
 import com.codeair.mhe.util.YouTubeUrlValidator
 import com.codeair.mhe.voice.VoiceCommand
 import com.codeair.mhe.voice.VoiceCommandParser
+import com.codeair.mhe.voice.VoiceRunState
+import com.codeair.mhe.voice.VoiceScreen
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -2425,6 +2427,7 @@ private fun ConzyxDrawer(
     onNavigate: (RootScreen) -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBlueprint: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2452,6 +2455,7 @@ private fun ConzyxDrawer(
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS) { onNavigate(RootScreen.TRICKS); onClose() }
             DrawerNavItem("Blueprint", Icons.Default.Description, false) { onOpenBlueprint(); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
+            DrawerNavItem("Voice", Icons.Default.Mic, false) { onOpenVoice(); onClose() }
             DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS) { onNavigate(RootScreen.SETTINGS); onClose() }
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -2548,6 +2552,7 @@ private fun RootScreenHost(
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showBlueprint by rememberSaveable { mutableStateOf(false) }
+    var showVoice by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -2560,6 +2565,81 @@ private fun RootScreenHost(
         PrivacyPolicyScreen(
             onBack = { showPrivacyPolicy = false },
         )
+    } else if (showVoice) {
+        // Voice: the six built-in commands + ShowStatus, over the real
+        // run state. Actions run through the real ViewModel paths.
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Voice commands", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                    navigationIcon = {
+                        IconButton(onClick = { showVoice = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                )
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                val snapshot = state.orchestratorSnapshot
+                val stepTotal = snapshot?.planSteps?.size?.takeIf { it > 0 }
+                val stepIndex = snapshot?.let { snap ->
+                    stepTotal?.let { (snap.currentStepIndex + 1).coerceAtMost(it) }
+                }
+                VoiceScreen(
+                    runState = VoiceRunState(
+                        agentTitle = state.agentKind.title,
+                        isRunning = state.isRunning,
+                        stepIndex = stepIndex,
+                        stepTotal = stepTotal,
+                        stepName = snapshot?.planSteps?.getOrNull(snapshot.currentStepIndex),
+                        taskStartedAtMillis = state.taskStartedAtMillis,
+                        // Only an error count exists for the current run as
+                        // a failure summary; 1 when one is recorded, else 0.
+                        errorCount = if (snapshot?.failureSummary != null) 1 else 0,
+                        runName = snapshot?.currentTaskGoal ?: state.activeProject?.name.orEmpty(),
+                        lastAgentReply = state.messages.lastOrNull { !it.fromUser }?.text,
+                    ),
+                    onRunTests = {
+                        val dir = viewModel.activeProjectWorkspaceRoot()
+                        if (dir == null) {
+                            "No project open."
+                        } else {
+                            val command = detectPaletteBuildCommand(dir, true)
+                            if (command == null) {
+                                "No test command detected for this project."
+                            } else {
+                                viewModel.requestProjectTerminalCommand(command)
+                                "Running $command in the project terminal."
+                            }
+                        }
+                    },
+                    onStopRun = {
+                        val wasRunning = state.isRunning || state.projectTerminalRunning
+                        viewModel.stopTask()
+                        viewModel.stopProjectTerminalCommand()
+                        if (wasRunning) "Run stopped." else "No run is active."
+                    },
+                    onSaveCheckpoint = {
+                        viewModel.createWorkspaceCheckpoint("Voice checkpoint")?.let { "Checkpoint saved: ${it.label}" }
+                            ?: "No project open — nothing to checkpoint."
+                    },
+                    onOpenGitHub = {
+                        val project = state.activeProject
+                        if (project == null) {
+                            false
+                        } else {
+                            // GitHub Studio is a tab of the open project
+                            // workspace; there is no direct deep-link to it,
+                            // so this opens the workspace (Studio is one tap
+                            // away on its Studio tab).
+                            viewModel.openProject(project)
+                            showVoice = false
+                            true
+                        }
+                    },
+                )
+            }
+        }
     } else if (showBlueprint) {
         // Artifact Blueprint: provider setup over the real stored profile.
         // No blueprint generator exists in the app yet, so the Generated
@@ -2593,6 +2673,7 @@ private fun RootScreenHost(
                     onNavigate = onSelectScreen,
                     onOpenTerminal = { showQuickTerminal = true },
                     onOpenBlueprint = { showBlueprint = true },
+                    onOpenVoice = { showVoice = true },
                     onClose = { drawerScope.launch { drawerState.close() } },
                 )
             },
@@ -2789,6 +2870,7 @@ private fun RootScreenHost(
                     onUpdateAllToolsAndSkills = { viewModel.autoUpdateToolsAndSkills(force = true) },
                     onOpenPrivacyPolicy = { showPrivacyPolicy = true },
                     onOpenDiagnostics = onOpenDiagnostics,
+                    onOpenVoice = { showVoice = true },
                     authViewModel = authViewModel,
                     onNavigateToAuth = onNavigateToAuth,
                     onBackupWorkspaces = { viewModel.backupAllWorkspaces() },
