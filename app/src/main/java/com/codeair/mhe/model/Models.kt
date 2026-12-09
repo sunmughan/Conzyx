@@ -202,6 +202,12 @@ data class Project(
     val rootPath: String = "",
     val updatedAtMillis: Long = System.currentTimeMillis(),
     val kind: ProjectKind = ProjectKind.PROJECT,
+    /** Branch new clones check out and the detail screen reports; default "main". */
+    val defaultBranch: String = "main",
+    /** Per-project auto checkpoints: when false, agent runs skip the pre-task baseline checkpoint. */
+    val autoCheckpoints: Boolean = true,
+    /** Installed skill this project was started from, if any; "" = none. */
+    val skillTemplate: String = "",
 ) {
     val formattedUpdatedAt: String
         get() {

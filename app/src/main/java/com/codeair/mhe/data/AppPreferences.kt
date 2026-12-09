@@ -309,6 +309,9 @@ class AppPreferences(private val context: Context) {
                 put("rootPath", p.rootPath)
                 put("updatedAtMillis", p.updatedAtMillis)
                 put("kind", p.kind.name)
+                put("defaultBranch", p.defaultBranch)
+                put("autoCheckpoints", p.autoCheckpoints)
+                put("skillTemplate", p.skillTemplate)
             })
         }
         preferences.edit().putString("projects_json", arr.toString()).commit()
@@ -359,6 +362,9 @@ class AppPreferences(private val context: Context) {
                         else -> runCatching { ProjectKind.valueOf(storedKind) }
                             .getOrDefault(ProjectKind.PROJECT)
                     },
+                    defaultBranch = obj.optString("defaultBranch", "main").ifBlank { "main" },
+                    autoCheckpoints = obj.optBoolean("autoCheckpoints", true),
+                    skillTemplate = obj.optString("skillTemplate", ""),
                 )
             }
         }.getOrDefault(emptyList())

@@ -242,6 +242,13 @@ data class RuntimeHealthSnapshot(
     val memoryMaxBytes: Long = 0L,
 )
 
+/** GitHub state for one project, read off disk + the API: null repo = no remote origin. */
+data class ProjectGitHubStats(
+    val repoFullName: String? = null,
+    /** Open PR count; null when it could not be loaded (not signed in / network error). */
+    val openPullRequests: Int? = null,
+)
+
 data class AppUiState(
     val startupStage: StartupStage = StartupStage.CHECKING,
     val startupProgress: Float = 0f,
@@ -270,6 +277,11 @@ data class AppUiState(
     val projectImportMessage: String? = null,
     val gitCloneRunning: Boolean = false,
     val gitCloneMessage: String? = null,
+    /** Branch + auto-checkpoints the New-project dialog chose for an Import-from-GitHub clone; consumed once by the clone. */
+    val pendingCloneBranch: String? = null,
+    val pendingCloneAutoCheckpoints: Boolean = true,
+    /** Workspace tab a project-detail quick action asked for ("chat"/"terminal"/"files"/"changes"); consumed once by WorkspaceScreen. */
+    val workspaceTabRequest: String? = null,
     val githubAuthStatus: GitHubAuthStatus = GitHubAuthStatus.DISCONNECTED,
     val githubLogin: String? = null,
     val githubUserCode: String? = null,
@@ -2621,7 +2633,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun consumeToast() = _state.update { it.copy(toastMessage = null) }
     fun showToast(message: String) = _state.update { it.copy(toastMessage = message) }
 
-    fun createProject(name: String, folderUri: Uri? = null) {
+    fun createProject(
+        name: String,
+        folderUri: Uri? = null,
+        defaultBranch: String = "main",
+        autoCheckpoints: Boolean = true,
+        skillTemplate: String = "",
+    ) {
         if (name.isBlank() && folderUri == null) return
         if (folderUri != null) {
             _state.update { it.copy(projectImporting = true, projectImportMessage = "Creating project and binding folder…") }
@@ -2646,6 +2664,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             description = "Imported from device storage",
                             language = "General",
                             slug = slug,
+                            defaultBranch = defaultBranch.ifBlank { "main" },
+                            autoCheckpoints = autoCheckpoints,
+                            skillTemplate = skillTemplate,
                         )
                         val nestedRoot = detectNestedProjectRoot(preliminary)
                         val projectRoot = nestedRoot?.let { File(destination, it) } ?: destination
@@ -2693,6 +2714,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             description = "Starter web project",
             language = "TypeScript",
             slug = slug,
+            defaultBranch = defaultBranch.ifBlank { "main" },
+            autoCheckpoints = autoCheckpoints,
+            skillTemplate = skillTemplate,
         )
 
         val current = _state.value
@@ -3098,6 +3122,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cloneGitHubRepository(repository: GitHubRepository) =
         gitHubAuthCoordinator.cloneGitHubRepository(repository)
 
+    /** Remembers the New-project dialog's branch + auto-checkpoints for the next GitHub clone. */
+    fun startGitHubImportWithOptions(defaultBranch: String, autoCheckpoints: Boolean) {
+        _state.update {
+            it.copy(
+                pendingCloneBranch = defaultBranch.ifBlank { "main" },
+                pendingCloneAutoCheckpoints = autoCheckpoints,
+            )
+        }
+    }
+
     fun cancelGitClone() = gitHubAuthCoordinator.cancelGitClone()
     // ---- Milestone 1: GitHub auth moved to GitHubAuthCoordinator. ----
     fun startGitHubLogin() =
@@ -3426,6 +3460,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         liveProcess: List<ActivityItem>,
         isRunning: Boolean,
     ): List<ScratchpadItem> = agentChatController.deriveScratchpadItems(roadmap, liveProcess, isRunning)
+
+    /** Opens the project and starts a fresh chat inside it ("+ New chat in <project>"). */
+    fun openProjectNewChat(project: Project) {
+        openProject(project)
+        createChat()
+    }
+
+    /** Asks the workspace to open on a tab once ("terminal"/"files"/"changes"/"chat"). */
+    fun requestWorkspaceTab(tab: String) {
+        _state.update { it.copy(workspaceTabRequest = tab) }
+    }
+
+    fun consumeWorkspaceTabRequest() {
+        _state.update { it.copy(workspaceTabRequest = null) }
+    }
+
+    /** Checkpoints for any project by id (the coordinator version only serves the active one). */
+    fun listCheckpointsForProject(projectId: String): List<com.codeair.mhe.workspace.WorkspaceCheckpoint> =
+        checkpointManager.listCheckpoints(projectId)
+
+    /** Real file + folder counts under a project's workspace dir, skipping .git. */
+    fun projectFileCounts(projectId: String): Pair<Int, Int> {
+        val root = File(getApplication<Application>().filesDir, "workspaces/$projectId")
+        if (!root.isDirectory) return 0 to 0
+        var files = 0
+        var folders = 0
+        root.walkTopDown().onEnter { dir -> dir.name != ".git" }.forEach { entry ->
+            if (entry.isFile) files += 1 else if (entry.isDirectory && entry != root) folders += 1
+        }
+        return files to folders
+    }
+
+    /** Linked repo (from the project's git origin) + its real open-PR count. */
+    fun loadProjectGitHubStats(project: Project, onResult: (ProjectGitHubStats) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val config = File(getApplication<Application>().filesDir, "workspaces/${project.id}/.git/config")
+            val originUrl = runCatching {
+                var inOrigin = false
+                config.useLines { lines ->
+                    lines.firstNotNullOfOrNull { line ->
+                        val trimmed = line.trim()
+                        when {
+                            trimmed.startsWith("[remote") -> {
+                                inOrigin = trimmed.contains("\"origin\"")
+                                null
+                            }
+                            trimmed.startsWith("[") -> {
+                                inOrigin = false
+                                null
+                            }
+                            inOrigin && trimmed.startsWith("url =") -> trimmed.removePrefix("url =").trim()
+                            else -> null
+                        }
+                    }
+                }
+            }.getOrNull()
+            val repoFullName = originUrl?.let { repoFullNameFromRemoteUrl(it) }
+            if (repoFullName == null || preferences.githubLogin.isBlank()) {
+                onResult(ProjectGitHubStats(repoFullName = repoFullName, openPullRequests = null))
+                return@launch
+            }
+            val openCount = runCatching {
+                gitHubClient.pullRequests("", repoFullName).count { it.state == "open" }
+            }.getOrNull()
+            onResult(ProjectGitHubStats(repoFullName = repoFullName, openPullRequests = openCount))
+        }
+    }
 
     fun createChat() {
         val current = _state.value
@@ -4462,6 +4563,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             workspaceDir = workspaceDir,
             userGoal = requestText,
             plan = emptyList(),
+            autoCheckpoints = project.autoCheckpoints,
         )
         agentOrchestrator.saveState(getApplication<Application>().filesDir, project.id)
         val scopedAfterStart = sessionScopeFor(project.id, targetChatId)
@@ -5765,6 +5867,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 workspaceDir = workspaceDir,
                 userGoal = effectivePrompt,
                 plan = targetRoadmap?.steps?.map { it.title } ?: emptyList(),
+                autoCheckpoints = activeProj.autoCheckpoints,
             )
         }
         val resumeSessionId = UUID.randomUUID().toString()

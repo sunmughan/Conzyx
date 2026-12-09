@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,9 +47,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.data.AppPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -89,6 +95,12 @@ data class Trick(
     val runs: Int,
     val createdAtMillis: Long,
     val target: String = "",
+    /** What starts the trick, e.g. "New pull request opened"; "" = not set. */
+    val trigger: String = "",
+    /** What the trick does, e.g. "Post a short summary in chat"; "" = not set. */
+    val action: String = "",
+    /** Steps saved from a chat that worked; empty for blank tricks. */
+    val steps: List<String> = emptyList(),
 ) {
     val icon: ImageVector
         get() = when (template) {
@@ -97,6 +109,45 @@ data class Trick(
             TrickTemplate.AUTO_REPLY -> Icons.Default.Reply
         }
 }
+
+internal val trickTriggers = listOf(
+    "New pull request opened",
+    "New issue opened",
+    "Workflow run failed",
+    "Every morning",
+)
+
+internal val trickActions = listOf(
+    "Post a short summary in chat",
+    "Reply and add a label",
+    "Send a morning summary",
+    "Flag the failure",
+)
+
+/** Template a trigger + action pair runs as. Morning summaries run locally; the rest are armed recipes. */
+internal fun templateForTriggerAction(trigger: String, action: String): TrickTemplate = when {
+    trigger == "Every morning" || action == "Send a morning summary" -> TrickTemplate.DAILY_REPORT
+    trigger == "New pull request opened" || trigger == "Workflow run failed" -> TrickTemplate.REPO_WATCHER
+    else -> TrickTemplate.AUTO_REPLY
+}
+
+internal data class TrickBadgeState(val name: String, val detail: String, val earned: Boolean)
+
+/** Badge thresholds match the design: Starter 1, Builder 10, Master 25, streak badge 7 days. */
+internal fun trickBadgeStates(trickCount: Int, streak: Int): List<TrickBadgeState> = listOf(
+    TrickBadgeState("Trick Starter", "Built your first trick", trickCount >= 1),
+    TrickBadgeState("Trick Builder", "Built 10 tricks", trickCount >= 10),
+    TrickBadgeState("Trick Master", "Build 25 tricks", trickCount >= 25),
+    TrickBadgeState("7 day trick streak", "Build a trick 7 days in a row", streak >= 7),
+)
+
+internal data class PastChat(
+    val projectId: String,
+    val projectName: String,
+    val chatId: String,
+    val title: String,
+    val updatedAtMillis: Long,
+)
 
 private const val TRICKS_PREFS = "tricks_preferences"
 private const val TRICKS_KEY = "tricks_json"
@@ -123,6 +174,11 @@ class TricksStore(private val context: Context) {
                     runs = obj.optInt("runs", 0),
                     createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
                     target = obj.optString("target", ""),
+                    trigger = obj.optString("trigger", ""),
+                    action = obj.optString("action", ""),
+                    steps = obj.optJSONArray("steps")?.let { arr ->
+                        List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
+                    } ?: emptyList(),
                 )
             }
         }.getOrDefault(emptyList())
@@ -140,7 +196,10 @@ class TricksStore(private val context: Context) {
                     .put("enabled", trick.enabled)
                     .put("runs", trick.runs)
                     .put("createdAtMillis", trick.createdAtMillis)
-                    .put("target", trick.target),
+                    .put("target", trick.target)
+                    .put("trigger", trick.trigger)
+                    .put("action", trick.action)
+                    .put("steps", JSONArray().apply { trick.steps.forEach { put(it) } }),
             )
         }
         prefs.edit().putString(TRICKS_KEY, arr.toString()).apply()
@@ -269,13 +328,53 @@ fun TricksScreen() {
     BackHandler(enabled = route != "list") { route = "list" }
 
     celebrationStreak?.let { streak ->
+        val days = weekDays()
+        val today = epochDay(System.currentTimeMillis())
         AlertDialog(
             onDismissRequest = { celebrationStreak = null },
-            title = { Text("Trick streak: $streak days", maxLines = 1, softWrap = false) },
-            text = { Text("You ran a trick today. Keep it going tomorrow.") },
+            title = { Text("🔥 TRICK STREAK", maxLines = 1, softWrap = false) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("$streak Day Trick Streak!", fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text("You built a trick with Conzyx $streak ${if (streak == 1) "day" else "days"} in a row.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        days.forEachIndexed { index, day ->
+                            val ran = day in runDays
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .background(
+                                        color = if (ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(9.dp),
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (day == today && !ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                        shape = RoundedCornerShape(9.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    weekDayLetters[index],
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (ran) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    Text("Tricks built ${tricks.size} of 25 for Trick Master", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (tricks.size < 25) "Next badge: Trick Master at 25 tricks built." else "Trick Master earned.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { celebrationStreak = null }) {
-                    Text("Nice", maxLines = 1, softWrap = false)
+                    Text("Continue", maxLines = 1, softWrap = false)
                 }
             },
         )
@@ -328,11 +427,13 @@ fun TricksScreen() {
         "build" -> {
             BuildTrickScreen(
                 onBack = { route = "list" },
-                onCreate = { name, template, target ->
+                onCreate = { name, template, target, trigger, action, steps ->
                     val created = Trick(
                         id = UUID.randomUUID().toString(),
                         name = name.trim(),
-                        description = when (template) {
+                        description = if (steps.isNotEmpty()) {
+                            "Saved from a chat that worked."
+                        } else when (template) {
                             TrickTemplate.DAILY_REPORT -> "Builds a short report of your projects for today."
                             TrickTemplate.REPO_WATCHER -> "Watches ${target.ifBlank { "a repo you pick" }} and tells you when it changes."
                             TrickTemplate.AUTO_REPLY -> "Replies to new messages with your saved greeting while you are away."
@@ -342,6 +443,9 @@ fun TricksScreen() {
                         runs = 0,
                         createdAtMillis = System.currentTimeMillis(),
                         target = target.trim(),
+                        trigger = trigger,
+                        action = action,
+                        steps = steps,
                     )
                     store.saveTricks(tricks + created)
                     refresh()
@@ -353,9 +457,19 @@ fun TricksScreen() {
             TricksListScreen(
                 tricks = tricks,
                 runDays = runDays,
+                projectCount = runCatching { AppPreferences(context).loadProjects().size }.getOrDefault(0),
                 onOpenTrick = { id ->
                     detailId = id
                     route = "detail"
+                },
+                onTryTrick = { trick ->
+                    // Only the daily report runs locally today; the other
+                    // templates are armed recipes, so trying one opens it.
+                    if (trick.template == TrickTemplate.DAILY_REPORT) runDailyReport(trick)
+                    else {
+                        detailId = trick.id
+                        route = "detail"
+                    }
                 },
                 onToggle = { trick, enabled -> updateTrick(trick.copy(enabled = enabled)) },
                 onBuild = { route = "build" },
@@ -368,7 +482,9 @@ fun TricksScreen() {
 private fun TricksListScreen(
     tricks: List<Trick>,
     runDays: Set<Long>,
+    projectCount: Int,
     onOpenTrick: (String) -> Unit,
+    onTryTrick: (Trick) -> Unit,
     onToggle: (Trick, Boolean) -> Unit,
     onBuild: () -> Unit,
 ) {
@@ -401,9 +517,14 @@ private fun TricksListScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Bolt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("$streak day streak", fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            Spacer(Modifier.weight(1f))
-                            Text("${tricks.size} tricks built", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Column(Modifier.weight(1f)) {
+                                Text("🔥 $streak ${if (streak == 1) "day" else "days"} streak", fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                Text("Build again tomorrow", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Tricks built — ${tricks.size}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                Text("Across $projectCount ${if (projectCount == 1) "project" else "projects"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            }
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -450,8 +571,8 @@ private fun TricksListScreen(
                             Text(trick.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             Text(trick.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(10.dp))
-                            TextButton(onClick = { onOpenTrick(trick.id) }) {
-                                Text("Open trick", maxLines = 1, softWrap = false)
+                            TextButton(onClick = { onTryTrick(trick) }) {
+                                Text("Try it", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -459,10 +580,18 @@ private fun TricksListScreen(
             }
 
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    TrickBadge("Trick Starter", earned = tricks.size >= 1, modifier = Modifier.weight(1f))
-                    TrickBadge("Trick Builder", earned = tricks.size >= 3, modifier = Modifier.weight(1f))
-                    TrickBadge("Trick Master", earned = tricks.size >= 10, modifier = Modifier.weight(1f))
+                val badges = trickBadgeStates(tricks.size, streak)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        badges.take(2).forEach { badge ->
+                            TrickBadge(badge, modifier = Modifier.weight(1f))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        badges.drop(2).forEach { badge ->
+                            TrickBadge(badge, modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 
@@ -491,10 +620,20 @@ private fun TricksListScreen(
                             Text(trick.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${trick.runs} runs", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                         }
-                        Switch(
-                            checked = trick.enabled,
-                            onCheckedChange = { onToggle(trick, it) },
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Switch(
+                                checked = trick.enabled,
+                                onCheckedChange = { onToggle(trick, it) },
+                            )
+                            Text(
+                                if (trick.enabled) "Live" else "Paused",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
@@ -514,29 +653,46 @@ private fun TricksListScreen(
 }
 
 @Composable
-private fun TrickBadge(name: String, earned: Boolean, modifier: Modifier = Modifier) {
+private fun TrickBadge(badge: TrickBadgeState, modifier: Modifier = Modifier) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (earned) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (badge.earned) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
         modifier = modifier,
     ) {
-        Row(
+        Column(
             Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (!earned) {
-                Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!badge.earned) {
+                    Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    badge.name,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (badge.earned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Text(
-                name,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (earned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                badge.detail,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (badge.earned) "Earned" else "Locked",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (badge.earned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -608,6 +764,33 @@ private fun TrickDetailScreen(
                     }
                 }
             }
+            if (trick.trigger.isNotBlank() || trick.action.isNotBlank() || trick.steps.isNotEmpty()) {
+                item {
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("How it works", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            if (trick.trigger.isNotBlank()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Trigger", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                    Text(trick.trigger, fontSize = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (trick.action.isNotBlank()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Action", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                    Text(trick.action, fontSize = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (trick.steps.isNotEmpty()) {
+                                Text("Saved steps", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                trick.steps.forEachIndexed { index, step ->
+                                    Text("${index + 1}. $step", fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -663,11 +846,125 @@ private fun TrickDetailScreen(
 @Composable
 private fun BuildTrickScreen(
     onBack: () -> Unit,
-    onCreate: (name: String, template: TrickTemplate, target: String) -> Unit,
+    onCreate: (name: String, template: TrickTemplate, target: String, trigger: String, action: String, steps: List<String>) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("") }
-    var template by rememberSaveable { mutableStateOf(TrickTemplate.DAILY_REPORT) }
+    var startFrom by rememberSaveable { mutableStateOf("chat") }
+    var trigger by rememberSaveable { mutableStateOf(trickTriggers.first()) }
+    var action by rememberSaveable { mutableStateOf(trickActions.first()) }
     var target by rememberSaveable { mutableStateOf("") }
+    var pastChats by remember { mutableStateOf<List<PastChat>>(emptyList()) }
+    var selectedChat by remember { mutableStateOf<PastChat?>(null) }
+    var selectedChatSteps by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showChatPicker by remember { mutableStateOf(false) }
+    var showTriggerPicker by remember { mutableStateOf(false) }
+    var showActionPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        pastChats = withContext(Dispatchers.IO) {
+            val prefs = AppPreferences(context)
+            prefs.loadProjects().flatMap { project ->
+                prefs.loadProjectChats(project.id).map { chat ->
+                    PastChat(project.id, project.name, chat.id, chat.title, chat.updatedAtMillis)
+                }
+            }.sortedByDescending { it.updatedAtMillis }.take(20)
+        }
+    }
+
+    fun pickChat(chat: PastChat) {
+        selectedChat = chat
+        showChatPicker = false
+        selectedChatSteps = emptyList()
+        scope.launch(Dispatchers.IO) {
+            val messages = AppPreferences(context).loadMessages(chat.projectId, chat.chatId)
+            selectedChatSteps = messages
+                .filter { it.fromUser }
+                .map { it.text.trim() }
+                .filter { it.isNotBlank() }
+                .take(10)
+        }
+    }
+
+    if (showChatPicker) {
+        AlertDialog(
+            onDismissRequest = { showChatPicker = false },
+            title = { Text("Choose a chat", maxLines = 1, softWrap = false) },
+            text = {
+                if (pastChats.isEmpty()) {
+                    Text("No past chats yet — start a chat first.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 350.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(pastChats, key = { it.projectId + "/" + it.chatId }) { chat ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth().clickable { pickChat(chat) },
+                            ) {
+                                Column(Modifier.padding(11.dp)) {
+                                    Text(chat.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    Text(chat.projectName, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showChatPicker = false }) { Text("Cancel", maxLines = 1, softWrap = false) }
+            },
+        )
+    }
+    if (showTriggerPicker) {
+        AlertDialog(
+            onDismissRequest = { showTriggerPicker = false },
+            title = { Text("Trigger", maxLines = 1, softWrap = false) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    trickTriggers.forEach { option ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { trigger = option; showTriggerPicker = false }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = trigger == option, onClick = { trigger = option; showTriggerPicker = false })
+                            Spacer(Modifier.width(8.dp))
+                            Text(option, fontSize = 14.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTriggerPicker = false }) { Text("Cancel", maxLines = 1, softWrap = false) }
+            },
+        )
+    }
+    if (showActionPicker) {
+        AlertDialog(
+            onDismissRequest = { showActionPicker = false },
+            title = { Text("Action", maxLines = 1, softWrap = false) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    trickActions.forEach { option ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { action = option; showActionPicker = false }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = action == option, onClick = { action = option; showActionPicker = false })
+                            Spacer(Modifier.width(8.dp))
+                            Text(option, fontSize = 14.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showActionPicker = false }) { Text("Cancel", maxLines = 1, softWrap = false) }
+            },
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -685,6 +982,13 @@ private fun BuildTrickScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
+                Text(
+                    "Turn a repeated task into a trick you can run again in one tap.",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -694,42 +998,112 @@ private fun BuildTrickScreen(
                 )
             }
             item {
-                Text("Pick a template", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                Text("Start from", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
-            items(TrickTemplate.entries) { entry ->
+            item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (template == entry) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().clickable { template = entry },
+                    color = if (startFrom == "chat") MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable { startFrom = "chat" },
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = template == entry, onClick = { template = entry })
+                        RadioButton(selected = startFrom == "chat", onClick = { startFrom = "chat" })
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                entry.label,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                when (entry) {
-                                    TrickTemplate.DAILY_REPORT -> "A short report of your projects for today."
-                                    TrickTemplate.REPO_WATCHER -> "Watches a repo and tells you when it changes."
-                                    TrickTemplate.AUTO_REPLY -> "Replies with your saved greeting while away."
-                                },
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Text("A chat that worked", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Save the steps as a trick", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
-            if (template == TrickTemplate.REPO_WATCHER) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (startFrom == "blank") MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable { startFrom = "blank" },
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = startFrom == "blank", onClick = { startFrom = "blank" })
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Blank trick", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Pick a trigger and an action", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            if (startFrom == "chat") {
+                item {
+                    if (pastChats.isEmpty()) {
+                        Text(
+                            "No past chats yet — start a chat first.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth().clickable { showChatPicker = true },
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Chat that worked", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                    Text(
+                                        selectedChat?.let { "${it.projectName} · ${it.title}" } ?: "Choose a chat",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (selectedChatSteps.isNotEmpty()) {
+                                        Text(
+                                            "${selectedChatSteps.size} steps saved",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                                Text("›", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable { showTriggerPicker = true },
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Trigger", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Text(trigger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("›", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable { showActionPicker = true },
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Action", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Text(action, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("›", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (trigger != "Every morning") {
                 item {
                     OutlinedTextField(
                         value = target,
@@ -742,13 +1116,28 @@ private fun BuildTrickScreen(
             }
             item {
                 Button(
-                    onClick = { onCreate(name, template, target) },
-                    enabled = name.isNotBlank(),
+                    onClick = {
+                        onCreate(
+                            name,
+                            templateForTriggerAction(trigger, action),
+                            target,
+                            trigger,
+                            action,
+                            if (startFrom == "chat") selectedChatSteps else emptyList(),
+                        )
+                    },
+                    enabled = name.isNotBlank() && (startFrom == "blank" || selectedChat != null),
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 12.dp),
                 ) {
-                    Text("Create trick", maxLines = 1, softWrap = false)
+                    Text("Save trick", maxLines = 1, softWrap = false)
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Saved tricks appear in My Tricks and count toward your badges.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
             }
         }
