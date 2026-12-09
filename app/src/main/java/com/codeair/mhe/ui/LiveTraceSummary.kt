@@ -42,7 +42,9 @@ private val pathTokenRegex = Regex("""[A-Za-z0-9_.\-/]+""")
 private val workflowWordRegex = Regex("(?i)\\bworkflow\\b")
 
 private fun extractPaths(detail: String): List<String> =
-    pathTokenRegex.findAll(detail).map { it.value.trim('.', ',', ';', ':') }
+    // Trim trailing punctuation only: a leading dot is part of the path
+    // (".github/workflows/build.yml"), trimming it would corrupt it.
+    pathTokenRegex.findAll(detail).map { it.value.trimEnd('.', ',', ';', ':') }
         .filter { token ->
             val isPath = token.contains("/") && (token.contains(".") || token.startsWith("."))
             val isFile = token.matches(Regex("""[A-Za-z0-9_][A-Za-z0-9_.\-]*\.[A-Za-z]{1,5}"""))
