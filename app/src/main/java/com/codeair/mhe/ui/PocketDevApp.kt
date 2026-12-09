@@ -199,7 +199,9 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -453,6 +455,7 @@ fun PocketDevApp(
             },
             onRename = { id, name -> viewModel.renameProject(id, name) },
             onDelete = { id -> viewModel.deleteProject(id) },
+            onNewChat = { project -> viewModel.openProjectNewChat(project) },
             onBack = { navigator.closeOverlay() },
         )
         return
@@ -3069,6 +3072,15 @@ private fun RootScreenHost(
                     onCloneGitHub = viewModel::cloneGitHubRepository,
                     onRenameProject = viewModel::renameProject,
                     onDeleteProject = viewModel::deleteProject,
+                    onNewChat = viewModel::openProjectNewChat,
+                    onRequestWorkspaceTab = viewModel::requestWorkspaceTab,
+                    onStartGitHubImport = viewModel::startGitHubImportWithOptions,
+                    mcpLiveCount = state.mcpServers.count { server ->
+                        viewModel.mcpToolRegistry.serverState(server.id) == com.codeair.mhe.mcp.McpSessionState.RUNNING
+                    },
+                    onLoadProjectGitHubStats = viewModel::loadProjectGitHubStats,
+                    onProjectFileCounts = viewModel::projectFileCounts,
+                    onListCheckpoints = viewModel::listCheckpointsForProject,
                     onSettings = { onSelectScreen(RootScreen.SETTINGS) },
                     onPing = viewModel::pingApi,
                     onToggleTheme = viewModel::toggleTheme,
@@ -4264,7 +4276,7 @@ private fun ProjectsScreen(
     state: AppUiState,
     listState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
     onOpen: (Project) -> Unit,
-    onCreate: (String, Uri?) -> Unit,
+    onCreate: (String, Uri?, String, Boolean, String?) -> Unit,
     onScaffoldTemplate: (com.codeair.mhe.workspace.ProjectTemplate) -> Unit = {},
     onCreateQuickProject: () -> Unit,
     onImportZip: (Uri) -> Unit,
@@ -4278,6 +4290,13 @@ private fun ProjectsScreen(
     onCloneGitHub: (GitHubRepository) -> Unit,
     onRenameProject: (String, String) -> Unit,
     onDeleteProject: (String) -> Unit,
+    onNewChat: (Project) -> Unit = {},
+    onRequestWorkspaceTab: (String) -> Unit = {},
+    onStartGitHubImport: (String, Boolean) -> Unit = { _, _ -> },
+    mcpLiveCount: Int = 0,
+    onLoadProjectGitHubStats: (Project, (ProjectGitHubStats) -> Unit) -> Unit = { _, _ -> },
+    onProjectFileCounts: (String) -> Pair<Int, Int> = { 0 to 0 },
+    onListCheckpoints: (String) -> List<WorkspaceCheckpoint> = { emptyList() },
     onSettings: () -> Unit,
     onPing: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -4295,9 +4314,16 @@ private fun ProjectsScreen(
     var repositorySearch by rememberSaveable { mutableStateOf("") }
     var repositoryOwnerFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
+    var startFrom by rememberSaveable { mutableStateOf("blank") }
+    var defaultBranch by rememberSaveable { mutableStateOf("main") }
+    var autoCheckpoints by rememberSaveable { mutableStateOf(true) }
+    var selectedSkillTemplate by rememberSaveable { mutableStateOf("") }
     var selectedFolderUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var selectedFolderName by rememberSaveable { mutableStateOf<String?>(null) }
     val projects = state.projects
+    var detailProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showRecents by rememberSaveable { mutableStateOf(false) }
+    val detailProject = detailProjectId?.let { id -> projects.firstOrNull { it.id == id } }
     val context = LocalContext.current
     val selectFolderForNewProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -4321,6 +4347,29 @@ private fun ProjectsScreen(
     LaunchedEffect(state.appUpdate?.versionCode) {
         if (state.appUpdate != null) showUpdateDialog = true
     }
+    if (detailProject != null) {
+        ProjectDetailScreen(
+            project = detailProject,
+            state = state,
+            mcpLiveCount = mcpLiveCount,
+            onBack = { detailProjectId = null },
+            onNewChat = { onNewChat(detailProject) },
+            onOpenTab = { tab ->
+                onOpen(detailProject)
+                onRequestWorkspaceTab(tab)
+            },
+            onLoadGitHubStats = onLoadProjectGitHubStats,
+            onProjectFileCounts = onProjectFileCounts,
+            onListCheckpoints = onListCheckpoints,
+        )
+    } else if (showRecents) {
+        RecentsScreen(
+            sessions = state.sessionHistory,
+            projects = projects,
+            onBack = { showRecents = false },
+            onOpenProject = { project -> onOpen(project) },
+        )
+    } else {
     Scaffold(
         topBar = {
             Column(
@@ -4532,9 +4581,14 @@ private fun ProjectsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Your projects", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (projects.size > 3) {
-                        TextButton(onClick = onOpenAllProjects) {
-                            Text("View All", color = PocketOrange, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { showRecents = true }) {
+                            Text("Recents", color = PocketOrange, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
+                        if (projects.size > 3) {
+                            TextButton(onClick = onOpenAllProjects) {
+                                Text("View All", color = PocketOrange, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -4592,9 +4646,10 @@ private fun ProjectsScreen(
                         project = project,
                         taskRunning = state.isRunning && state.activeProject?.id == project.id,
                         terminalRunning = state.projectTerminalRunning && state.activeProject?.id == project.id,
-                        onOpen = { onOpen(project) },
+                        onOpen = { detailProjectId = project.id },
                         onRename = { onRenameProject(project.id, it) },
                         onDelete = { onDeleteProject(project.id) },
+                        onNewChat = { onNewChat(project) },
                     )
                 }
                 if (projects.size > 3) {
@@ -4613,10 +4668,15 @@ private fun ProjectsScreen(
             }
         }
     }
+    } // else: project list
     var selectedTemplate by rememberSaveable { mutableStateOf(com.codeair.mhe.workspace.ProjectTemplate.NONE) }
     if (showCreate) AlertDialog(
         onDismissRequest = {
             showCreate = false
+            startFrom = "blank"
+            defaultBranch = "main"
+            autoCheckpoints = true
+            selectedSkillTemplate = ""
             selectedFolderUri = null
             selectedFolderName = null
             selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
@@ -4633,6 +4693,70 @@ private fun ProjectsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("Start from", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                StartFromOption(
+                    selected = startFrom == "blank",
+                    title = "Blank project",
+                    subtitle = "Empty folder, agent sets it up",
+                    onClick = { startFrom = "blank" },
+                )
+                StartFromOption(
+                    selected = startFrom == "github",
+                    title = "Import from GitHub",
+                    subtitle = "Clone any repo you own",
+                    onClick = { startFrom = "github" },
+                )
+                StartFromOption(
+                    selected = startFrom == "skill",
+                    title = "Use a skill template",
+                    subtitle = "Start with tools preloaded",
+                    onClick = { startFrom = "skill" },
+                )
+                if (startFrom == "skill") {
+                    if (state.skills.isEmpty()) {
+                        Text(
+                            "No skills installed yet — install one from the Skills tab first.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        state.skills.filter { it.enabled }.forEach { skill ->
+                            val isSel = selectedSkillTemplate == skill.name
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (isSel) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier.fillMaxWidth().clickable { selectedSkillTemplate = skill.name },
+                            ) {
+                                Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(skill.name, fontSize = 12.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    if (skill.description.isNotBlank()) {
+                                        Text(skill.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = defaultBranch,
+                    onValueChange = { defaultBranch = it },
+                    label = { Text("Default branch") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Auto checkpoints", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text("Recommended for agent edits", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                    }
+                    Switch(checked = autoCheckpoints, onCheckedChange = { autoCheckpoints = it })
+                }
+                if (startFrom == "blank") {
                 Text("Starter Template:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -4656,6 +4780,7 @@ private fun ProjectsScreen(
                         }
                     }
                 }
+                } // Starter Template chips apply to a blank project only.
                 if (selectedFolderUri != null) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -4703,28 +4828,59 @@ private fun ProjectsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Text(
+                    "The agent gets repo, terminal and GitHub access for this project only.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     val tmpl = selectedTemplate
-                    onCreate(name, selectedFolderUri)
-                    if (tmpl != com.codeair.mhe.workspace.ProjectTemplate.NONE) {
-                        onScaffoldTemplate(tmpl)
+                    val branch = defaultBranch.ifBlank { "main" }
+                    if (startFrom == "github") {
+                        // No project is created here: the branch + toggle are
+                        // remembered for the clone the GitHub picker starts.
+                        onStartGitHubImport(branch, autoCheckpoints)
+                        showGitHubDialog = true
+                    } else {
+                        onCreate(
+                            name,
+                            selectedFolderUri,
+                            branch,
+                            autoCheckpoints,
+                            if (startFrom == "skill") selectedSkillTemplate else "",
+                        )
+                        if (startFrom == "blank" && tmpl != com.codeair.mhe.workspace.ProjectTemplate.NONE) {
+                            onScaffoldTemplate(tmpl)
+                        }
                     }
                     showCreate = false
                     name = ""
+                    startFrom = "blank"
+                    defaultBranch = "main"
+                    autoCheckpoints = true
+                    selectedSkillTemplate = ""
                     selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
                     selectedFolderUri = null
                     selectedFolderName = null
                 },
-                enabled = name.isNotBlank() || selectedFolderUri != null,
-            ) { Text("Create") }
+                enabled = when (startFrom) {
+                    "github" -> true
+                    "skill" -> (name.isNotBlank() || selectedFolderUri != null) && selectedSkillTemplate.isNotBlank()
+                    else -> name.isNotBlank() || selectedFolderUri != null
+                },
+            ) { Text(if (startFrom == "github") "Continue to GitHub" else "Create", maxLines = 1, softWrap = false) }
         },
         dismissButton = {
             TextButton(onClick = {
                 showCreate = false
+                startFrom = "blank"
+                defaultBranch = "main"
+                autoCheckpoints = true
+                selectedSkillTemplate = ""
                 selectedFolderUri = null
                 selectedFolderName = null
                 selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
@@ -5082,6 +5238,7 @@ private fun ProjectCard(
     onOpen: () -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
+    onNewChat: () -> Unit = {},
 ) {
     var menuOpen by rememberSaveable(project.id) { mutableStateOf(false) }
     var showRename by rememberSaveable(project.id) { mutableStateOf(false) }
@@ -5128,6 +5285,11 @@ private fun ProjectCard(
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Project options") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
+                        text = { Text("+ New chat in ${project.name}", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Chat, null) },
+                        onClick = { menuOpen = false; onNewChat() },
+                    )
+                    DropdownMenuItem(
                         text = { Text("Rename project") },
                         leadingIcon = { Icon(Icons.Default.Edit, null) },
                         onClick = { menuOpen = false; renameText = project.name; showRename = true },
@@ -5158,6 +5320,327 @@ private fun ProjectCard(
             confirmButton = { TextButton(onClick = { onDelete(); showDelete = false }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { showDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Relative time ("12 min ago") for timestamps that are not a Project's own updatedAt. */
+private fun formatRelativeTime(millis: Long): String {
+    val diff = System.currentTimeMillis() - millis
+    val minutes = diff / 60_000
+    val hours = minutes / 60
+    val days = hours / 24
+    return when {
+        diff < 0 || minutes < 1 -> "Just now"
+        minutes < 60 -> "$minutes min ago"
+        hours < 24 -> "$hours hr ago"
+        days == 1L -> "Yesterday"
+        days < 7 -> "$days days ago"
+        else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(millis))
+    }
+}
+
+private fun sessionStatusLabel(status: com.codeair.mhe.session.AgentSessionStatus): String = when (status) {
+    com.codeair.mhe.session.AgentSessionStatus.COMPLETED -> "Done"
+    com.codeair.mhe.session.AgentSessionStatus.RUNNING -> "Running"
+    com.codeair.mhe.session.AgentSessionStatus.FAILED -> "Failed"
+    com.codeair.mhe.session.AgentSessionStatus.INTERRUPTED -> "Stopped"
+}
+
+@Composable
+private fun StartFromOption(
+    selected: Boolean,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = selected, onClick = onClick)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProjectDetailScreen(
+    project: Project,
+    state: AppUiState,
+    mcpLiveCount: Int,
+    onBack: () -> Unit,
+    onNewChat: () -> Unit,
+    onOpenTab: (String) -> Unit,
+    onLoadGitHubStats: (Project, (ProjectGitHubStats) -> Unit) -> Unit,
+    onProjectFileCounts: (String) -> Pair<Int, Int>,
+    onListCheckpoints: (String) -> List<WorkspaceCheckpoint>,
+) {
+    BackHandler(onBack = onBack)
+    var fileCounts by remember(project.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var lastCheckpointMillis by remember(project.id) { mutableStateOf<Long?>(null) }
+    var gitHubStats by remember(project.id) { mutableStateOf<ProjectGitHubStats?>(null) }
+    LaunchedEffect(project.id) {
+        withContext(Dispatchers.IO) {
+            fileCounts = onProjectFileCounts(project.id)
+            lastCheckpointMillis = onListCheckpoints(project.id).maxOfOrNull { it.timestamp }
+        }
+        onLoadGitHubStats(project) { stats -> gitHubStats = stats }
+    }
+    val branch = if (state.activeProject?.id == project.id && state.gitStatusInfo.isGitRepo) {
+        state.gitStatusInfo.currentBranch
+    } else {
+        project.defaultBranch
+    }
+    val lastRun = state.sessionHistory.filter { it.projectId == project.id }.maxByOrNull { it.updatedAt }
+    val (files, folders) = fileCounts ?: (0 to 0)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(project.name, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(branch, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                when {
+                                    gitHubStats == null -> "Checking GitHub…"
+                                    gitHubStats?.repoFullName != null -> "GitHub linked · ${gitHubStats?.repoFullName}"
+                                    else -> "Not linked to GitHub"
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text("$mcpLiveCount MCP live", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        if (project.description.isNotBlank()) {
+                            Text(project.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("Default branch ${project.defaultBranch}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        Text(
+                            "Auto checkpoints ${if (project.autoCheckpoints) "on" else "off"}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        if (project.skillTemplate.isNotBlank()) {
+                            Text("Started from skill ${project.skillTemplate}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            item {
+                Text("Quick actions", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onNewChat,
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("New chat", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenTab("terminal") },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("Open terminal", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { onOpenTab("files") },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("View files", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenTab("changes") },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("Checkpoints", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+            item {
+                Text("Project stats", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+            item {
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ProjectStatRow(
+                            label = "Last run",
+                            value = lastRun?.let {
+                                val outcome = when (it.status) {
+                                    com.codeair.mhe.session.AgentSessionStatus.COMPLETED -> "passed"
+                                    com.codeair.mhe.session.AgentSessionStatus.FAILED -> "failed"
+                                    com.codeair.mhe.session.AgentSessionStatus.RUNNING -> "running"
+                                    com.codeair.mhe.session.AgentSessionStatus.INTERRUPTED -> "stopped"
+                                }
+                                "${it.initialPrompt.take(48)} · $outcome"
+                            } ?: "No runs yet",
+                        )
+                        ProjectStatRow(
+                            label = "Files",
+                            value = if (fileCounts == null) "Counting…" else "$files files, $folders folders",
+                            onClick = { onOpenTab("files") },
+                        )
+                        ProjectStatRow(
+                            label = "Checkpoints",
+                            value = lastCheckpointMillis?.let { "Last saved ${formatRelativeTime(it)}" } ?: "No checkpoints yet",
+                            onClick = { onOpenTab("changes") },
+                        )
+                        ProjectStatRow(
+                            label = "Open pull requests",
+                            value = when {
+                                gitHubStats == null -> "Checking…"
+                                gitHubStats?.repoFullName == null -> "Not linked to GitHub"
+                                gitHubStats?.openPullRequests == null -> "Sign in to GitHub to load"
+                                gitHubStats?.openPullRequests == 0 -> "None open"
+                                else -> "${gitHubStats?.openPullRequests} waiting for review"
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectStatRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(12.dp))
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RecentsScreen(
+    sessions: List<com.codeair.mhe.session.PersistedAgentSession>,
+    projects: List<Project>,
+    onBack: () -> Unit,
+    onOpenProject: (Project) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val todayDay = System.currentTimeMillis() / 86_400_000L
+    val grouped = sessions.sortedByDescending { it.updatedAt }.groupBy { session ->
+        when (session.updatedAt / 86_400_000L) {
+            todayDay -> "Today"
+            todayDay - 1 -> "Yesterday"
+            else -> "Earlier"
+        }
+    }
+    val order = listOf("Today", "Yesterday", "Earlier")
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Recents", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+    ) { padding ->
+        if (sessions.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Text("No recent activity yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            return@Scaffold
+        }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            order.forEach { group ->
+                val items = grouped[group].orEmpty()
+                if (items.isNotEmpty()) {
+                    item {
+                        Text(group, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                    items(items, key = { it.sessionId }) { session ->
+                        val project = projects.firstOrNull { it.id == session.projectId }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                project?.let { onOpenProject(it) }
+                            },
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        session.initialPrompt.ifBlank { "Agent run" },
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${session.projectTitle} · ${formatRelativeTime(session.updatedAt)}",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(sessionStatusLabel(session.status), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -5417,6 +5900,7 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
+<<<<<<< HEAD
     // Gap fix (drawer 2.10): land on the requested tab (GitHub Studio)
     // once, then clear the request so later opens land on Chat.
     LaunchedEffect(initialWorkspaceTab) {
@@ -5433,6 +5917,16 @@ private fun WorkspaceScreen(
         viewModel?.listWorkspaceCheckpoints().orEmpty().any { checkpoint ->
             checkpoint.label.startsWith("Pre-task baseline") && checkpoint.timestamp >= startedAt
         }
+    }
+    // Project-detail quick actions ask for a tab by name; apply once, then clear.
+    LaunchedEffect(state.workspaceTabRequest) {
+        when (state.workspaceTabRequest) {
+            "terminal" -> selectedTab = WorkspaceTab.TERMINAL
+            "files" -> selectedTab = WorkspaceTab.FILES
+            "changes" -> selectedTab = WorkspaceTab.CHANGES
+            "chat" -> selectedTab = WorkspaceTab.CHAT
+        }
+        if (state.workspaceTabRequest != null) viewModel?.consumeWorkspaceTabRequest()
     }
     // CDP live entry (Phase A): the agent's attached browser tab, if any.
     // Null when no attach file exists. The floating live-browser button and
@@ -9176,6 +9670,7 @@ private fun AllProjectsScreen(
     onOpen: (Project) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
+    onNewChat: (Project) -> Unit = {},
     onBack: () -> Unit,
 ) {
     Scaffold(
@@ -9205,6 +9700,7 @@ private fun AllProjectsScreen(
                     onOpen = { onOpen(project) },
                     onRename = { onRename(project.id, it) },
                     onDelete = { onDelete(project.id) },
+                    onNewChat = { onNewChat(project) },
                 )
             }
         }

@@ -248,7 +248,7 @@ class GitHubAuthCoordinator(
     }
 
     fun clonePublicGitRepository(url: String) {
-        cloneGitRepository(url = url, repositoryName = null, branch = null, useGitHubCli = false)
+        cloneGitRepository(url = url, repositoryName = null, branch = host.state().pendingCloneBranch, useGitHubCli = false)
     }
 
     fun cloneGitHubRepository(repository: GitHubRepository) {
@@ -256,7 +256,9 @@ class GitHubAuthCoordinator(
             host.updateState { it.copy(githubAuthStatus = GitHubAuthStatus.DISCONNECTED, githubMessage = "Connect GitHub again") }
             return
         }
-        cloneGitRepository(repository.cloneUrl, repository.fullName, repository.defaultBranch, useGitHubCli = true)
+        // The New-project dialog's Default branch wins over the repo default when set.
+        val branch = host.state().pendingCloneBranch ?: repository.defaultBranch
+        cloneGitRepository(repository.cloneUrl, repository.fullName, branch, useGitHubCli = true)
     }
 
     /**
@@ -331,6 +333,8 @@ class GitHubAuthCoordinator(
                             language = metadata.second,
                             slug = identity.slug,
                             kind = ProjectKind.QUICK_PROJECT,
+                            defaultBranch = branch?.takeIf { it.isNotBlank() } ?: "main",
+                            autoCheckpoints = host.state().pendingCloneAutoCheckpoints,
                         )
                     } catch (error: Throwable) {
                         workspace.deleteRecursively()
@@ -345,7 +349,7 @@ class GitHubAuthCoordinator(
             result.onSuccess { project ->
                 val chat = ProjectChat(title = "New chat")
                 preferences.saveProjectChats(project.id, listOf(chat))
-                host.updateState { current -> current.copy(projects = listOf(project) + current.projects) }
+                host.updateState { current -> current.copy(projects = listOf(project) + current.projects, pendingCloneBranch = null, pendingCloneAutoCheckpoints = true) }
                 preferences.saveProjects(host.state().projects)
                 openProject(project)
                 host.updateState { it.copy(gitCloneRunning = false, gitCloneMessage = null, toastMessage = "Repository cloned successfully") }
@@ -358,6 +362,8 @@ class GitHubAuthCoordinator(
                     it.copy(
                         gitCloneRunning = false,
                         gitCloneMessage = null,
+                        pendingCloneBranch = null,
+                        pendingCloneAutoCheckpoints = true,
                         toastMessage = if (wasCancelled) "Clone cancelled" else "Clone failed: ${error.message?.lineSequence()?.lastOrNull()?.take(180) ?: "Unknown error"}",
                     )
                 }

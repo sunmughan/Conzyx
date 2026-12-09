@@ -53,14 +53,15 @@ class AgentOrchestrator(
         workspaceDir: File,
         userGoal: String,
         plan: List<String> = emptyList(),
+        autoCheckpoints: Boolean = true,
     ) {
         selfHealing.reset()
         activeProjectId = projectId
         approvalGranted = false
 
-        // Save pre-task checkpoint if manager is configured and the
-        // Settings → General auto-checkpoints toggle is on.
-        val cp = if (autoCheckpointsEnabled()) {
+        // Settings → General auto-checkpoints toggle is on AND the
+        // project has auto checkpoints on; off means no baseline is kept.
+        val cp = if (autoCheckpoints && autoCheckpointsEnabled()) {
             checkpointManager?.createCheckpoint(projectId, workspaceDir, "Pre-task baseline: $userGoal")
         } else {
             null
