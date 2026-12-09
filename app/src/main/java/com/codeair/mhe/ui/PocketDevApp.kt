@@ -266,7 +266,9 @@ import com.codeair.mhe.model.AgentKind
 import com.codeair.mhe.model.ChangeItem
 import com.codeair.mhe.model.ChatMessage
 import com.codeair.mhe.model.ChatAttachment
+import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.model.ExecutionMode
+import com.codeair.mhe.model.editorFontSizeSp
 import com.codeair.mhe.model.ActiveRoadmap
 import com.codeair.mhe.model.RoadmapStep
 import com.codeair.mhe.model.RoadmapComment
@@ -2977,6 +2979,7 @@ private fun RootScreenHost(
                     state = state,
                     onOpenTricks = { onSelectScreen(RootScreen.TRICKS) },
                     onSetThemeMode = viewModel::setThemeMode,
+                    onSetExecutionMode = viewModel::setExecutionMode,
                     onClearTerminal = viewModel::clearTerminal,
                     onInstallDevStack = viewModel::installDevStack,
                     onUpdateDevStack = viewModel::updateDevStack,
@@ -5329,6 +5332,8 @@ private fun WorkspaceScreen(
             onShowToast = { message -> viewModel?.showToast(message) },
             onSaveSecondary = { path, text -> onSaveFile(path, text) },
             onCheckRuntimeHealth = { viewModel?.getRuntimeHealthSnapshot() ?: RuntimeHealthSnapshot() },
+            // Settings → General editor font size, read live from preferences.
+            editorFontSizeSp = editorFontSizeSp(AppPreferences(context).editorFontSize),
         )
         return
     }

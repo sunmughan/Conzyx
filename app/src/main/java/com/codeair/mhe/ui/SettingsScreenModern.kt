@@ -127,7 +127,11 @@ import com.codeair.mhe.model.AgentKind
 import com.codeair.mhe.model.DEEPSEEK_HARNESS_PROVIDERS
 import com.codeair.mhe.model.DSH_PROTOCOL_PROVIDERS
 import com.codeair.mhe.model.DevStack
+import com.codeair.mhe.model.EDITOR_FONT_SIZE_OPTIONS
+import com.codeair.mhe.model.ExecutionMode
+import com.codeair.mhe.model.availableTerminalShells
 import com.codeair.mhe.model.providersForAgent
+import com.codeair.mhe.model.terminalShellLabel
 import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.runtime.AntigravityAuthStatus
 import com.codeair.mhe.runtime.EnvironmentComponentState
@@ -167,6 +171,7 @@ private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS,
 fun SettingsScreen(
     state: AppUiState,
     onSetThemeMode: (AppThemeMode) -> Unit,
+    onSetExecutionMode: (ExecutionMode) -> Unit = {},
     onClearTerminal: () -> Unit,
     onInstallDevStack: (DevStack) -> Unit = {},
     onUpdateDevStack: (DevStack) -> Unit = {},
@@ -415,6 +420,16 @@ fun SettingsScreen(
             }
 
             item {
+                var autoCheckpoints by remember { mutableStateOf(appPrefs.autoCheckpointsEnabled) }
+                var editorFontSize by remember { mutableStateOf(appPrefs.editorFontSize) }
+                var terminalShell by remember { mutableStateOf(appPrefs.terminalShell) }
+                var appLanguage by remember { mutableStateOf(appPrefs.appLanguage) }
+                var picker by rememberSaveable { mutableStateOf<GeneralPicker?>(null) }
+                // Shells really present in the installed rootfs; only these are offered.
+                val shells = remember {
+                    runCatching { availableTerminalShells(runtimeInstaller.installedRuntimeOrNull()?.rootfs) }
+                        .getOrDefault(listOf("bash"))
+                }
                 SettingsAccordion(
                     title = "General",
                     subtitle = "Mode, checkpoints, editor & terminal",
@@ -422,8 +437,29 @@ fun SettingsScreen(
                     expanded = expanded == SettingsSection.GENERAL,
                     onClick = { toggle(SettingsSection.GENERAL) },
                 ) {
-                    GeneralRow("Default mode", state.executionMode.title)
-                    GeneralRow("Auto checkpoints", "On · before each agent task")
+                    GeneralPickerRow(
+                        label = "Default mode",
+                        subtitle = "New chats open in ${state.executionMode.title} mode",
+                        value = state.executionMode.title,
+                        onClick = { picker = GeneralPicker.MODE },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Auto checkpoints", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                            Text("Before every agent edit", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = autoCheckpoints,
+                            onCheckedChange = {
+                                appPrefs.autoCheckpointsEnabled = it
+                                autoCheckpoints = it
+                            },
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -431,16 +467,80 @@ fun SettingsScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Confirm before push", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                            Text("Ask before pushing commits to remote", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Ask before pushing to main", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = !state.allowGitPush,
                             onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.GIT_PUSH, !it) },
                         )
                     }
-                    GeneralRow("Editor font size", "Medium · 13sp monospace")
-                    GeneralRow("Terminal shell", "Bash")
-                    GeneralRow("Language", java.util.Locale.getDefault().displayLanguage.ifBlank { "English" })
+                    GeneralPickerRow(
+                        label = "Editor font size",
+                        subtitle = editorFontSize,
+                        value = null,
+                        onClick = { picker = GeneralPicker.FONT },
+                    )
+                    GeneralPickerRow(
+                        label = "Terminal shell",
+                        subtitle = "Default project shell",
+                        value = terminalShellLabel(terminalShell),
+                        onClick = { picker = GeneralPicker.SHELL },
+                    )
+                    GeneralPickerRow(
+                        label = "Language",
+                        subtitle = "English",
+                        value = null,
+                        onClick = { picker = GeneralPicker.LANGUAGE },
+                    )
+                    when (picker) {
+                        GeneralPicker.MODE -> GeneralPickerDialog(
+                            title = "Default mode",
+                            options = listOf(ExecutionMode.CODE, ExecutionMode.PLAN, ExecutionMode.BUILD, ExecutionMode.UNIFIED).map { it.title },
+                            selected = state.executionMode.title,
+                            onDismiss = { picker = null },
+                            onSelect = { title ->
+                                ExecutionMode.entries.firstOrNull { it.title == title }?.let(onSetExecutionMode)
+                                picker = null
+                            },
+                        )
+                        GeneralPicker.FONT -> GeneralPickerDialog(
+                            title = "Editor font size",
+                            options = EDITOR_FONT_SIZE_OPTIONS,
+                            selected = editorFontSize,
+                            onDismiss = { picker = null },
+                            onSelect = {
+                                appPrefs.editorFontSize = it
+                                editorFontSize = it
+                                picker = null
+                            },
+                        )
+                        GeneralPicker.SHELL -> GeneralPickerDialog(
+                            title = "Terminal shell",
+                            options = shells.map(::terminalShellLabel),
+                            selected = terminalShellLabel(terminalShell),
+                            onDismiss = { picker = null },
+                            onSelect = { label ->
+                                shells.firstOrNull { terminalShellLabel(it) == label }?.let {
+                                    appPrefs.terminalShell = it
+                                    terminalShell = it
+                                }
+                                picker = null
+                            },
+                        )
+                        GeneralPicker.LANGUAGE -> GeneralPickerDialog(
+                            title = "Language",
+                            options = listOf("English"),
+                            selected = "English",
+                            note = "Only English is available in this version.",
+                            onDismiss = { picker = null },
+                            onSelect = {
+                                appPrefs.appLanguage = "en"
+                                appLanguage = "en"
+                                picker = null
+                            },
+                        )
+                        null -> Unit
+                    }
                 }
             }
 
@@ -1860,29 +1960,76 @@ private fun ModernThemeChoice(title: String, icon: ImageVector, selected: Boolea
     }
 }
 
+private enum class GeneralPicker { MODE, FONT, SHELL, LANGUAGE }
+
 @Composable
-private fun GeneralRow(label: String, value: String) {
+private fun GeneralPickerRow(label: String, subtitle: String, value: String?, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            label,
-            Modifier.weight(1f, fill = false).padding(end = 8.dp),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            value,
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(label, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        value?.let {
+            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            Spacer(Modifier.width(6.dp))
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
         )
     }
+}
+
+@Composable
+private fun GeneralPickerDialog(
+    title: String,
+    options: List<String>,
+    selected: String,
+    note: String? = null,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, maxLines = 1, softWrap = false) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                note?.let {
+                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                options.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onSelect(option) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            option,
+                            Modifier.weight(1f),
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (option == selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected",
+                                tint = PocketGreen,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", maxLines = 1, softWrap = false) } },
+    )
 }
 
 @Composable

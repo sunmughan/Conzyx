@@ -161,6 +161,15 @@ Your objective: Work directly on the user's request end-to-end — do NOT output
 - Do NOT output future roadmaps, speculative checklists, or a separate implementation narrative repeating the work.
 </execution_mode>
 """.trimIndent()
+            ExecutionMode.CODE -> """
+<execution_mode name="CODE">
+You are running in CODE mode.
+Your objective: Directly understand the user request, plan internally, and immediately begin implementing all required changes end-to-end, using the repo, the terminal and GitHub tools.
+- Read relevant files, edit code, execute build/test commands, verify changes, and report progress.
+- Once finished, summarize concisely what was accomplished: list what changed (files), with one brief line per verification. Keep it short, no verbose prose.
+- Do NOT output future roadmaps, speculative checklists, or ask the user to 'Approve & Build' when the task is complete.
+</execution_mode>
+""".trimIndent()
         }
     }
 
@@ -438,7 +447,7 @@ Your objective: Work directly on the user's request end-to-end — do NOT output
 
     fun roadmapForMessage(text: String, mode: ExecutionMode): ActiveRoadmap? {
         val parsed = RoadmapParser.parseFromText(text, mode) ?: return null
-        if (mode != ExecutionMode.BUILD) return parsed
+        if (!mode.isDirect) return parsed
         return if (parsed.isApproved || text.contains("Approve & Build", ignoreCase = true)) parsed else null
     }
 

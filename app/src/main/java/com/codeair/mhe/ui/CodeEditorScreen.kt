@@ -173,6 +173,8 @@ fun CodeEditorScreen(
     onSaveSecondary: suspend (String, String) -> Boolean = { _, _ -> false },
     // QA H1: runtime health snapshot for the Check Health dialog.
     onCheckRuntimeHealth: () -> RuntimeHealthSnapshot = { RuntimeHealthSnapshot() },
+    // Settings → General editor font size, in sp (Small 11 / Medium 13 / Large 16).
+    editorFontSizeSp: Float = 13f,
 ) {
     val source = content.orEmpty()
     val readOnly = loading || source.contains("[File truncated — too large to display fully]")
@@ -1646,6 +1648,7 @@ fun CodeEditorScreen(
                             wordWrap = wordWrap,
                             readOnly = readOnly,
                             bracketPair = bracketPair,
+                            editorFontSizeSp = editorFontSizeSp,
                             onSaveShortcut = handleSaveShortcut,
                             onSearchShortcut = { searchOpen = !searchOpen },
                             onPaletteShortcut = { commandPaletteOpen = true },
@@ -1683,6 +1686,7 @@ fun CodeEditorScreen(
                                 wordWrap = wordWrap,
                                 readOnly = readOnly,
                                 bracketPair = bracketPair,
+                                editorFontSizeSp = editorFontSizeSp,
                                 onSaveShortcut = handleSaveShortcut,
                                 onSearchShortcut = { searchOpen = !searchOpen },
                                 onPaletteShortcut = { commandPaletteOpen = true },
@@ -1834,6 +1838,7 @@ fun CodeEditorScreen(
                             wordWrap = wordWrap,
                             readOnly = false,
                             bracketPair = null,
+                            editorFontSizeSp = editorFontSizeSp,
                             onSaveShortcut = saveSecondary,
                         )
                             }
@@ -1977,6 +1982,7 @@ private fun EditorPane(
     onToggleWordWrapShortcut: () -> Unit = {},
     onToggleOutlineShortcut: () -> Unit = {},
     modifier: Modifier = Modifier,
+    editorFontSizeSp: Float = 13f,
 ) {
     // Folding is display-only: the field still edits the full buffer text,
     // and the fold VisualTransformation maps display offsets back to buffer
@@ -2024,7 +2030,7 @@ private fun EditorPane(
                 lineNumbers,
                 Modifier.padding(top = 8.dp, end = 6.dp),
                 fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
+                fontSize = editorFontSizeSp.sp,
                 lineHeight = EDITOR_LINE_HEIGHT,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 textAlign = androidx.compose.ui.text.style.TextAlign.End,
@@ -2099,7 +2105,7 @@ private fun EditorPane(
                 textStyle = TextStyle(
                     color = MaterialTheme.colorScheme.onSurface,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
+                    fontSize = editorFontSizeSp.sp,
                     lineHeight = EDITOR_LINE_HEIGHT,
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),

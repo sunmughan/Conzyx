@@ -2,6 +2,7 @@ package com.codeair.mhe.runtime
 
 import android.content.Context
 import androidx.core.content.ContextCompat
+import com.codeair.mhe.data.autoCheckpointsEnabled
 import com.codeair.mhe.model.ChatMessage
 import com.codeair.mhe.model.ChangeItem
 import com.codeair.mhe.model.ProjectKind
@@ -346,7 +347,7 @@ class AntigravityRuntimeBridge(
             startForegroundRuntime(projectSlug, sessionId)
             val installed = installer.installedRuntime()
             val workspace = checkpoints.ensureWorkspace(projectId)
-            checkpoints.createCheckpoint(projectId, workspace)
+            if (context.autoCheckpointsEnabled()) checkpoints.createCheckpoint(projectId, workspace)
             val before = checkpoints.snapshot(workspace)
             val command = antigravityCommand(model(), effort(), conversationId(projectId))
             val process = installer.process(
@@ -554,7 +555,7 @@ class AntigravityRuntimeBridge(
         startForegroundRuntime(projectSlug, sessionId, "Gemini API")
         try {
             val workspace = checkpoints.ensureWorkspace(projectId)
-            checkpoints.createCheckpoint(projectId, workspace)
+            if (context.autoCheckpointsEnabled()) checkpoints.createCheckpoint(projectId, workspace)
             val before = checkpoints.snapshot(workspace)
             val history = boundSeedHistory(
                 conversationHistory.mapNotNull { message ->

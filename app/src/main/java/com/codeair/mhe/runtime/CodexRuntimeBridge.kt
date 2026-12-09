@@ -2,6 +2,7 @@ package com.codeair.mhe.runtime
 
 import android.content.Context
 import androidx.core.content.ContextCompat
+import com.codeair.mhe.data.autoCheckpointsEnabled
 import com.codeair.mhe.model.AgentKind
 import com.codeair.mhe.model.ChangeItem
 import com.codeair.mhe.model.ChatMessage
@@ -195,7 +196,7 @@ class CodexRuntimeBridge(
             startForegroundRuntime(projectSlug)
             val installed = installer.installedRuntime()
             val workspace = checkpoints.ensureWorkspace(projectId)
-            checkpoints.createCheckpoint(projectId, workspace)
+            if (context.autoCheckpointsEnabled()) checkpoints.createCheckpoint(projectId, workspace)
             val before = checkpoints.snapshot(workspace)
             val guestWorkspacePath = "/workspace/$projectSlug"
             // Item 18: point Codex at a generated home carrying the

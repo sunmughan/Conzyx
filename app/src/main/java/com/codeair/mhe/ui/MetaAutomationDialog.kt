@@ -39,7 +39,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +54,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.codeair.mhe.model.META_POLL_INTERVAL_SECONDS
+import com.codeair.mhe.model.metaPollStatusLine
 import com.codeair.mhe.runtime.MetaAutomationMode
 import com.codeair.mhe.ui.theme.PocketGreen
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import com.codeair.mhe.runtime.MetaQuestionKind
 
 /**
@@ -75,12 +73,6 @@ fun MetaAutomationDialog(
     onDismiss: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-
-    // Last observed status change: the view model polls the worker every
-    // 15s while it runs, and refresh() polls on demand. This stamps the
-    // last time a status actually arrived, never a guessed time.
-    var lastPollMillis by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(state.status) { lastPollMillis = System.currentTimeMillis() }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -260,7 +252,7 @@ fun MetaAutomationDialog(
                         Spacer(Modifier.height(16.dp))
                         GoLiveOrderChecklist(MetaAutomationPhase.READY)
                         Spacer(Modifier.height(8.dp))
-                        LastPollRow(lastPollMillis)
+                        PollStatusBlock(state)
                         Spacer(Modifier.height(16.dp))
                         Button(
                             onClick = { viewModel.start() },
@@ -329,13 +321,25 @@ fun MetaAutomationDialog(
                         Spacer(Modifier.height(16.dp))
                         GoLiveOrderChecklist(MetaAutomationPhase.RUNNING)
                         Spacer(Modifier.height(8.dp))
-                        LastPollRow(lastPollMillis)
+                        PollStatusBlock(state)
                         Spacer(Modifier.height(16.dp))
                         OutlinedButton(
                             onClick = { viewModel.stop() },
                             enabled = !state.busy,
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Stop", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false) }
+                        Spacer(Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                "Refresh if a check fails, then poll again",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextButton(onClick = { viewModel.refresh() }) { Text("Refresh", maxLines = 1, softWrap = false) }
+                        }
                     }
 
                     MetaAutomationPhase.STOPPING -> {
@@ -432,15 +436,21 @@ private fun GoLiveOrderChecklist(phase: MetaAutomationPhase) {
     }
 }
 
+/**
+ * The polling status line, from the view model's real values: the 30s
+ * interval, the seconds since the last successful poll, and the poll
+ * error count. Recomposes on every poll, so the seconds-ago figure is
+ * never older than one poll interval.
+ */
 @Composable
-private fun LastPollRow(lastPollMillis: Long?) {
+private fun PollStatusBlock(state: MetaAutomationUiState) {
     Text(
-        if (lastPollMillis != null) {
-            "Last checked " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(lastPollMillis)) +
-                " · refreshes every 15s"
-        } else {
-            "Status refreshes every 15s while running"
-        },
+        metaPollStatusLine(
+            intervalSeconds = META_POLL_INTERVAL_SECONDS,
+            lastPollMillis = state.lastPollMillis,
+            pollErrorCount = state.pollErrorCount,
+            nowMillis = System.currentTimeMillis(),
+        ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,

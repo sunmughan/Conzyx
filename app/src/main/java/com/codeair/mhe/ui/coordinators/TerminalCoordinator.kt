@@ -1,7 +1,9 @@
 package com.codeair.mhe.ui.coordinators
 
+import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.model.DevStack
 import com.codeair.mhe.model.Project
+import com.codeair.mhe.model.terminalShellGuestPath
 import com.codeair.mhe.runtime.NativeSpawnProcess
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.terminal.TerminalProcessHandle
@@ -637,12 +639,19 @@ class TerminalCoordinator(
             printf '\n$marker%s\n' "${'$'}PWD"
             exit ${'$'}pocket_status
         """.trimIndent()
+        // Settings → General terminal shell: the stored shell, but only if
+        // its binary is really in this rootfs; a stale choice falls back
+        // to Bash instead of failing the command.
+        val storedShell = AppPreferences(host.appContext).terminalShell
+        val shellPath = terminalShellGuestPath(storedShell)
+            .takeIf { File(installed.rootfs, it.removePrefix("/")).isFile }
+            ?: "/usr/bin/bash"
         val process = installer.process(
             proot = installed.proot,
             rootfs = installed.rootfs,
             workspace = workspace,
             environment = emptyMap(),
-            guestCommand = listOf("/usr/bin/bash", "-lc", script),
+            guestCommand = listOf(shellPath, "-lc", script),
             guestWorkspacePath = guestWorkspacePath,
         )
         projectTerminalProcess = process
