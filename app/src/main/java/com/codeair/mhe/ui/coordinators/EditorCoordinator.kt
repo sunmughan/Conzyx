@@ -53,13 +53,14 @@ class EditorCoordinator(
     private val preferences: com.codeair.mhe.data.AppPreferences,
     private val fileOperationsController: com.codeair.mhe.workspace.FileOperationsController,
     private val editorCheckpoints: com.codeair.mhe.runtime.WorkspaceCheckpoints,
+    private val checkpointManager: com.codeair.mhe.workspace.WorkspaceCheckpointManager,
     private val workspaceRootFor: (com.codeair.mhe.model.Project) -> java.io.File,
 ) {
     companion object {
         // Duplicated from MainViewModel's private companion object (identical
         // values); see the class KDoc. Needed because the originals are
         // private to MainViewModel and this file must not modify it.
-        private const val MAX_EDITABLE_FILE_CHARS = 512_000
+        private const val MAX_EDITABLE_FILE_CHARS = 1_000_000
         private const val MAX_VISIBLE_WORKSPACE_ENTRIES = 2_000
         private const val SESSION_PERSIST_DEBOUNCE_MS = 1_500L
     }
@@ -204,6 +205,7 @@ class EditorCoordinator(
                 openedFilePath = cleanPath,
                 openedFileContent = null,
                 fileContentLoading = true,
+                lastEditorCheckpointNumber = null,
             )
         }
         loadFileContent(project, cleanPath)
@@ -234,6 +236,7 @@ class EditorCoordinator(
                 openedFilePath = cleanPath,
                 openedFileContent = null,
                 fileContentLoading = true,
+                lastEditorCheckpointNumber = null,
             )
         }
         loadFileContent(project, cleanPath)
@@ -352,9 +355,9 @@ class EditorCoordinator(
             val result = withContext(Dispatchers.IO) {
                 val file = File(workspaceRootFor(project), cleanPath)
                 runCatching {
-                    if (file.length() > 512_000L) {
+                    if (file.length() > 1_000_000L) {
                         file.inputStream().use { stream ->
-                            val buf = ByteArray(512_000)
+                            val buf = ByteArray(1_000_000)
                             val read = stream.read(buf)
                             String(buf, 0, read)
                         } + "\n\n[File truncated — too large to display fully]"
@@ -425,6 +428,7 @@ class EditorCoordinator(
             host.updateState { it.copy(toastMessage = "This file is too large to edit safely in the mobile editor") }
             return false
         }
+        var savedCheckpointNumber: Int? = null
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val workspace = workspaceRootFor(project).canonicalFile
@@ -437,7 +441,20 @@ class EditorCoordinator(
                 }
                 if (existing != null && existing.readText() == content) return@runCatching Unit
 
+                // §6.10/§9.4: the runtime baseline already guards the first
+                // edit of a change-set. When there is no baseline yet, this
+                // save also snapshots a numbered checkpoint (the pre-edit
+                // state) so the status bar can name the real checkpoint the
+                // edit was saved to. Later saves in the same change-set
+                // reuse that baseline instead of snapshotting every save.
+                val hadBaseline = editorCheckpoints.hasBaseline(project.id)
                 editorCheckpoints.createCheckpoint(project.id, workspace)
+                if (!hadBaseline) {
+                    val created = checkpointManager.createCheckpoint(project.id, workspace, "Before edit: ${File(path).name}")
+                    if (created != null) {
+                        savedCheckpointNumber = checkpointManager.listCheckpoints(project.id).size
+                    }
+                }
                 target.parentFile?.mkdirs()
                 val temporary = File(
                     target.parentFile,
@@ -481,6 +498,7 @@ class EditorCoordinator(
                         openedFileContent = content,
                         changes = changes,
                         toastMessage = "Saved " + path,
+                        lastEditorCheckpointNumber = savedCheckpointNumber ?: state.lastEditorCheckpointNumber,
                         editorDirtyPaths = bufferManager.dirtyBuffers().map { b -> b.path }.toSet(),
                         workspaceFiles = state.workspaceFiles.map { entry ->
                             if (entry.path == path) entry.copy(

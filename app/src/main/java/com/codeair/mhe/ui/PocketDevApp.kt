@@ -217,6 +217,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -350,6 +351,8 @@ private enum class RootScreen(val label: String, val icon: ImageVector) {
     PROJECTS("Projects", Icons.Default.Folder),
     AGENT("Agent", Icons.Default.SmartToy),
     SKILLS("Skills", Icons.Default.Extension),
+    // §8.1: standalone MCP destination — drawer-only, never a bottom tab.
+    MCP("MCP servers", Icons.Default.Terminal),
     TRICKS("Tricks", Icons.Default.Bolt),
     SETTINGS("Settings", Icons.Default.Settings),
 }
@@ -2547,6 +2550,7 @@ private fun ConzyxDrawer(
             DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT, chevron = true) { onNavigate(RootScreen.AGENT); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS, chevron = true) { onNavigate(RootScreen.SKILLS); onClose() }
             DrawerNavItem("MCP", Icons.Default.Hub, false, trailing = "$liveMcpCount live") { onOpenMcp(); onClose() }
+            DrawerNavItem("MCP servers", Icons.Default.Terminal, currentScreen == RootScreen.MCP) { onNavigate(RootScreen.MCP); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false, chevron = true) { onOpenTerminal(); onClose() }
             DrawerNavItem("GitHub", Icons.Default.Code, false, chevron = true) { onOpenGitHub(); onClose() }
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString()) { onNavigate(RootScreen.TRICKS); onClose() }
@@ -3009,9 +3013,10 @@ private fun RootScreenHost(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                // Home is drawer-only (see RootScreen.HOME): the bottom bar
-                // keeps the five real tabs.
-                RootScreen.entries.filter { it != RootScreen.HOME }.forEach { tab ->
+                // Home is drawer-only (see RootScreen.HOME) and MCP is a
+                // drawer-only destination (§8.1): the bottom bar keeps the
+                // five real tabs.
+                RootScreen.entries.filter { it != RootScreen.HOME && it != RootScreen.MCP }.forEach { tab ->
                     NavigationBarItem(
                         selected = screen == tab,
                         onClick = { onSelectScreen(tab) },
@@ -3134,7 +3139,11 @@ private fun RootScreenHost(
                     onClearGeminiApiKey = viewModel::clearGeminiApiKey,
                     onSetGeminiApiModel = viewModel::setGeminiApiModel,
                 )
-                RootScreen.SKILLS -> SkillsScreen(
+                // §8.1: SKILLS and MCP share this screen; key() resets the
+                // tab state per destination so MCP always opens on its tab.
+                RootScreen.SKILLS, RootScreen.MCP -> key(screen) {
+                SkillsScreen(
+                    initialTab = if (screen == RootScreen.MCP) 1 else 0,
                     installed = state.skills,
                     results = state.skillSearchResults,
                     busy = state.skillsBusy,
@@ -3185,7 +3194,21 @@ private fun RootScreenHost(
                     mcpRunTarget = state.mcpRunTarget,
                     mcpRunRunning = state.mcpRunRunning,
                     onClearMcpRunResult = viewModel::clearMcpRunResult,
+                    skillFolders = state.skillFolders,
+                    onInstallBuiltinSkill = viewModel::installBuiltinSkill,
+                    onSetSkillFolder = viewModel::setSkillFolder,
+                    onSkillCapabilities = viewModel::skillCapabilities,
+                    activeAgentKindTitle = state.agentKind.title,
+                    activeProjectName = state.activeProject?.name.orEmpty(),
+                    mcpServerStartedAt = state.mcpServers.mapNotNull { server ->
+                        viewModel.mcpToolRegistry.serverStartedAtMillis(server.id)?.let { server.id to it }
+                    }.toMap(),
+                    onRestartMcpServer = viewModel::restartMcpServer,
+                    onTestRemoteMcp = viewModel::testRemoteMcp,
+                    onMcpToolRequiresConfirm = viewModel::mcpToolRequiresConfirm,
+                    activeProjectId = state.activeProject?.id,
                 )
+                }
                 RootScreen.TRICKS -> TricksScreen()
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
@@ -6009,6 +6032,7 @@ private fun WorkspaceScreen(
             onSave = { updatedContent ->
                 onSaveFile(state.openedFilePath, updatedContent)
             },
+            lastSavedCheckpointNumber = state.lastEditorCheckpointNumber,
             workspaceDir = workspaceDir,
             onNavigateToFileLine = { path, line ->
                 onOpenFileByPath(path, line)
@@ -6521,7 +6545,10 @@ private fun WorkspaceScreen(
                 // so by the time onPush fires the user has confirmed or the
                 // toggle allowed it — hence confirmed=true here.
                 WorkspaceTab.STUDIO -> {
-                    LaunchedEffect(Unit) { viewModel?.refreshGitStudio() }
+                    LaunchedEffect(Unit) {
+                        viewModel?.refreshGitStudio()
+                        viewModel?.refreshGitHubRepositories()
+                    }
                     GitHubStudioScreen(
                         statusInfo = state.gitStatusInfo,
                         branches = state.gitBranches,
@@ -6554,6 +6581,24 @@ private fun WorkspaceScreen(
                         onMergePullRequest = { number, method -> viewModel?.mergeGitHubPullRequest(number, method) },
                         onStartAutonomousWorkflow = { viewModel?.startAutonomousIssueWorkflow(it) },
                         allowGitPush = state.allowGitPush,
+                        githubLogin = state.githubLogin,
+                        githubAuthStatus = state.githubAuthStatus,
+                        repositories = state.githubRepositories,
+                        repositoriesLoading = state.githubRepositoriesLoading,
+                        repositoriesMessage = state.githubMessage,
+                        onRefreshRepositories = { viewModel?.refreshGitHubRepositories() },
+                        onImportGitHubRepo = { repo, branch, linkPushes ->
+                            viewModel?.cloneGitHubRepository(repo, branch, linkPushes)
+                        },
+                        onFetchRepoBranches = { repo -> viewModel?.gitHubRepoBranches(repo) ?: emptyList() },
+                        onFetchRepoPreview = { repo, branch -> viewModel?.gitHubRepoImportPreview(repo, branch) },
+                        checkpoints = state.gitCheckpoints,
+                        onRestoreCheckpoint = { viewModel?.restoreGitCheckpoint(it) },
+                        onCreateCheckpoint = { viewModel?.createWorkspaceCheckpoint(it) },
+                        prStats = state.gitPrStats,
+                        onOpenUrl = { url ->
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        },
                     )
                 }
                 WorkspaceTab.TERMINAL -> TerminalScreen(
@@ -7202,7 +7247,7 @@ private fun FilesTab(
                 onValueChange = { fileQuery = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Search project files") },
+                label = { Text("Filter files, try workflow") },
                 placeholder = { Text("Search by path, filename, or contents") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
@@ -7220,6 +7265,19 @@ private fun FilesTab(
                     }
                 },
             )
+            // §6.7: the real match count for the filter above — path
+            // matches plus content matches in files the path filter hid.
+            if (fileQuery.isNotBlank()) {
+                val found = visibleFiles.size + contentFiles.size
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "$found found",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp),
+                    maxLines = 1,
+                )
+            }
         }
         if (suggestedProjectRoot != null) {
             item(key = "suggested-project-root") {
@@ -7480,9 +7538,12 @@ private fun FilesTab(
         MoveEntryDialog(
             entry = entry,
             onDismiss = { entryToMove = null },
-            onConfirm = { targetPath ->
+            onConfirm = { targetPath, newName ->
                 entryToMove = null
-                onMoveEntry(entry.path, targetPath)
+                // Target is a folder; the new name is the final segment.
+                val folder = targetPath.trim('/').trim()
+                val finalPath = if (folder.isEmpty()) newName else "$folder/$newName"
+                onMoveEntry(entry.path, finalPath)
             },
         )
     }

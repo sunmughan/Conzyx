@@ -78,6 +78,9 @@ class SkillManager(
         const val MAX_SKILL_FILE_BYTES = 50L * 1024L * 1024L
         const val MAX_SKILL_ENTRIES = 10_000
         const val MAX_SKILL_COMPRESSION_RATIO = 100L
+        /** §7.11: no folder holds more than 20 skills. */
+        const val MAX_SKILLS_PER_FOLDER = 20
+        const val DEFAULT_SKILL_FOLDER = "Coding"
     }
 
     private val root = (baseDir ?: File(context?.filesDir, "skills")).apply { mkdirs() }
@@ -597,6 +600,8 @@ class SkillManager(
         val target = current.firstOrNull { it.name == name } ?: return false
         File(target.path).deleteRecursively()
         writeRegistry(current.filterNot { it.name == name })
+        val folders = skillFolders().toMutableMap()
+        if (folders.remove(name) != null) writeFolderMap(folders)
         return true
     }
 
@@ -605,6 +610,103 @@ class SkillManager(
         if (current.none { it.name == name }) return false
         writeRegistry(current.map { if (it.name == name) it.copy(enabled = enabled) else it })
         return true
+    }
+
+    // ---------- §7.10/§7.11: skill folders ----------
+
+    /** Persisted skill-name → folder map (`skill-folders.json`). */
+    fun skillFolders(): Map<String, String> {
+        val file = File(root, "skill-folders.json")
+        if (!file.isFile) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(file.readText())
+            obj.keys().asSequence().associateWith { obj.optString(it) }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun writeFolderMap(map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (name, folder) -> obj.put(name, folder) }
+        File(root, "skill-folders.json").writeText(obj.toString())
+    }
+
+    /** The folder a skill belongs to; unassigned skills live in "Coding". */
+    fun folderFor(name: String): String = skillFolders()[name] ?: DEFAULT_SKILL_FOLDER
+
+    fun folderCounts(): Map<String, Int> = installed().groupingBy { folderFor(it.name) }.eachCount()
+
+    /** Pure cap check (§7.11): a folder holds at most 20 skills. */
+    fun canAddToFolder(folder: String, counts: Map<String, Int>): Boolean =
+        (counts[folder] ?: 0) < MAX_SKILLS_PER_FOLDER
+
+    /** Moves a skill to a folder; false when the skill is unknown or the folder is full. */
+    fun setFolder(name: String, folder: String): Boolean {
+        if (installed().none { it.name == name }) return false
+        val current = folderFor(name)
+        if (folder != current && !canAddToFolder(folder, folderCounts())) return false
+        val map = skillFolders().toMutableMap()
+        map[name] = folder
+        writeFolderMap(map)
+        return true
+    }
+
+    // ---------- §7.3–§7.8: built-in template install ----------
+
+    /**
+     * Installs one of the six built-in templates as a real skill: writes
+     * its SKILL.md, registers it (source "built-in") and files it in
+     * [folder]. False when already installed or the folder is full.
+     */
+    fun installBuiltinTemplate(template: BuiltinSkillTemplate, folder: String): Boolean {
+        if (installed().any { it.name == template.name }) return false
+        if (!canAddToFolder(folder, folderCounts())) return false
+        val dir = File(root, template.name)
+        dir.mkdirs()
+        File(dir, "SKILL.md").writeText(template.skillMdContent.trimIndent() + "\n")
+        File(dir, ".skill-version").writeText("1")
+        ensurePortableSkillLayout(dir)
+        val current = installed().toMutableList()
+        current.add(
+            SkillInfo(
+                name = template.name,
+                description = template.description,
+                source = "built-in",
+                installedAtMillis = System.currentTimeMillis(),
+                path = dir.absolutePath,
+                enabled = true,
+            )
+        )
+        writeRegistry(current)
+        val map = skillFolders().toMutableMap()
+        map[template.name] = folder
+        writeFolderMap(map)
+        return true
+    }
+
+    /**
+     * §7.9: the real capabilities of a skill — the bullets under its
+     * "What it can do" / "Capabilities" heading in SKILL.md (max 6),
+     * falling back to the first bullets in the file.
+     */
+    fun skillCapabilities(name: String): List<String> {
+        val skill = installed().firstOrNull { it.name == name } ?: return emptyList()
+        val file = getSkillManifest(File(skill.path)) ?: return emptyList()
+        val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
+        fun bullets(from: List<String>): List<String> = from
+            .filter { it.trimStart().startsWith("- ") }
+            .map { it.trimStart().removePrefix("- ").trim().replace("**", "") }
+            .filter { it.isNotBlank() }
+            .take(6)
+        val headingIndex = lines.indexOfFirst {
+            it.trimStart().startsWith("##") &&
+                (it.contains("What it can do", ignoreCase = true) || it.contains("Capabilities", ignoreCase = true))
+        }
+        if (headingIndex >= 0) {
+            val section = lines.drop(headingIndex + 1).takeWhile { !it.trimStart().startsWith("##") }
+            val found = bullets(section)
+            if (found.isNotEmpty()) return found
+        }
+        return bullets(lines)
     }
 
     fun enabledSkills(): List<SkillInfo> = installed().filter { it.enabled }

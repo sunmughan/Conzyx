@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -175,6 +176,9 @@ fun CodeEditorScreen(
     onCheckRuntimeHealth: () -> RuntimeHealthSnapshot = { RuntimeHealthSnapshot() },
     // Settings → General editor font size, in sp (Small 11 / Medium 13 / Large 16).
     editorFontSizeSp: Float = 13f,
+    // §6.10: the checkpoint number the last save snapshotted (null when
+    // the last save reused an existing baseline or no save happened yet).
+    lastSavedCheckpointNumber: Int? = null,
 ) {
     val source = content.orEmpty()
     val readOnly = loading || source.contains("[File truncated — too large to display fully]")
@@ -340,7 +344,6 @@ fun CodeEditorScreen(
         }
     }
     val lines = remember(value.text) { value.text.split('\n') }
-    val lineNumbers = remember(lines.size) { (1..max(1, lines.size)).joinToString("\n") }
     val symbols = remember(value.text, filePath) { extractEditorSymbols(value.text, filePath) }
 
     var diagnosticsOpen by rememberSaveable(filePath) { mutableStateOf(false) }
@@ -363,9 +366,11 @@ fun CodeEditorScreen(
     val foldedText: FoldedText? = remember(value.text, activeFolds) {
         if (activeFolds.isEmpty()) null else CodeFoldingEngine.foldText(value.text, activeFolds)
     }
-    val paneLineNumbers = remember(foldedText, lineNumbers) {
-        foldedText?.lines?.joinToString("\n") { if (it.isMarker) "…" else it.originalLineNumber.toString() }
-            ?: lineNumbers
+    // §9.3: one buffer line number per display line (null on a folded "…"
+    // marker row), so the gutter can put a fold marker on fold-start lines.
+    val paneBufferLines: List<Int?> = remember(foldedText, value.text) {
+        foldedText?.lines?.map { if (it.isMarker) null else it.originalLineNumber }
+            ?: List(value.text.lines().size) { it + 1 }
     }
     val diagnostics = remember(value.text, filePath) {
         EditorDiagnosticsEngine.analyzeDocument(value.text, filePath)
@@ -1511,10 +1516,12 @@ fun CodeEditorScreen(
             if (searchOpen) {
                 // Match count for the "Find in file" bar (case-insensitive,
                 // non-overlapping). Empty query shows no count.
-                val matchCountText = if (find.isBlank()) "" else {
-                    val count = value.text.lowercase(java.util.Locale.ROOT)
+                val matchCount = if (find.isBlank()) 0 else {
+                    value.text.lowercase(java.util.Locale.ROOT)
                         .split(find.lowercase(java.util.Locale.ROOT)).size - 1
-                    if (count == 0) "No matches" else "$count match${if (count == 1) "" else "es"}"
+                }
+                val matchCountText = if (find.isBlank()) "" else {
+                    if (matchCount == 0) "No matches" else "$matchCount match${if (matchCount == 1) "" else "es"}"
                 }
                 Surface(
                     Modifier
@@ -1605,7 +1612,11 @@ fun CodeEditorScreen(
                                 label = { Text("Replace with") },
                             )
                             TextButton(onClick = ::replaceCurrent, enabled = find.isNotBlank() && !readOnly) { Text("Replace") }
-                            TextButton(onClick = ::replaceAll, enabled = find.isNotBlank() && !readOnly) { Text("All") }
+                            // §9.5: the replace-all button carries the real
+                            // match count ("Replace all 9"), not just "All".
+                            TextButton(onClick = ::replaceAll, enabled = find.isNotBlank() && !readOnly) {
+                                Text("Replace all $matchCount", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -1620,7 +1631,7 @@ fun CodeEditorScreen(
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Text(
-                        "Read-only preview. This file is too large to edit safely.",
+                        "Files over 1 MB open read only to keep the editor fast.",
                         Modifier.padding(11.dp),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1641,8 +1652,13 @@ fun CodeEditorScreen(
                                     bracketPair = findBracketPair(it.text, it.selection.start)
                                 }
                             },
-                            lineNumbers = paneLineNumbers,
+                            bufferLines = paneBufferLines,
                             foldedText = foldedText,
+                            foldableRanges = foldableRanges,
+                            activeFolds = activeFolds,
+                            onToggleFold = { range ->
+                                activeFolds = if (range in activeFolds) activeFolds - range else activeFolds + range
+                            },
                             vertical = vertical,
                             horizontal = horizontal,
                             wordWrap = wordWrap,
@@ -1679,8 +1695,13 @@ fun CodeEditorScreen(
                                         bracketPair = findBracketPair(it.text, it.selection.start)
                                     }
                                 },
-                                lineNumbers = paneLineNumbers,
+                                bufferLines = paneBufferLines,
                                 foldedText = foldedText,
+                                foldableRanges = foldableRanges,
+                                activeFolds = activeFolds,
+                                onToggleFold = { range ->
+                                    activeFolds = if (range in activeFolds) activeFolds - range else activeFolds + range
+                                },
                                 vertical = vertical,
                                 horizontal = horizontal,
                                 wordWrap = wordWrap,
@@ -1832,7 +1853,7 @@ fun CodeEditorScreen(
                                 // QA H3: same file in both panes = one shared buffer.
                                 if (secondaryFilePath == filePath) value = it
                             },
-                            lineNumbers = secondaryLineNumbers,
+                            bufferLines = List(secondaryValue.text.lines().size) { it + 1 },
                             vertical = secondaryVertical,
                             horizontal = secondaryHorizontal,
                             wordWrap = wordWrap,
@@ -1902,6 +1923,10 @@ fun CodeEditorScreen(
                     canRedo = canRedo,
                     onUndo = ::undoEdit,
                     onRedo = ::redoEdit,
+                    onFold = { toggleFoldAtCursor() },
+                    onFind = { searchOpen = true },
+                    onSave = { handleSaveShortcut() },
+                    canSave = dirty,
                 )
             }
 
@@ -1917,7 +1942,7 @@ fun CodeEditorScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        (if (splitScreenOpen) "[Split] " else "") + statusText(value, dirty, bracketPair) + (if (splitScreenOpen) " | Pane 2: " + secondaryFilePath.substringAfterLast('/') else ""),
+                        (if (splitScreenOpen) "[Split] " else "") + statusText(value, dirty, bracketPair, lastSavedCheckpointNumber) + (if (splitScreenOpen) " | Pane 2: " + secondaryFilePath.substringAfterLast('/') else ""),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1962,8 +1987,11 @@ fun CodeEditorScreen(
 private fun EditorPane(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
-    lineNumbers: String,
+    bufferLines: List<Int?>,
     foldedText: FoldedText? = null,
+    foldableRanges: List<FoldableRange> = emptyList(),
+    activeFolds: Set<FoldableRange> = emptySet(),
+    onToggleFold: (FoldableRange) -> Unit = {},
     vertical: androidx.compose.foundation.ScrollState,
     horizontal: androidx.compose.foundation.ScrollState,
     wordWrap: Boolean,
@@ -2018,6 +2046,11 @@ private fun EditorPane(
             }
         }
     }
+    // §9.3: the gutter is one tappable row per display line. A fold-start
+    // line shows ▾ (expanded) or ▸ (folded); tapping it folds or unfolds
+    // the whole parent block, exactly like the Fold toolbar action.
+    val lineHeightDp = with(LocalDensity.current) { EDITOR_LINE_HEIGHT.toDp() }
+    val foldStarts = remember(foldableRanges) { foldableRanges.associateBy { it.startLine } }
     Row(modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -2026,15 +2059,43 @@ private fun EditorPane(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
                 .verticalScroll(vertical, enabled = false),
         ) {
-            Text(
-                lineNumbers,
-                Modifier.padding(top = 8.dp, end = 6.dp),
-                fontFamily = FontFamily.Monospace,
-                fontSize = editorFontSizeSp.sp,
-                lineHeight = EDITOR_LINE_HEIGHT,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-            )
+            Column(Modifier.padding(top = 8.dp)) {
+                bufferLines.forEach { bufferLine ->
+                    val range = bufferLine?.let { foldStarts[it] }
+                    Row(
+                        modifier = Modifier
+                            .height(lineHeightDp)
+                            .fillMaxWidth()
+                            .then(if (range != null) Modifier.clickable { onToggleFold(range) } else Modifier),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = when {
+                                range == null -> ""
+                                range in activeFolds -> "▸"
+                                else -> "▾"
+                            },
+                            modifier = Modifier.width(12.dp),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            lineHeight = EDITOR_LINE_HEIGHT,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = bufferLine?.toString() ?: "…",
+                            modifier = Modifier.weight(1f).padding(end = 6.dp),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = editorFontSizeSp.sp,
+                            lineHeight = EDITOR_LINE_HEIGHT,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
         Box(
             Modifier
@@ -2147,15 +2208,35 @@ private fun formatBytes(bytes: Long): String = when {
     else -> "%.1f GB".format(bytes / 1_073_741_824.0)
 }
 
-private fun statusText(value: TextFieldValue, dirty: Boolean, bracketPair: BracketPair?): String {
-    val line = value.text.take(value.selection.start.coerceIn(0, value.text.length)).count { it == '\n' } + 1
+/**
+ * §6.10 / §9.4: "Line N, column M." plus the real checkpoint state — the
+ * dirty text when there are unsaved changes, the saved checkpoint number
+ * after a save that snapshotted one.
+ */
+private fun statusText(
+    value: TextFieldValue,
+    dirty: Boolean,
+    bracketPair: BracketPair?,
+    lastSavedCheckpointNumber: Int?,
+): String {
+    val cursor = value.selection.start.coerceIn(0, value.text.length)
+    val beforeCursor = value.text.take(cursor)
+    val line = beforeCursor.count { it == '\n' } + 1
+    val column = cursor - beforeCursor.lastIndexOf('\n')
     return buildString {
-        append("Ln ")
+        append("Line ")
         append(line)
-        append("  ·  ")
-        append(value.text.length)
-        append(" chars")
-        if (dirty) append("  ·  Unsaved")
+        append(", column ")
+        append(column)
+        append(". ")
+        when {
+            dirty -> append("Unsaved changes save a checkpoint first.")
+            lastSavedCheckpointNumber != null -> {
+                append("Saved to checkpoint ")
+                append(lastSavedCheckpointNumber)
+                append(" on edit.")
+            }
+        }
         if (bracketPair != null) {
             append("  ·  Match line ")
             append(value.text.take(bracketPair.match).count { it == '\n' } + 1)
