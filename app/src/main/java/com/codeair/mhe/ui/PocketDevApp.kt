@@ -304,6 +304,7 @@ import com.codeair.mhe.workspace.GlobalSearchEngine
 import com.codeair.mhe.workspace.SearchResult
 import com.codeair.mhe.workspace.WorkspaceCheckpoint
 import com.codeair.mhe.ui.theme.PocketBlue
+import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
