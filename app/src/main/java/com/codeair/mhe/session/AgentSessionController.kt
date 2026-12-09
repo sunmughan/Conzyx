@@ -47,6 +47,7 @@ class AgentSessionController(
         chatId: String,
         prompt: String,
         roadmap: ActiveRoadmap? = null,
+        roleId: String? = null,
     ) {
         sessionManager.recordSessionStart(
             sessionId = sessionId,
@@ -55,6 +56,7 @@ class AgentSessionController(
             chatId = chatId,
             prompt = prompt,
             roadmap = roadmap,
+            roleId = roleId,
         )
         val session = PersistedAgentSession(
             sessionId = sessionId,
@@ -66,6 +68,7 @@ class AgentSessionController(
             updatedAt = System.currentTimeMillis(),
             status = AgentSessionStatus.RUNNING,
             activeRoadmap = roadmap,
+            roleId = roleId,
         )
         _state.update {
             it.copy(

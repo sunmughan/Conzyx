@@ -46,6 +46,17 @@ import com.codeair.mhe.model.dequeuePrompt
 import com.codeair.mhe.model.removeQueuedPrompt
 import com.codeair.mhe.model.moveQueuedPrompt
 import com.codeair.mhe.model.shouldDrainPromptQueue
+import com.codeair.mhe.model.RoleAgent
+import com.codeair.mhe.model.TeamRunState
+import com.codeair.mhe.model.builtinRoleAgents
+import com.codeair.mhe.model.customRoleAgentsFromJson
+import com.codeair.mhe.model.customRoleAgentsToJson
+import com.codeair.mhe.model.newCustomRoleAgent
+import com.codeair.mhe.model.roleRunPrompt
+import com.codeair.mhe.model.teamRoleOrder
+import com.codeair.mhe.model.teamStepStarted
+import com.codeair.mhe.model.teamStepSettled
+import com.codeair.mhe.model.teamStopped
 import com.codeair.mhe.model.ExecutionMode
 import com.codeair.mhe.model.ActiveRoadmap
 import com.codeair.mhe.model.RoadmapComment
@@ -148,6 +159,8 @@ data class TerminalOutputLine(
     val command: String,
     val output: String,
     val exitCode: Int = 0,
+    /** Wall-clock start of the command; null for lines recorded before timestamps existed. */
+    val startedAtMillis: Long? = null,
 )
 
 data class TerminalSessionTab(
@@ -364,6 +377,7 @@ data class AppUiState(
     val projectTerminalLines: List<TerminalOutputLine> = emptyList(),
     val projectTerminalLiveOutput: String = "",
     val projectTerminalRunning: Boolean = false,
+    val projectTerminalStartedAtMillis: Long? = null,
     val projectTerminalCwd: String = "/workspace",
     val projectTerminalCommand: String? = null,
     val projectTerminalDraft: String? = null,
@@ -384,6 +398,10 @@ data class AppUiState(
     val devStackBytesPerSecond: Long? = null,
     val agentKind: AgentKind = AgentKind.CLAUDE_CODE,
     val primaryAgentKind: AgentKind = AgentKind.CLAUDE_CODE,
+    /** User-added role agents (built-ins come from RoleAgents.kt). */
+    val customRoleAgents: List<RoleAgent> = emptyList(),
+    /** The active team run, if any; null when no team is running or finished. */
+    val teamRun: TeamRunState? = null,
     val installedAgentVersions: Map<AgentKind, String> = emptyMap(),
     val agentInstalling: AgentKind? = null,
     val agentMessage: String? = null,
@@ -425,6 +443,8 @@ data class AppUiState(
     val acknowledgedBannerEventKeys: Set<String> = emptySet(),
     val emergencyKillSwitchActive: Boolean = false,
     val allowShellExec: Boolean = true,
+    /** True when terminal access is off for the active project (global/project DENY or kill switch). */
+    val terminalAccessBlocked: Boolean = false,
     val allowNetworkAccess: Boolean = true,
     val allowFileDeletion: Boolean = false,
     val allowGitPush: Boolean = false,
@@ -1070,6 +1090,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         refreshPermissionPolicies()
+        _state.update { it.copy(customRoleAgents = customRoleAgentsFromJson(preferences.customRoleAgentsJson)) }
         refreshMcpServers()
         loadMcpAuditLogs()
         viewModelScope.launch {
@@ -1852,6 +1873,147 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sendPrompt("Review this project and tell me what you can help with, then suggest the most useful next step.")
     }
 
+    /**
+     * Runs a role agent: the role's provider is selected, then its
+     * instructions + task are sent as the prompt in the active project's
+     * chat. The role is recorded on the session, so the detail screen
+     * shows real per-role runs. Runs on the active provider when the
+     * role names none.
+     */
+    fun runRoleAgent(role: RoleAgent, task: String = "") {
+        val provider = role.provider ?: state.value.agentKind
+        selectAgent(provider)
+        val project = state.value.activeProject
+        if (project == null) {
+            showToast("Open a project first to run the agent in its chat")
+            return
+        }
+        openProject(project)
+        sendPrompt(roleRunPrompt(role, task), roleId = role.id)
+    }
+
+    /** Same as [runRoleAgent], plus the run keeps going when the app backgrounds (foreground service). */
+    fun runRoleAgentInBackground(role: RoleAgent, task: String = "") {
+        runRoleAgent(role, task)
+        if (state.value.activeProject != null && state.value.isRunning) {
+            showToast("Running in the background — the run continues if you leave the app.")
+        }
+    }
+
+    /** Same as [runAgent], plus the run keeps going when the app backgrounds (foreground service). */
+    fun runAgentInBackground(kind: AgentKind) {
+        runAgent(kind)
+        if (state.value.activeProject != null && state.value.isRunning) {
+            showToast("Running in the background — the run continues if you leave the app.")
+        }
+    }
+
+    fun addCustomRoleAgent(name: String, description: String, provider: AgentKind?, instructions: String) {
+        if (name.isBlank()) {
+            showToast("Give the agent a name")
+            return
+        }
+        val role = newCustomRoleAgent(name, description, provider, instructions)
+        val updated = state.value.customRoleAgents + role
+        preferences.customRoleAgentsJson = customRoleAgentsToJson(updated)
+        _state.update { it.copy(customRoleAgents = updated, toastMessage = "${role.name} added") }
+    }
+
+    fun removeCustomRoleAgent(roleId: String) {
+        val updated = state.value.customRoleAgents.filterNot { it.id == roleId }
+        preferences.customRoleAgentsJson = customRoleAgentsToJson(updated)
+        _state.update { it.copy(customRoleAgents = updated) }
+    }
+
+    fun allRoleAgents(): List<RoleAgent> = builtinRoleAgents() + state.value.customRoleAgents
+
+    /**
+     * Team execution (HTML §4.19): Builder → Tester → Reviewer, in order,
+     * on the same repo and checkpoint, through the existing single-agent
+     * orchestrator. The Builder step starts now; Tester and Reviewer are
+     * queued in the per-chat prompt queue, which only drains on a clean
+     * finish — so the steps genuinely run one after another. If a step
+     * fails or is stopped, the queue holds and the team stalls honestly
+     * instead of pretending the later steps ran.
+     */
+    fun startTeamRun(task: String) {
+        val project = state.value.activeProject
+        if (project == null) {
+            showToast("Open a project first to run the team in its chat")
+            return
+        }
+        if (state.value.isRunning) {
+            showToast("Stop the current run before starting the team")
+            return
+        }
+        if (state.value.teamRun?.active == true) return
+        val trimmed = task.trim().ifBlank { "Ship the next change" }
+        val team = com.codeair.mhe.model.startTeamRun(trimmed)
+        _state.update { it.copy(teamRun = team) }
+        openProject(project)
+        val roles = teamRoleOrder()
+        val builder = roles[0]
+        // Queue the later steps first so they can only start after Builder finishes.
+        roles.drop(1).forEach { role ->
+            enqueuePromptForActiveChat(
+                roleRunPrompt(role, trimmed),
+                emptyList(),
+                roleId = role.id,
+                teamRoleId = role.id,
+            )
+        }
+        sendPrompt(roleRunPrompt(builder, trimmed), roleId = builder.id, teamRoleId = builder.id)
+    }
+
+    /** Stops the team run: the live step is stopped and queued steps are dropped, never run. */
+    fun stopTeamRun() {
+        if (state.value.teamRun == null) return
+        cancelTeamPrompts()
+        if (state.value.isRunning) stopTask()
+        // stopTask already finishes the team when one is active; this only
+        // covers the case where no step was running (e.g. queued only).
+        _state.update { current ->
+            val team = current.teamRun
+            current.copy(teamRun = if (team != null && team.active) teamStopped(team, System.currentTimeMillis()) else team)
+        }
+    }
+
+    /** Drops any queued team-step prompts so a stopped team can never resume by itself. */
+    private fun cancelTeamPrompts() {
+        val current = state.value
+        val project = current.activeProject ?: return
+        val chatId = current.activeChatId ?: return
+        val remaining = current.queuedPrompts.filter { it.teamRoleId == null }
+        if (remaining.size == current.queuedPrompts.size) return
+        _state.update { it.copy(queuedPrompts = remaining) }
+        persistQueuedPrompts(project.id, chatId, remaining)
+    }
+
+    /** Opens the chat the team run lives in (the active project's chat). */
+    fun openTeamChat() {
+        val project = state.value.activeProject
+        if (project == null) {
+            showToast("No team chat yet — open a project first")
+            return
+        }
+        openProject(project)
+    }
+
+    /** Posts the terminal log as a message in the active project's chat (no agent run is started). */
+    fun shareTerminalLogToChat(logText: String) {
+        val project = state.value.activeProject
+        if (project == null) {
+            showToast("Open a project first to share into its chat")
+            return
+        }
+        if (state.value.activeChatId == null) return
+        _state.update { current ->
+            current.copy(messages = current.messages + ChatMessage(fromUser = true, text = logText))
+        }
+        persistMessages(includeLiveProcess = false)
+        showToast("Terminal log shared to chat")
+    }
+
     /** Installs the other agent on demand (Settings) with live progress, then switches to it. */
     fun installAgent(kind: AgentKind) {
         if (_state.value.agentInstalling != null) return
@@ -2494,6 +2656,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         applyPendingShare()
         refreshGitStudio()
+        refreshPermissionPolicies()
     }
 
     fun closeProject() {
@@ -4443,7 +4606,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun sanitizeAttachmentName(name: String): String =
         agentChatController.sanitizeAttachmentName(name)
 
-    fun sendPrompt(prompt: String) {
+    fun sendPrompt(prompt: String, roleId: String? = null, teamRoleId: String? = null) {
         if (permissionPolicyEngine.isEmergencyKillSwitchEngaged()) {
             _state.update { it.copy(toastMessage = "Emergency kill switch is ACTIVE — agent sessions are blocked until it is turned off.") }
             return
@@ -4466,11 +4629,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (state.value.isRunning) {
             // P1: the composer stays live while a task runs — Send queues the
             // prompt under the running task instead of dropping it.
-            enqueuePromptForActiveChat(prompt, attachments)
+            enqueuePromptForActiveChat(prompt, attachments, roleId = roleId, teamRoleId = teamRoleId)
             return
         }
         val requestText = prompt.trim().ifBlank { "Please review the attached files." }
-        beginSession(project, requestText, attachments)
+        beginSession(project, requestText, attachments, roleId = roleId, teamRoleId = teamRoleId)
     }
 
     /**
@@ -4513,13 +4676,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * so the next prompt starts clean. Persisted immediately so the queue
      * survives process death.
      */
-    private fun enqueuePromptForActiveChat(text: String, attachments: List<ChatAttachment>) {
+    private fun enqueuePromptForActiveChat(
+        text: String,
+        attachments: List<ChatAttachment>,
+        roleId: String? = null,
+        teamRoleId: String? = null,
+    ) {
         val project = _state.value.activeProject ?: return
         val chatId = _state.value.activeChatId ?: return
         val queued = QueuedPrompt(
             text = text.trim().ifBlank { "Please review the attached files." },
             attachments = attachments,
             mode = _state.value.executionMode,
+            roleId = roleId,
+            teamRoleId = teamRoleId,
         )
         _state.update {
             it.copy(
@@ -4559,7 +4729,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(queuedPrompts = removeQueuedPrompt(it.queuedPrompts, promptId)) }
         persistQueuedPrompts(project.id, chatId, _state.value.queuedPrompts)
         if (_state.value.isRunning) stopTask()
-        beginSession(project, queued.text, queued.attachments, chatId = chatId, executionMode = queued.mode)
+        beginSession(project, queued.text, queued.attachments, chatId = chatId, executionMode = queued.mode, roleId = queued.roleId, teamRoleId = queued.teamRoleId)
     }
 
     private val queuedPromptsPersistMutex = Mutex()
@@ -4589,12 +4759,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         admissionChecked: Boolean = false,
         chatId: String? = null,
         executionMode: ExecutionMode? = null,
+        roleId: String? = null,
+        teamRoleId: String? = null,
     ) {
         // No same-project running guard and no max-agents queue: a task in one
         // chat must never block starting an agent in another chat/project.
         val targetChatId = chatId ?: _state.value.activeChatId ?: return
         val sessionId = UUID.randomUUID().toString()
         sessionChats[sessionId] = targetChatId
+        // Team step starting: the previous live step finished (the queue
+        // only drains on a clean finish), so mark it done and go live.
+        // A finished team never revives: a manually re-sent step prompt
+        // after a stop still runs, but only as a plain role run.
+        if (teamRoleId != null) {
+            _state.update { current ->
+                val team = current.teamRun?.takeIf { it.active }
+                current.copy(teamRun = team?.let { teamStepStarted(it, teamRoleId, sessionId, System.currentTimeMillis()) } ?: current.teamRun)
+            }
+        }
         val mentionedPaths = resolveMentionedWorkspacePaths(requestText, project)
         updateActiveChatTitle(requestText, targetChatId)
         val mode = executionMode ?: _state.value.executionMode
@@ -4619,6 +4801,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             chatId = targetChatId,
             prompt = requestText,
             roadmap = scopedAfterStart.activeRoadmap,
+            roleId = roleId,
         )
         touchProject(project.id)
         if (targetChatId == _state.value.activeChatId) persistMessages()
@@ -4793,6 +4976,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runtimeRecoveryAttempt = 0,
                 runtimeRecoveryCanResume = false,
             )
+        }
+        // A stopped run stops its team too: queued team steps are dropped
+        // so they can never start later, and the team is honestly finished.
+        if (_state.value.teamRun?.active == true) {
+            cancelTeamPrompts()
+            _state.update { current ->
+                val team = current.teamRun
+                current.copy(teamRun = if (team != null && team.active) teamStopped(team, System.currentTimeMillis()) else team)
+            }
         }
         val bridge = projectBridgePool.get(project.id, _state.value.agentKind)
         MobileHarnessApplication.appScope.launch {
@@ -5668,6 +5860,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // 2.30.0 (Nov 9, 2026). A failed or user-stopped task keeps its queue.
         if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
             drainNextQueuedPrompt(projectId, eventChatId)
+            settleTeamRun(event)
+        }
+    }
+
+    /**
+     * Team bookkeeping for a settled turn. The next step, if any, was
+     * already started by the queue drain above (which marks the finished
+     * step Done); this only settles a step that has no successor — the
+     * last step on success, or the failed step, whose remaining steps
+     * are skipped. No-ops for non-team sessions.
+     */
+    private fun settleTeamRun(event: RuntimeEvent) {
+        val team = _state.value.teamRun ?: return
+        if (!team.active) return
+        when (event) {
+            is RuntimeEvent.SessionCompleted -> _state.update { current ->
+                val t = current.teamRun ?: return@update current
+                current.copy(teamRun = teamStepSettled(t, event.sessionId, true, "Finished", System.currentTimeMillis()))
+            }
+            is RuntimeEvent.SessionFailed -> _state.update { current ->
+                val t = current.teamRun ?: return@update current
+                current.copy(teamRun = teamStepSettled(t, event.sessionId, false, event.reason, System.currentTimeMillis()))
+            }
+            else -> Unit
         }
     }
 
@@ -5696,7 +5912,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val project = _state.value.projects.firstOrNull { it.id == projectId } ?: return
         updateSessionScoped(projectId, targetChatId) { it.copy(queuedPrompts = removeQueuedPrompt(it.queuedPrompts, next.id)) }
         persistQueuedPrompts(projectId, targetChatId, sessionScopeFor(projectId, targetChatId).queuedPrompts)
-        beginSession(project, next.text, next.attachments, chatId = targetChatId, executionMode = next.mode)
+        beginSession(project, next.text, next.attachments, chatId = targetChatId, executionMode = next.mode, roleId = next.roleId, teamRoleId = next.teamRoleId)
     }
 
     private fun ensureCompletionMessage(state: AppUiState, totalDurationText: String): AppUiState =

@@ -101,6 +101,7 @@ class TerminalCoordinator(
             _terminalLines.value = emptyList()
             return
         }
+        val startedAt = System.currentTimeMillis()
         _isTerminalRunning.value = true
         _terminalCurrentCommand.value = command
         _terminalLiveOutput.value = ""
@@ -164,7 +165,7 @@ class TerminalCoordinator(
                     finalOut to exit
                 }.getOrElse { "Error: ${it.message}" to 1 }
             }
-            _terminalLines.update { it + TerminalOutputLine(command = command, output = output, exitCode = exitCode) }
+            _terminalLines.update { it + TerminalOutputLine(command = command, output = output, exitCode = exitCode, startedAtMillis = startedAt) }
             _terminalLiveOutput.value = ""
             _terminalCurrentCommand.value = null
             _isTerminalRunning.value = false
@@ -257,9 +258,11 @@ class TerminalCoordinator(
         val originatingSessionId = host.state().activeTerminalSessionId
         projectTerminalStopRequested = false
         val requestedPreviewUrl = detectServerUrl(command)
+        val startedAt = System.currentTimeMillis()
         host.updateState {
             it.copy(
                 projectTerminalRunning = true,
+                projectTerminalStartedAtMillis = startedAt,
                 projectTerminalLiveOutput = "",
                 projectTerminalCommand = command,
                 pendingTerminalCommand = null,
@@ -287,6 +290,7 @@ class TerminalCoordinator(
                     if (result.exitCode == 0) "" else "Process exited with code ${result.exitCode}"
                 },
                 exitCode = result.exitCode,
+                startedAtMillis = startedAt,
             )
             processRegistry.detach(originatingSessionId)
             // Route completion to the originating session, wherever the UI is now.
@@ -308,6 +312,7 @@ class TerminalCoordinator(
                     projectTerminalLines = if (isActiveSession && isActiveProject) sessionLines else current.projectTerminalLines,
                     projectTerminalLiveOutput = if (isActiveSession) "" else current.projectTerminalLiveOutput,
                     projectTerminalRunning = if (isActiveSession) false else current.projectTerminalRunning,
+                    projectTerminalStartedAtMillis = if (isActiveSession) null else current.projectTerminalStartedAtMillis,
                     projectTerminalCwd = if (isActiveSession && isActiveProject) result.cwd else current.projectTerminalCwd,
                     projectTerminalCommand = if (isActiveSession) null else current.projectTerminalCommand,
                 )
@@ -470,6 +475,7 @@ class TerminalCoordinator(
                     command = item.optString("command"),
                     output = item.optString("output"),
                     exitCode = item.optInt("exitCode"),
+                    startedAtMillis = item.optLong("startedAtMillis", 0L).takeIf { it > 0 },
                 )
             }
             // Milestone 2: restore the full session tab list. A process can
@@ -524,6 +530,7 @@ class TerminalCoordinator(
                 command = item.optString("command"),
                 output = item.optString("output"),
                 exitCode = item.optInt("exitCode"),
+                startedAtMillis = item.optLong("startedAtMillis", 0L).takeIf { it > 0 },
             )
         }
     }
@@ -547,7 +554,8 @@ class TerminalCoordinator(
                             .put("id", line.id)
                             .put("command", line.command)
                             .put("output", line.output.takeLast(MAX_PROJECT_TERMINAL_OUTPUT))
-                            .put("exitCode", line.exitCode),
+                            .put("exitCode", line.exitCode)
+                            .put("startedAtMillis", line.startedAtMillis ?: JSONObject.NULL),
                     )
                 }
                 sessionsArray.put(

@@ -34,25 +34,22 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
@@ -77,6 +74,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -128,11 +126,21 @@ fun TerminalScreen(
     onSelectSession: (String) -> Unit = {},
     onNewSession: () -> Unit = {},
     onCloseSession: (String) -> Unit = {},
+    /** Wall-clock start of the running command, for the stop dialog's real elapsed time. */
+    runningSinceMillis: Long? = null,
+    /** Shares the formatted log into the active project's chat; null when there is no chat to share into. */
+    onShareLogToChat: ((String) -> Unit)? = null,
+    /** True for the project terminal (commands run inside the project only). */
+    projectScoped: Boolean = false,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var showKeysMap by rememberSaveable { mutableStateOf(false) }
+    var showStopDialog by rememberSaveable { mutableStateOf(false) }
+    var showLog by rememberSaveable { mutableStateOf(false) }
+    var stopElapsedSeconds by remember { mutableStateOf(0L) }
     var commandInput by remember { mutableStateOf(TextFieldValue()) }
+    var undoStack by remember { mutableStateOf(emptyList<TextFieldValue>()) }
     var commandHistory by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var historyIndex by rememberSaveable { mutableStateOf(-1) }
     var escClearedBuffer by rememberSaveable { mutableStateOf("") }
@@ -243,9 +251,6 @@ fun TerminalScreen(
                         IconButton(onClick = { searchOpen = !searchOpen }) {
                             Icon(Icons.Default.Search, contentDescription = "Search terminal output")
                         }
-                        IconButton(onClick = onClear) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Clear output")
-                        }
                         if (showThemeAction) {
                             IconButton(onClick = onToggleTheme) {
                                 Icon(
@@ -338,50 +343,166 @@ fun TerminalScreen(
                         )
                     }
                 }
-                // Stop sits in the session row (always rendered, unlike the
-                // TopAppBar, which compact-header callers hide). It calls
-                // onStop, which the workspace passes as stopProjectTerminalCommand.
+            }
+            // Labeled actions (HTML §5.3–5.5, 5.8–5.10): Stop opens the
+            // stop confirmation; Clear wipes the output; Keys opens the
+            // keyboard map; Log opens the timestamped output log.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (onStop != null) {
-                    IconButton(onClick = onStop, enabled = isRunning, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            Icons.Default.Stop,
-                            contentDescription = "Stop running command",
-                            modifier = Modifier.size(18.dp),
-                            tint = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        )
+                    OutlinedButton(
+                        onClick = { showStopDialog = true },
+                        enabled = isRunning,
+                        modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (isRunning) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
-                IconButton(onClick = onClear, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        Icons.Default.DeleteOutline,
-                        contentDescription = "Clear output",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                OutlinedButton(
+                    onClick = onClear,
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
-                IconButton(onClick = { showKeysMap = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        Icons.Default.Keyboard,
-                        contentDescription = "Keyboard command map",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                OutlinedButton(
+                    onClick = { showKeysMap = true },
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Keys", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { showLog = true },
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Log", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
             }
-            // Artifact Terminal: keyboard command map. Every row runs its
-            // real action; Tab, Ctrl+D/Z/R/A/E work in the shell when typed.
+            // Stop confirmation (HTML §5.6): real elapsed time, and the
+            // stop itself only kills the process — output and checkpoints stay.
+            if (showStopDialog) {
+                LaunchedEffect(showStopDialog, runningSinceMillis) {
+                    while (showStopDialog) {
+                        stopElapsedSeconds = runningSinceMillis?.let {
+                            ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
+                        } ?: 0L
+                        delay(1000)
+                    }
+                }
+                AlertDialog(
+                    onDismissRequest = { showStopDialog = false },
+                    title = { Text("Still running", maxLines = 1, softWrap = false) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                buildString {
+                                    if (runningSinceMillis != null) append("Still running, ${stopElapsedSeconds}s elapsed — ")
+                                    append("Press Stop to end this job safely. The last completed step stays saved.")
+                                },
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                            Text(
+                                "On stop — Process ends, output stays, checkpoint is kept. Stopping never deletes files. You can rerun the same command right after.",
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showStopDialog = false
+                            onStop?.invoke()
+                        }) {
+                            Text("Stop this command", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showStopDialog = false }) {
+                            Text("Let it finish", maxLines = 1, softWrap = false)
+                        }
+                    },
+                )
+            }
+            if (showLog) {
+                TerminalLogDialog(
+                    lines = lines,
+                    currentCommand = if (isRunning) currentCommand else null,
+                    liveOutput = liveOutput,
+                    onDismiss = { showLog = false },
+                    onShareToChat = onShareLogToChat,
+                )
+            }
+            // HTML §5.7 keyboard command map. Every row runs its real
+            // action on the command line above (or on the running job).
+            // Commands run once through bash -c, not in an interactive
+            // shell, so the keys act on the draft line and the job.
             if (showKeysMap) {
                 AlertDialog(
                     onDismissRequest = { showKeysMap = false },
-                    title = { Text("Keyboard command map", maxLines = 1, softWrap = false) },
+                    title = { Text("Keyboard map", maxLines = 1, softWrap = false) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TerminalKeyMapRow("Ctrl+C", "Interrupt running command") {
+                            TerminalKeyMapRow("Ctrl+C", "Stop a running job") {
                                 if (isRunning) onInterrupt?.invoke() else commandInput = TextFieldValue()
                                 showKeysMap = false
                             }
-                            TerminalKeyMapRow("Ctrl+L", "Clear output") {
+                            TerminalKeyMapRow("Ctrl+D", "End input") {
+                                if (isRunning) {
+                                    onInput("\u0004")
+                                } else {
+                                    val (text, cursor) = deleteCharAtCursor(commandInput.text, commandInput.selection.start)
+                                    commandInput = TextFieldValue(text, TextRange(cursor))
+                                }
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Ctrl+Z", "Undo in shell line") {
+                                val previous = undoStack.lastOrNull()
+                                if (previous != null) {
+                                    undoStack = undoStack.dropLast(1)
+                                    commandInput = previous
+                                }
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Ctrl+L", "Clear screen") {
                                 onClear()
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Ctrl+R", "Search history") {
+                                reverseHistorySearch(commandHistory, commandInput.text, historyIndex)?.let { found ->
+                                    historyIndex = found
+                                    commandInput = TextFieldValue(commandHistory[found], TextRange(commandHistory[found].length))
+                                }
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Ctrl+A", "Move to line start") {
+                                commandInput = commandInput.copy(selection = TextRange(0))
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Ctrl+E", "Move to line end") {
+                                commandInput = commandInput.copy(selection = TextRange(commandInput.text.length))
+                                showKeysMap = false
+                            }
+                            TerminalKeyMapRow("Tab", "Autocomplete") {
+                                completeCommand(commandInput.text, commandInput.selection.start, commandHistory, quickCommands)?.let { completed ->
+                                    commandInput = TextFieldValue(completed, TextRange(completed.length))
+                                }
                                 showKeysMap = false
                             }
                             TerminalKeyMapRow("Up", "Previous command") {
@@ -398,18 +519,8 @@ fun TerminalScreen(
                                 }
                                 showKeysMap = false
                             }
-                            TerminalKeyMapRow("Esc", "Clear draft, again restores it") {
-                                if (commandInput.text.isEmpty() && escClearedBuffer.isNotEmpty()) {
-                                    commandInput = TextFieldValue(escClearedBuffer, TextRange(escClearedBuffer.length))
-                                    escClearedBuffer = ""
-                                } else {
-                                    escClearedBuffer = commandInput.text
-                                    commandInput = TextFieldValue()
-                                }
-                                showKeysMap = false
-                            }
                             Text(
-                                "Tab, Ctrl+D, Ctrl+Z, Ctrl+R, Ctrl+A and Ctrl+E work in the shell when typed.",
+                                "Keys edit the command line above or stop the running job. Commands run once, not in an interactive shell.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -601,6 +712,9 @@ fun TerminalScreen(
                         BasicTextField(
                             value = commandInput,
                             onValueChange = { next ->
+                                if (next.text != commandInput.text) {
+                                    undoStack = (undoStack + commandInput).takeLast(20)
+                                }
                                 if (ctrlActive && next.text.length > commandInput.text.length) {
                                     val inserted = next.text.substring(
                                         commandInput.selection.start.coerceAtMost(next.text.length),
@@ -706,12 +820,26 @@ fun TerminalScreen(
                     }
                 }
             }
+            // HTML §5.11 footer note (project terminal only).
+            if (projectScoped) {
+                Text(
+                    "Commands run inside this project only. Long jobs can be stopped any time.",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 10.dp),
+                    maxLines = 2,
+                )
+            }
         }
     }
 }
 
 /**
- * QA Medium: word-boundary helpers for the terminal ALT modifier.
+ * QA: word-boundary helpers for the terminal ALT modifier.
  * Alt+Left moves the cursor to the start of the previous word;
  * Alt+Right moves it to the end of the next word — the same
  * semantics as readline Alt+B / Alt+F in a real terminal.
@@ -729,6 +857,176 @@ internal fun nextWordEnd(text: String, cursor: Int): Int {
     while (i < text.length && text[i].isWhitespace()) i++
     while (i < text.length && !text[i].isWhitespace()) i++
     return i
+}
+
+/** Ctrl+D on the draft: delete the character at the cursor (readline). Pure. */
+internal fun deleteCharAtCursor(text: String, cursor: Int): Pair<String, Int> {
+    val at = cursor.coerceIn(0, text.length)
+    if (at >= text.length) return text to at
+    return text.removeRange(at, at + 1) to at
+}
+
+/** Ctrl+R: previous history entry starting with [prefix], searching back from [fromIndex]. Pure. */
+internal fun reverseHistorySearch(history: List<String>, prefix: String, fromIndex: Int): Int? {
+    if (history.isEmpty()) return null
+    var i = if (fromIndex < 0) history.lastIndex else (fromIndex - 1).coerceAtMost(history.lastIndex)
+    while (i >= 0) {
+        if (history[i].startsWith(prefix)) return i
+        i--
+    }
+    return null
+}
+
+/** Longest common prefix of the candidates; "" when they share nothing. Pure. */
+internal fun longestCommonPrefix(candidates: List<String>): String {
+    if (candidates.isEmpty()) return ""
+    var prefix = candidates.first()
+    for (candidate in candidates.drop(1)) {
+        prefix = prefix.commonPrefixWith(candidate)
+        if (prefix.isEmpty()) return ""
+    }
+    return prefix
+}
+
+/**
+ * Tab: complete the draft from history and quick commands. Returns the
+ * completed text, or null when there is nothing to complete to. Pure.
+ */
+internal fun completeCommand(text: String, cursor: Int, history: List<String>, quickCommands: List<String>): String? {
+    val prefix = text.substring(0, cursor.coerceIn(0, text.length))
+    if (prefix.isBlank()) return null
+    val candidates = (history + quickCommands).filter { it.startsWith(prefix) && it != prefix }.distinct()
+    if (candidates.isEmpty()) return null
+    if (candidates.size == 1) return candidates.first() + text.substring(cursor.coerceIn(0, text.length))
+    val common = longestCommonPrefix(candidates)
+    if (common.length <= prefix.length) return null
+    return common + text.substring(cursor.coerceIn(0, text.length))
+}
+
+/** "HH:mm:ss" for a log timestamp; "" when the entry predates timestamps. Pure. */
+internal fun formatTerminalLogTime(millis: Long?): String {
+    if (millis == null) return ""
+    val sdf = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+    return sdf.format(java.util.Date(millis))
+}
+
+/** Full log text for Copy log / Share to chat: real timestamps and exit codes, nothing invented. Pure. */
+internal fun formatTerminalLog(lines: List<TerminalOutputLine>): String = buildString {
+    lines.forEach { line ->
+        val time = formatTerminalLogTime(line.startedAtMillis)
+        if (time.isNotEmpty()) append("[$time] ")
+        append("$ ${line.command}\n")
+        if (line.output.isNotBlank()) append(line.output.trimEnd()).append("\n")
+        append("Exit code ${line.exitCode}\n")
+    }
+}.trimEnd()
+
+/**
+ * HTML §5.8–5.10: timestamped terminal output log, with Copy log
+ * (real clipboard) and Share to chat (posts the log into the chat).
+ */
+@Composable
+private fun TerminalLogDialog(
+    lines: List<TerminalOutputLine>,
+    currentCommand: String?,
+    liveOutput: String,
+    onDismiss: () -> Unit,
+    onShareLogToChat: ((String) -> Unit)?,
+) {
+    val clipboard = LocalClipboardManager.current
+    val logText = remember(lines) { formatTerminalLog(lines) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Output log", maxLines = 1, softWrap = false) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (lines.isEmpty() && currentCommand == null) {
+                    Text(
+                        "No terminal output yet.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                lines.forEach { line ->
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val time = formatTerminalLogTime(line.startedAtMillis)
+                            if (time.isNotEmpty()) {
+                                Text(time, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                "$ ${line.command}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "Exit ${line.exitCode}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (line.exitCode == 0) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                            )
+                        }
+                        if (line.output.isNotBlank()) {
+                            Text(
+                                line.output.trim().take(200),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (currentCommand != null) {
+                    Text(
+                        "$ $currentCommand — still running…",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = PocketOrange,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (liveOutput.isNotBlank()) {
+                    Text(
+                        liveOutput.trim().take(200),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(logText))
+                onDismiss()
+            }) { Text("Copy log", maxLines = 1, softWrap = false) }
+        },
+        dismissButton = {
+            Row {
+                if (onShareLogToChat != null) {
+                    TextButton(onClick = {
+                        onShareLogToChat("Terminal log\n$logText")
+                        onDismiss()
+                    }) { Text("Share to chat", maxLines = 1, softWrap = false) }
+                }
+                TextButton(onClick = onDismiss) { Text("Close", maxLines = 1, softWrap = false) }
+            }
+        },
+    )
 }
 
 @Composable

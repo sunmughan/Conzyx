@@ -39,6 +39,30 @@ internal fun isGitPushConfirmationRequired(message: String): Boolean =
     message.startsWith(GIT_PUSH_CONFIRM_REQUIRED_PREFIX)
 
 /**
+ * Guardrail "No push to main without a passing workflow run" (agent
+ * detail): the latest workflow run for the branch decides. Pure; the
+ * API lists newest first, so the first run for the branch is the latest.
+ * UNKNOWN means no run data at all (not linked, offline, or no runs yet)
+ * — the push then needs an explicit confirmation instead of silently
+ * proceeding. NOTE: this gates UI-initiated pushes through [GitCoordinator.gitPush];
+ * an agent pushing from the shell bypasses it (see report).
+ */
+internal enum class MainPushGate { ALLOWED, BLOCKED, UNKNOWN }
+
+internal fun mainPushGateDecision(
+    runs: List<com.codeair.mhe.network.GitHubWorkflowRun>,
+    branch: String,
+): Pair<MainPushGate, String?> {
+    val latest = runs.firstOrNull { it.headBranch == branch } ?: return MainPushGate.UNKNOWN to
+        "No workflow run found for $branch yet — push without a passing workflow run?"
+    if (latest.status != "completed") return MainPushGate.BLOCKED to
+        "Workflow run #${latest.runNumber} on $branch is still ${latest.status} — push is blocked until it passes."
+    if (latest.conclusion == "success") return MainPushGate.ALLOWED to null
+    return MainPushGate.BLOCKED to
+        "Workflow run #${latest.runNumber} on $branch ${latest.conclusion ?: "did not pass"} — push is blocked until a run passes."
+}
+
+/**
  * Git domain coordinator (Milestone 1).
  *
  * Explicit owner of the Git state machine: workspace Git commands, the Git
@@ -155,6 +179,15 @@ class GitCoordinator(
         }
         val workspace = workspaceRootFor(project)
         host.scope.launch {
+            // Guardrail: pushes to main/master need a passing workflow run.
+            val effectiveBranch = branch.ifBlank { host.state().gitStatusInfo.currentBranch }
+            if (effectiveBranch == "main" || effectiveBranch == "master") {
+                val (gate, message) = withContext(Dispatchers.IO) { checkMainPushGate(project, effectiveBranch) }
+                if (gate == MainPushGate.BLOCKED) return@launch onResult(false, message ?: "Push to $effectiveBranch is blocked: no passing workflow run.")
+                if (gate == MainPushGate.UNKNOWN && !confirmed) {
+                    return@launch onResult(false, "${GIT_PUSH_CONFIRM_REQUIRED_PREFIX}${message}")
+                }
+            }
             val res = withContext(Dispatchers.IO) {
                 gitDomainController.push(workspace, remote, branch, "/workspace/${project.slug}")
             }
@@ -165,6 +198,26 @@ class GitCoordinator(
             }
             onResult(res.success, res.output)
         }
+    }
+
+    /** Fetches the latest workflow runs for the linked repo and applies the main-branch push gate. */
+    private fun checkMainPushGate(project: Project, branch: String): Pair<MainPushGate, String?> {
+        val workspace = workspaceRootFor(project)
+        val repoFullName = runCatching {
+            val remoteRes = gitDomainController.executeGit(
+                listOf("config", "--get", "remote.origin.url"),
+                workspace,
+                "/workspace/${project.slug}",
+            )
+            remoteRes.output.trim()
+                .takeIf { remoteRes.success && it.isNotBlank() }
+                ?.let { repoFullNameFromRemoteUrl(it) }
+        }.getOrNull() ?: return MainPushGate.UNKNOWN to
+            "No GitHub repo linked for this project — push without a passing workflow run?"
+        val runs = if (preferences.githubLogin.isNotBlank()) {
+            runCatching { gitHubClient.listWorkflowRuns("", repoFullName) }.getOrDefault(emptyList())
+        } else emptyList()
+        return mainPushGateDecision(runs, branch)
     }
 
     /** Reads `git config --get remote.origin.url` for the active project; null when there is no project or no remote. */
