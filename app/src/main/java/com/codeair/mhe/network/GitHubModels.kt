@@ -31,7 +31,8 @@ data class GitHubWorkflowRun(
     val headBranch: String,
     val event: String,
     val createdAt: String,
-    val runNumber: Int
+    val runNumber: Int,
+    val updatedAt: String = "",
 )
 
 data class GitHubReleaseAsset(

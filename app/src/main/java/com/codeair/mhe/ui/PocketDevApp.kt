@@ -322,6 +322,12 @@ import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Hub
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.codeair.mhe.mcp.McpSessionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -336,6 +342,9 @@ import androidx.documentfile.provider.DocumentFile
 
 // Conzyx branding is rendered in the shared setup headers.
 private enum class RootScreen(val label: String, val icon: ImageVector) {
+    // Home is a drawer-only destination (it opens the active project's
+    // chat, the home screen); it is not a bottom-bar tab.
+    HOME("Home", Icons.Default.Home),
     PROJECTS("Projects", Icons.Default.Folder),
     AGENT("Agent", Icons.Default.SmartToy),
     SKILLS("Skills", Icons.Default.Extension),
@@ -372,6 +381,36 @@ fun PocketDevApp(
     // can navigate to a tab — e.g. provider setup
     // on the Agent tab when no AI provider is configured.
     var rootScreen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
+    // Gap fix (home/drawer): a drawer request to open a workspace tab
+    // (e.g. GitHub Studio) survives the switch from the root screens to
+    // the workspace; WorkspaceScreen consumes it once.
+    var requestedWorkspaceTab by rememberSaveable { mutableStateOf<WorkspaceTab?>(null) }
+    // Gap fix (drawer 2.13): real per-day time in the app. Foreground time
+    // accumulates into DailyUsageStore; the drawer badge reads this value.
+    val dailyUsageStore = remember { DailyUsageStore(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> dailyUsageStore.onForeground()
+                Lifecycle.Event.ON_PAUSE -> dailyUsageStore.onBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        dailyUsageStore.onForeground()
+        onDispose {
+            dailyUsageStore.onBackground()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+    var dailyMillis by remember { mutableStateOf(dailyUsageStore.todayMillisIncludingSession()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            dailyMillis = dailyUsageStore.todayMillisIncludingSession()
+        }
+    }
 
     LaunchedEffect(state.toastMessage) {
         state.toastMessage?.let { message ->
@@ -582,12 +621,19 @@ fun PocketDevApp(
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
             onOpenSkills = { rootScreen = RootScreen.SKILLS },
             viewModel = viewModel,
+            initialWorkspaceTab = requestedWorkspaceTab,
+            onWorkspaceTabConsumed = { requestedWorkspaceTab = null },
         )
         else -> RootScreenHost(
             state = state,
             viewModel = viewModel,
             screen = rootScreen,
             onSelectScreen = { rootScreen = it },
+            dailyHoursText = formatDailyHours(dailyMillis),
+            liveMcpCount = state.mcpServers.count {
+                viewModel.mcpToolRegistry.serverState(it.id) == McpSessionState.RUNNING
+            },
+            onRequestWorkspaceTab = { requestedWorkspaceTab = it },
             projectsListState = projectsListState,
             authViewModel = authViewModel,
             onNavigateToAuth = { showAuthModal = true },
@@ -2429,9 +2475,10 @@ private fun StartupErrorScreen(
 private fun formatMegabytes(bytes: Long): String = "%.1f MB".format(bytes / 1_048_576.0)
 
 @OptIn(ExperimentalMaterial3Api::class)
-// Artifact Drawer: icon nav, My Tricks with the real stored count, Daily
-// hours row with the green "4 hrs" badge, real trick streak with week strip,
-// and Trick of the day from the real stored tricks.
+// Artifact Drawer: avatar + name + close, "Conzyx" title, Home / Agents /
+// MCP (real live count) / GitHub destinations, My Tricks with the real
+// count badge, Daily hours from real per-day usage, real trick streak with
+// week strip and subtitle, Trick of the day, and Recents from sessionHistory.
 @Composable
 private fun ConzyxDrawer(
     currentScreen: RootScreen,
@@ -2440,6 +2487,12 @@ private fun ConzyxDrawer(
     onOpenBlueprint: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
     onOpenMore: () -> Unit = {},
+    onOpenMcp: () -> Unit = {},
+    onOpenGitHub: () -> Unit = {},
+    onOpenRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
+    dailyHoursText: String = "0 min",
+    liveMcpCount: Int = 0,
+    recents: List<com.codeair.mhe.session.PersistedAgentSession> = emptyList(),
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2454,21 +2507,49 @@ private fun ConzyxDrawer(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("sunmughan", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("S", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("sunmughan", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
+                    Text(
+                        "${tricks.size} tricks built",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close menu", modifier = Modifier.size(20.dp))
+                }
+            }
             Text(
-                "${tricks.size} tricks built",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Conzyx",
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
             )
-            Spacer(Modifier.height(8.dp))
+            DrawerNavItem("Home", Icons.Default.Home, false) { onNavigate(RootScreen.HOME); onClose() }
             DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
-            DrawerNavItem("Agent", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
-            DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
-            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS) { onNavigate(RootScreen.TRICKS); onClose() }
+            DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT, chevron = true) { onNavigate(RootScreen.AGENT); onClose() }
+            DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS, chevron = true) { onNavigate(RootScreen.SKILLS); onClose() }
+            DrawerNavItem("MCP", Icons.Default.Hub, false, trailing = "$liveMcpCount live") { onOpenMcp(); onClose() }
+            DrawerNavItem("Terminal", Icons.Default.Terminal, false, chevron = true) { onOpenTerminal(); onClose() }
+            DrawerNavItem("GitHub", Icons.Default.Code, false, chevron = true) { onOpenGitHub(); onClose() }
+            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString()) { onNavigate(RootScreen.TRICKS); onClose() }
             DrawerNavItem("Blueprint", Icons.Default.Description, false) { onOpenBlueprint(); onClose() }
-            DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
             DrawerNavItem("Voice", Icons.Default.Mic, false) { onOpenVoice(); onClose() }
-            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS) { onNavigate(RootScreen.SETTINGS); onClose() }
+            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS, chevron = true) { onNavigate(RootScreen.SETTINGS); onClose() }
             DrawerNavItem("More", Icons.Default.MoreHoriz, false) { onOpenMore(); onClose() }
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -2479,7 +2560,7 @@ private fun ConzyxDrawer(
             ) {
                 Text("Daily hours", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 Surface(shape = RoundedCornerShape(10.dp), color = PocketGreen) {
-                    Text("4 hrs", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061400), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+                    Text(dailyHoursText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061400), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
                 }
             }
             Row(
@@ -2488,6 +2569,12 @@ private fun ConzyxDrawer(
             ) {
                 Text("$streak day trick streak", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
             }
+            Text(
+                "Build a trick daily to grow it",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+            )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2530,12 +2617,55 @@ private fun ConzyxDrawer(
                     }
                 }
             }
+            if (recents.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Recents",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                )
+                recents.take(5).forEach { session ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenRecent(session); onClose() }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                session.initialPrompt.ifBlank { session.projectTitle },
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${session.projectTitle}, ${relativeTimeAgo(session.updatedAt)}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun DrawerNavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun DrawerNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    chevron: Boolean = false,
+    badge: String? = null,
+    trailing: String? = null,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
@@ -2546,6 +2676,19 @@ private fun DrawerNavItem(label: String, icon: ImageVector, selected: Boolean, o
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
         Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
+        Spacer(Modifier.weight(1f))
+        if (trailing != null) {
+            Text(trailing, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+        }
+        if (badge != null) {
+            Spacer(Modifier.width(6.dp))
+            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Text(badge, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+            }
+        }
+        if (chevron) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -2561,6 +2704,9 @@ private fun RootScreenHost(
     onNavigateToAuth: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
+    dailyHoursText: String = "0 min",
+    liveMcpCount: Int = 0,
+    onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
 ) {
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
@@ -2568,6 +2714,9 @@ private fun RootScreenHost(
     var showVoice by rememberSaveable { mutableStateOf(false) }
     var showMoreHub by rememberSaveable { mutableStateOf(false) }
     var moreScreen by rememberSaveable { mutableStateOf<MoreDestination?>(null) }
+    // Gap fix (drawer 2.8): set when the drawer MCP item is tapped; the
+    // Skills screen opens its MCP tab once, then the flag is cleared.
+    var openMcpTab by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -2806,11 +2955,49 @@ private fun RootScreenHost(
             drawerContent = {
                 ConzyxDrawer(
                     currentScreen = screen,
-                    onNavigate = onSelectScreen,
+                    onNavigate = { destination ->
+                        when (destination) {
+                            // Gap fix (drawer 2.5): Home is the active
+                            // project's chat; with no project yet it falls
+                            // back to the projects list.
+                            RootScreen.HOME -> {
+                                val project = state.activeProject
+                                if (project != null) viewModel.openProject(project)
+                                else onSelectScreen(RootScreen.PROJECTS)
+                            }
+                            else -> onSelectScreen(destination)
+                        }
+                    },
                     onOpenTerminal = { showQuickTerminal = true },
                     onOpenBlueprint = { showBlueprint = true },
                     onOpenVoice = { showVoice = true },
                     onOpenMore = { showMoreHub = true },
+                    // Gap fix (drawer 2.8): MCP opens the Skills screen on
+                    // its MCP tab, with the real live-server count.
+                    onOpenMcp = { openMcpTab = true; onSelectScreen(RootScreen.SKILLS) },
+                    // Gap fix (drawer 2.10): GitHub opens GitHub Studio in
+                    // the active project's workspace; without a project it
+                    // cannot open, so it says so instead of faking it.
+                    onOpenGitHub = {
+                        val project = state.activeProject
+                        if (project != null) {
+                            onRequestWorkspaceTab(WorkspaceTab.STUDIO)
+                            viewModel.openProject(project)
+                        } else {
+                            viewModel.showToast("Open a project first to use GitHub Studio")
+                            onSelectScreen(RootScreen.PROJECTS)
+                        }
+                    },
+                    onOpenRecent = { session ->
+                        val project = state.projects.firstOrNull { it.id == session.projectId }
+                        if (project != null) {
+                            viewModel.openProject(project)
+                            if (session.chatId.isNotBlank()) viewModel.switchChat(session.chatId)
+                        }
+                    },
+                    dailyHoursText = dailyHoursText,
+                    liveMcpCount = liveMcpCount,
+                    recents = state.sessionHistory,
                     onClose = { drawerScope.launch { drawerState.close() } },
                 )
             },
@@ -2819,7 +3006,9 @@ private fun RootScreenHost(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                RootScreen.entries.forEach { tab ->
+                // Home is drawer-only (see RootScreen.HOME): the bottom bar
+                // keeps the five real tabs.
+                RootScreen.entries.filter { it != RootScreen.HOME }.forEach { tab ->
                     NavigationBarItem(
                         selected = screen == tab,
                         onClick = { onSelectScreen(tab) },
@@ -2962,6 +3151,8 @@ private fun RootScreenHost(
                     onStartMcpServer = { server ->
                         viewModel.mcpToolRegistry.startServer(server.id, state.activeProject?.id)
                     },
+                    openMcpTab = openMcpTab,
+                    onMcpTabOpened = { openMcpTab = false },
                     onInstallCustomMcp = { server, secrets -> viewModel.installMcpServer(server, secrets) },
                     onToggleMcpServer = viewModel::toggleMcpServer,
                     onRemoveMcpServer = viewModel::removeMcpServer,
@@ -5146,6 +5337,10 @@ private fun WorkspaceScreen(
     onScanPorts: ((List<Int>) -> Unit) -> Unit = {},
     onAttachVisualInspection: (String, String) -> Unit = { _, _ -> },
     viewModel: MainViewModel? = null,
+    // Gap fix (drawer 2.10): a drawer request to land on a workspace tab
+    // (GitHub Studio). Consumed once; null means "open on Chat as usual".
+    initialWorkspaceTab: WorkspaceTab? = null,
+    onWorkspaceTabConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isAndroidProject = state.androidProjectDetected
@@ -5222,6 +5417,23 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
+    // Gap fix (drawer 2.10): land on the requested tab (GitHub Studio)
+    // once, then clear the request so later opens land on Chat.
+    LaunchedEffect(initialWorkspaceTab) {
+        if (initialWorkspaceTab != null) {
+            selectedTab = initialWorkspaceTab
+            onWorkspaceTabConsumed()
+        }
+    }
+    // Gap fix (home 1.14): a checkpoint counts as "saved before the edit"
+    // only when the agent's pre-task baseline checkpoint was actually
+    // written during this run (timestamp at/after the task start).
+    val checkpointSavedBeforeEdit = remember(state.lastTaskOutcome?.finishedAtMillis, state.taskStartedAtMillis) {
+        val startedAt = state.taskStartedAtMillis ?: return@remember false
+        viewModel?.listWorkspaceCheckpoints().orEmpty().any { checkpoint ->
+            checkpoint.label.startsWith("Pre-task baseline") && checkpoint.timestamp >= startedAt
+        }
+    }
     // CDP live entry (Phase A): the agent's attached browser tab, if any.
     // Null when no attach file exists. The floating live-browser button and
     // the bottom Browser nav both land on the attached tab through this.
@@ -5745,6 +5957,15 @@ private fun WorkspaceScreen(
                     onOpenCommandCenter = { selectedTab = WorkspaceTab.COMMAND },
                     onResumeInterruptedSession = onResumeInterruptedSession,
                     onOpenCode = { selectedTab = WorkspaceTab.FILES },
+                    projectName = state.activeProject?.name,
+                    branch = state.gitBranches.firstOrNull { it.isCurrent }?.name,
+                    modelName = if (state.agentKind == AgentKind.ANTIGRAVITY) {
+                        state.antigravityModel.ifBlank { state.agentKind.title }
+                    } else {
+                        state.provider.model
+                    },
+                    workflowRuns = state.gitWorkflowRuns,
+                    checkpointSaved = checkpointSavedBeforeEdit,
                 )
                 WorkspaceTab.COMMAND -> CommandCenterScreen(
                     state = state,
@@ -6929,6 +7150,14 @@ private fun ChatTab(
     // Artifact Home: Code/Chat toggle pill above the chat. Code opens the
     // file/code view (Files tab in the workspace).
     onOpenCode: () -> Unit = {},
+    // Gap fix (home 1.9/1.14): real project, branch and model for the
+    // new-chat mode explanation; real workflow runs and the checkpoint
+    // flag for the live-trace summary rows.
+    projectName: String? = null,
+    branch: String? = null,
+    modelName: String = "",
+    workflowRuns: List<com.codeair.mhe.network.GitHubWorkflowRun> = emptyList(),
+    checkpointSaved: Boolean = false,
 ) {
     val view = LocalView.current
     // Keep the screen on while the selected agent is working in this chat. Released automatically
@@ -7292,7 +7521,7 @@ private fun ChatTab(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                "Ask Conzyx anything — describe what to build, or mention a file to discuss.",
+                                "Start a project, run an agent, or open the terminal. Your repos and checkpoints stay in sync.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -7315,6 +7544,16 @@ private fun ChatTab(
                                     )
                                 }
                             }
+                            // Gap fix (home 1.9): the "New chat" mode
+                            // explanation, with the real current mode,
+                            // project, branch and model — not example values.
+                            ModeExplanationCard(
+                                isCodeMode = executionMode == ExecutionMode.BUILD,
+                                projectName = projectName,
+                                branch = branch,
+                                agentKind = agentKind,
+                                modelName = modelName,
+                            )
                         }
                     }
                 }
@@ -7335,7 +7574,12 @@ private fun ChatTab(
                         }
                     }
                     if (message.workItems.isNotEmpty()) {
-                        WorkBlockCard(message)
+                        WorkBlockCard(
+                            message = message,
+                            workflowRuns = workflowRuns,
+                            taskStartedAtMillis = taskStartedAtMillis,
+                            checkpointSaved = checkpointSaved,
+                        )
                     } else {
                         MessageBubble(
                             message = message,
@@ -7371,6 +7615,7 @@ private fun ChatTab(
                             startedAtMillis = taskStartedAtMillis,
                             finishedAtMillis = taskFinishedAtMillis,
                             thinkingActive = thinkingActive,
+                            workflowRuns = workflowRuns,
                         )
                     }
                 }
@@ -7711,7 +7956,7 @@ private fun ChatTab(
                                 Box(contentAlignment = Alignment.CenterStart) {
                                     if (prompt.isEmpty()) {
                                         Text(
-                                            text = "${executionMode.title} with ${agentKind.title}…",
+                                            text = if (executionMode == ExecutionMode.BUILD) "Ask Conzyx to code..." else "Ask Conzyx...",
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontSize = 15.sp,
                                             maxLines = 1,
@@ -7941,41 +8186,164 @@ private fun QueuedPromptChip(
 }
 
 @Composable
+private fun ModeExplanationCard(
+    isCodeMode: Boolean,
+    projectName: String?,
+    branch: String?,
+    agentKind: AgentKind,
+    modelName: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("New chat", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                if (isCodeMode) "Code mode gives the agent your repo, terminal and GitHub tools."
+                else "Chat mode answers questions only, with no file changes.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ModeExplanationRow(
+                "Repo access",
+                if (branch != null) "${projectName ?: "No project open"} / $branch branch"
+                else (projectName ?: "No project open"),
+            )
+            ModeExplanationRow("Terminal access", "Run commands in this project")
+            ModeExplanationRow("Auto checkpoints", "Save a checkpoint before every edit")
+            ModeExplanationRow(
+                "Model",
+                if (modelName.isNotBlank()) "$modelName (${agentKind.title}), full tools"
+                else "${agentKind.title}, full tools",
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    if (isCodeMode) "Code mode is on. Ask for a change and I will edit, test and commit it here."
+                    else "Chat mode is on. Ask a question and I will answer without changing files.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeExplanationRow(label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 private fun LiveClaudeProcess(
     processItems: List<ActivityItem>,
     isRunning: Boolean,
     startedAtMillis: Long?,
     finishedAtMillis: Long?,
     thinkingActive: Boolean,
+    workflowRuns: List<com.codeair.mhe.network.GitHubWorkflowRun> = emptyList(),
 ) {
     val elapsedSeconds = if (processItems.isEmpty() && startedAtMillis != null) {
         rememberLiveElapsedSeconds(startedAtMillis).toLong()
     } else {
         startedAtMillis?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0) } ?: 0L
     }
-    ClaudeActivityDisclosure(
-        items = processItems,
-        headline = activityHeadline(processItems, elapsedSeconds, thinkingActive),
-        isRunning = isRunning,
-    )
+    // Gap fix (home 1.14): a workflow run started during this task, from
+    // the real fetched runs — shown while it is still running.
+    val taskRun = latestWorkflowRunForTask(workflowRuns, startedAtMillis)
+    Column(Modifier.fillMaxWidth()) {
+        ClaudeActivityDisclosure(
+            items = processItems,
+            headline = activityHeadline(processItems, elapsedSeconds, thinkingActive),
+            isRunning = isRunning,
+        )
+        if (isRunning && taskRun != null && taskRun.status != "completed") {
+            Column(Modifier.fillMaxWidth().padding(start = 29.dp, end = 4.dp, bottom = 6.dp)) {
+                Text("Ran GitHub workflow", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    "Workflow run ${taskRun.runNumber} started on branch ${taskRun.headBranch}. " +
+                        if (taskRun.status == "queued") "Build job queued." else "Build job running.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 @Composable
-private fun WorkBlockCard(message: ChatMessage) {
+private fun WorkBlockCard(
+    message: ChatMessage,
+    workflowRuns: List<com.codeair.mhe.network.GitHubWorkflowRun> = emptyList(),
+    taskStartedAtMillis: Long? = null,
+    checkpointSaved: Boolean = false,
+) {
     val seconds = (message.workedMillis / 1_000L).coerceAtLeast(1L)
     val lastTitle = message.workItems.lastOrNull()?.title.orEmpty()
     val isStopped = lastTitle.startsWith("Task stopped", ignoreCase = true)
+    // Gap fix (home 1.14): the run this task started, if it passed.
+    val taskRun = latestWorkflowRunForTask(workflowRuns, taskStartedAtMillis)
     Column {
         ClaudeActivityDisclosure(
             items = message.workItems,
             headline = activityHeadline(message.workItems, seconds, message.workItems.isEmpty()),
         )
+        if (!isStopped) {
+            Text(
+                "Done.",
+                modifier = Modifier.padding(start = 29.dp),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         Text(
             text = if (isStopped) "Task stopped · Worked for ${formatDuration(seconds)}" else "Task completed · Worked for ${formatDuration(seconds)}",
             modifier = Modifier.padding(start = 29.dp, bottom = 6.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp,
         )
+        if (!isStopped && checkpointSaved) {
+            Text(
+                "Checkpoint saved before the edit. You can restore it any time from Checkpoints.",
+                modifier = Modifier.padding(start = 29.dp, end = 8.dp, bottom = 6.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+        }
+        if (!isStopped && taskRun != null && taskRun.conclusion == "success") {
+            val elapsed = workflowRunElapsed(taskRun)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth().padding(start = 29.dp, end = 4.dp, bottom = 6.dp),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Workflow run ${taskRun.runNumber} passed",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        "${taskRun.name} green${if (elapsed != null) " in $elapsed" else ""} on branch ${taskRun.headBranch}.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -7986,8 +8354,28 @@ private fun ClaudeActivityDisclosure(
     isRunning: Boolean = false,
 ) {
     var expandedItems by rememberSaveable { mutableStateOf(emptyList<Int>()) }
+    // Gap fix (home 1.11-1.13): the trace also shows synthesized summary
+    // rows derived from the real steps — the Thought row, the Ran tools
+    // count with the real tool names, and the repo files actually read.
+    // Each row appears only when its source data exists.
+    val displayItems = remember(items) {
+        val summary = summarizeLiveTrace(items)
+        val extra = mutableListOf<ActivityItem>()
+        if (summary.tools.isNotEmpty()) {
+            val suffix = if (summary.allToolsCompleted) "All completed without errors."
+            else "Some steps did not complete — see the steps above."
+            extra += ActivityItem(
+                "Ran tools",
+                "${summary.tools.size} tools — ${summary.tools.joinToString(", ")}. $suffix",
+            )
+        }
+        if (summary.readFiles.isNotEmpty()) {
+            extra += ActivityItem("Read repo files", summary.readFiles.joinToString(", "))
+        }
+        items + extra
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
-        if (items.isEmpty()) {
+        if (displayItems.isEmpty()) {
             ActivitySummaryRow(
                 item = null,
                 text = headline,
@@ -7999,7 +8387,7 @@ private fun ClaudeActivityDisclosure(
             )
             if (0 in expandedItems) ActivityExpandedDetail(null, "Reviewing the request and planning the next action.")
         } else {
-            items.forEachIndexed { index, item ->
+            displayItems.forEachIndexed { index, item ->
                 val summaryText = remember(item) { compactActivityText(item) }
                 ActivitySummaryRow(
                     item = item,
@@ -8235,15 +8623,19 @@ private fun activityDetail(item: ActivityItem): String {
 private fun activityHeadline(items: List<ActivityItem>, seconds: Long, thinking: Boolean): String {
     val latest = items.lastOrNull()
     if (latest == null) return "Think · Analyzing the request · ${formatDuration(seconds)}"
-    if (thinking && latest.title == "Think") return "Think · ${latest.detail.replace(Regex("\\s+"), " ").trim().take(120)} · ${formatDuration(seconds)}"
+    if (thinking && latest.title == "Think") return "Thought · ${latest.detail.replace(Regex("\\s+"), " ").trim().take(120)} · ${formatDuration(seconds)}"
     val detail = latest.detail.replace(Regex("\\s+"), " ").trim().ifBlank { latest.title }
     return "${activityName(latest)} · ${detail.take(100)} · ${formatDuration(seconds)}"
 }
 
-private fun activityName(item: ActivityItem): String = item.title
-    .removePrefix("Running ")
-    .removeSuffix(" completed")
-    .replaceFirstChar { it.uppercase() }
+private fun activityName(item: ActivityItem): String = when (item.title) {
+    // Gap fix (home 1.11): the agent's thinking renders as a "Thought" row.
+    "Think" -> "Thought"
+    else -> item.title
+        .removePrefix("Running ")
+        .removeSuffix(" completed")
+        .replaceFirstChar { it.uppercase() }
+}
 
 private fun completedProcessSummary(
     processItems: List<ActivityItem>,
