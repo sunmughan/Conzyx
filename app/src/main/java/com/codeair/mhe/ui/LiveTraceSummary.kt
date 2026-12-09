@@ -85,12 +85,14 @@ fun summarizeLiveTrace(items: List<ActivityItem>): LiveTraceSummary {
         ) {
             hasError = true
         }
-        // Word-boundary: reading ".github/workflows/build.yml" is a file
-        // read, not a workflow run; "gh run" / a standalone "workflow"
-        // mention is what proves GitHub Actions ran.
-        if (workflowWordRegex.containsMatchIn(item.detail) ||
+        // Word-boundary, tool steps only: reading ".github/workflows/build.yml"
+        // is a file read, and the Think text ("I will read the workflow file")
+        // is planning — neither proves a workflow ran. Only a tool step whose
+        // command mentions a workflow ("gh run ...", a standalone "workflow")
+        // puts GitHub Actions in the list.
+        if (isTool && (workflowWordRegex.containsMatchIn(item.detail) ||
             item.detail.contains("gh run", ignoreCase = true) ||
-            workflowWordRegex.containsMatchIn(item.title)
+            workflowWordRegex.containsMatchIn(item.title))
         ) {
             toolNames += "GitHub Actions"
         }
