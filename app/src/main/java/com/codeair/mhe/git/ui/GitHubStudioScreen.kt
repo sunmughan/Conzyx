@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
@@ -71,12 +72,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.git.diff.GitDiffParser
@@ -93,6 +94,8 @@ import com.codeair.mhe.network.GitHubPullRequest
 import com.codeair.mhe.network.GitHubRelease
 import com.codeair.mhe.network.GitHubWorkflowRun
 import com.codeair.mhe.network.PullRequestMergeMethod
+import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 
 private enum class GitStudioTab(val title: String, val icon: ImageVector) {
     STAGING("Staging & Changes", Icons.Default.Code),
@@ -153,6 +156,7 @@ fun GitHubStudioScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -163,13 +167,15 @@ fun GitHubStudioScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                    color = PocketOrange.copy(alpha = 0.15f),
+                                    modifier = Modifier.border(1.dp, PocketOrange.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
                                 ) {
                                     Text(
                                         statusInfo.currentBranch,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = PocketOrange,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
@@ -233,7 +239,7 @@ fun GitHubStudioScreen(
                     Tab(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        text = { Text(tab.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                        text = { Text(tab.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         icon = { Icon(tab.icon, contentDescription = tab.title, modifier = Modifier.size(16.dp)) }
                     )
                 }
@@ -302,17 +308,35 @@ private fun StagingTab(
     var commitMessage by rememberSaveable { mutableStateOf("") }
     var amend by rememberSaveable { mutableStateOf(false) }
     var signOff by rememberSaveable { mutableStateOf(false) }
+    var fileQuery by rememberSaveable { mutableStateOf("") }
+    val stagedFiles = statusInfo.stagedFiles.filter { it.path.contains(fileQuery, ignoreCase = true) }
+    val worktreeFiles = (statusInfo.unstagedFiles + statusInfo.untrackedFiles)
+        .filter { it.path.contains(fileQuery, ignoreCase = true) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // File search filter
+        item {
+            OutlinedTextField(
+                value = fileQuery,
+                onValueChange = { fileQuery = it },
+                label = { Text("Search files", maxLines = 1) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp)
+            )
+        }
+
         // Commit Box
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Commit Composer", fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -340,12 +364,13 @@ private fun StagingTab(
                                 }
                             },
                             enabled = commitMessage.isNotBlank() || amend,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Commit")
+                            Text("Commit", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(onClick = onViewDiff) {
-                            Text("Diff")
+                            Text("Diff", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -362,18 +387,21 @@ private fun StagingTab(
                 Text("Staged Changes (${statusInfo.stagedFiles.size})", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                 if (statusInfo.stagedFiles.isNotEmpty()) {
                     TextButton(onClick = onUnstageAll) {
-                        Text("Unstage All", fontSize = 11.5.sp)
+                        Text("Unstage All", fontSize = 11.5.sp, maxLines = 1)
                     }
                 }
             }
         }
 
-        if (statusInfo.stagedFiles.isEmpty()) {
+        if (stagedFiles.isEmpty()) {
             item {
-                Text("No changes staged.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (fileQuery.isBlank()) "No changes staged." else "No staged files match \"$fileQuery\".",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+                )
             }
         } else {
-            items(statusInfo.stagedFiles) { file ->
+            items(stagedFiles) { file ->
                 FileRowItem(
                     file = file,
                     actionLabel = "Unstage",
@@ -395,20 +423,22 @@ private fun StagingTab(
                 if (unstagedTotal > 0) {
                     Row {
                         TextButton(onClick = onStageAll) {
-                            Text("Stage All", fontSize = 11.5.sp)
+                            Text("Stage All", fontSize = 11.5.sp, maxLines = 1)
                         }
                         TextButton(onClick = onDiscardAll) {
-                            Text("Discard All", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error)
+                            Text("Discard All", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 1)
                         }
                     }
                 }
             }
         }
 
-        val worktreeFiles = statusInfo.unstagedFiles + statusInfo.untrackedFiles
         if (worktreeFiles.isEmpty()) {
             item {
-                Text("Working tree clean.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (fileQuery.isBlank()) "Working tree clean." else "No files match \"$fileQuery\".",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+                )
             }
         } else {
             items(worktreeFiles) { file ->
@@ -443,13 +473,13 @@ private fun FileRowItem(
                 shape = RoundedCornerShape(4.dp),
                 color = when {
                     file.isConflict -> MaterialTheme.colorScheme.error
-                    file.isStaged -> Color(0xFF2E7D32)
-                    else -> MaterialTheme.colorScheme.primary
+                    file.isStaged -> PocketOrange
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
             ) {
                 Text(
                     text = if (file.isStaged) file.indexStatus.code else file.worktreeStatus.code,
-                    color = Color.White,
+                    color = if (file.isStaged) Color.Black else Color.White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -484,8 +514,10 @@ private fun BranchesTab(
     onPull: () -> Unit
 ) {
     var newBranchName by rememberSaveable { mutableStateOf("") }
+    var branchQuery by rememberSaveable { mutableStateOf("") }
     var selectedBranchForAction by remember { mutableStateOf<GitBranchInfo?>(null) }
     var showPushConfirm by remember { mutableStateOf(false) }
+    val filteredBranches = branches.filter { it.name.contains(branchQuery, ignoreCase = true) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -493,24 +525,37 @@ private fun BranchesTab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
+            OutlinedTextField(
+                value = branchQuery,
+                onValueChange = { branchQuery = it },
+                label = { Text("Search branches", maxLines = 1) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp)
+            )
+        }
+
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(onClick = onPull, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Pull")
+                    Text("Pull", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(onClick = { if (allowGitPush) onPush() else showPushConfirm = true }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Push")
+                    Text("Push", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
 
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -540,10 +585,19 @@ private fun BranchesTab(
         }
 
         item {
-            Text("Repository Branches (${branches.size})", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+            Text("Branch picker (${filteredBranches.size} of ${branches.size})", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
         }
 
-        items(branches) { branch ->
+        if (filteredBranches.isEmpty()) {
+            item {
+                Text(
+                    if (branchQuery.isBlank()) "No branches." else "No branches match \"$branchQuery\".",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+                )
+            }
+        }
+
+        items(filteredBranches) { branch ->
             val isCurrent = branch.isCurrent || branch.name == currentBranch
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -578,7 +632,7 @@ private fun BranchesTab(
 
                     if (!isCurrent) {
                         TextButton(onClick = { onCheckoutBranch(branch.name) }) {
-                            Text("Switch", fontSize = 11.sp)
+                            Text("Switch", fontSize = 11.sp, maxLines = 1)
                         }
                         IconButton(onClick = { onMergeBranch(branch.name) }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.CallMerge, contentDescription = "Merge", modifier = Modifier.size(16.dp))
@@ -605,10 +659,10 @@ private fun BranchesTab(
                         showPushConfirm = false
                         onPush()
                     },
-                ) { Text("Push") }
+                ) { Text("Push", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             },
             dismissButton = {
-                TextButton(onClick = { showPushConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showPushConfirm = false }) { Text("Cancel", maxLines = 1) }
             },
         )
     }
@@ -636,7 +690,7 @@ private fun CommitsTab(
                         selectedCommitForReset = null
                     }
                 ) {
-                    Text("Soft")
+                    Text("Soft", maxLines = 1)
                 }
             },
             dismissButton = {
@@ -647,7 +701,7 @@ private fun CommitsTab(
                             selectedCommitForReset = null
                         }
                     ) {
-                        Text("Mixed")
+                        Text("Mixed", maxLines = 1)
                     }
                     Spacer(Modifier.width(6.dp))
                     OutlinedButton(
@@ -657,7 +711,7 @@ private fun CommitsTab(
                         },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     ) {
-                        Text("Hard")
+                        Text("Hard", maxLines = 1)
                     }
                 }
             }
@@ -670,13 +724,30 @@ private fun CommitsTab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text("Commit Log (${commits.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Checkpoints (${commits.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                    Text(
+                        "No separate checkpoint list is passed to this screen, so each commit below is the restore point. Use Reset Here on a commit to restore it.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            Text("Commit Log (${commits.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
         }
 
         items(commits, key = { it.hash }) { commit ->
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp)
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -717,7 +788,7 @@ private fun CommitsTab(
                             Icon(Icons.Default.ContentCopy, contentDescription = "Copy Hash", modifier = Modifier.size(16.dp))
                         }
                         TextButton(onClick = { selectedCommitForReset = commit }) {
-                            Text("Reset Here", fontSize = 11.sp)
+                            Text("Reset Here", fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
@@ -738,7 +809,10 @@ private fun GitHubHubTab(
     onMergePullRequest: (Int, PullRequestMergeMethod) -> Unit
 ) {
     var subTab by rememberSaveable { mutableIntStateOf(0) }
-    val subTabs = listOf("Issues (${issues.size})", "PRs (${pullRequests.size})", "Actions (${workflowRuns.size})", "Releases (${releases.size})")
+    val subTabs = listOf(
+        "Repos (1)", "PRs (${pullRequests.size})", "Issues (${issues.size})",
+        "Workflows (${workflowRuns.size})", "Releases (${releases.size})"
+    )
 
     // No linked repo means no other project's data here: empty on purpose.
     if (repo == null) {
@@ -749,13 +823,15 @@ private fun GitHubHubTab(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text("No GitHub repo linked", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("No GitHub repo linked", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
             Spacer(Modifier.height(8.dp))
             Text(
                 "This project has no remote origin on github.com, so issues, PRs, Actions and releases stay empty here.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(Modifier.height(16.dp))
+            DirectGitHubImportCard()
         }
         return
     }
@@ -766,17 +842,98 @@ private fun GitHubHubTab(
                 Tab(
                     selected = subTab == idx,
                     onClick = { subTab = idx },
-                    text = { Text(title, fontSize = 11.5.sp) }
+                    text = { Text(title, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }
 
         when (subTab) {
-            0 -> IssuesSection(issues, onCreateIssue)
+            0 -> ReposSection(repo = repo)
             1 -> PullRequestsSection(pullRequests, onMergePullRequest)
-            2 -> ActionsSection(workflowRuns)
-            3 -> ReleasesSection(releases)
+            2 -> IssuesSection(issues, onCreateIssue)
+            3 -> ActionsSection(workflowRuns)
+            4 -> ReleasesSection(releases)
         }
+    }
+}
+
+@Composable
+private fun DirectGitHubImportCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Direct GitHub import", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+            Text(
+                "Clone a GitHub repo from Projects → Import (ZIP, Git repo, or GitHub). No import action is wired into this screen, so import starts there.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReposSection(repo: String) {
+    var repoQuery by rememberSaveable { mutableStateOf("") }
+    // Only the connected repo is passed to this screen; there is no repo
+    // list to load, so the search filters this one repo and never invents more.
+    val shown = repoQuery.isBlank() || repo.contains(repoQuery, ignoreCase = true)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            OutlinedTextField(
+                value = repoQuery,
+                onValueChange = { repoQuery = it },
+                label = { Text("Search repos", maxLines = 1) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp)
+            )
+        }
+
+        if (shown) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(repo, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = PocketOrange.copy(alpha = 0.15f),
+                                modifier = Modifier.border(1.dp, PocketOrange.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+                            ) {
+                                Text(
+                                    "Connected",
+                                    color = PocketOrange,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        Text("1 repo accessible from this screen.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        } else {
+            item {
+                Text("No repos match \"$repoQuery\".", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+
+        item { DirectGitHubImportCard() }
     }
 }
 
@@ -817,11 +974,11 @@ private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, Str
                         }
                     }
                 ) {
-                    Text("Submit Issue")
+                    Text("Submit Issue", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showCreateDialog = false }) { Text("Cancel", maxLines = 1) }
             }
         )
     }
@@ -835,29 +992,47 @@ private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, Str
             Button(onClick = { showCreateDialog = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("New Issue")
+                Text("New Issue", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        if (issues.isEmpty()) {
+            item {
+                Text("No issues loaded for this repo.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
 
         items(issues, key = { it.number }) { issue ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = if (issue.state == "open") Color(0xFF2E7D32) else Color.Gray
+                            color = if (issue.state == "open") PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant
                         ) {
                             Text(
                                 "#${issue.number} ${issue.state.uppercase()}",
-                                color = Color.White,
+                                color = if (issue.state == "open") Color.Black else Color.White,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(issue.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(issue.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
                     }
+                    Spacer(Modifier.height(4.dp))
+                    // No labels are loaded for issues (GitHubIssue carries none),
+                    // so only the real state, author and comment count are shown.
+                    Text(
+                        "by ${issue.user} • ${issue.comments} comments" + if (issue.createdAt.isNotBlank()) " • ${issue.createdAt}" else "",
+                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+                    )
                     if (issue.body.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(issue.body, fontSize = 11.5.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -878,29 +1053,45 @@ private fun PullRequestsSection(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (prs.isEmpty()) {
+            item {
+                Text("No pull requests loaded for this repo.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+
         items(prs, key = { it.number }) { pr ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("#${pr.number} ${pr.title}", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text("#${pr.number} ${pr.title}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = Color(0xFF1565C0)
+                            color = if (pr.state == "open") PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant
                         ) {
-                            Text(pr.state.uppercase(), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                            Text(pr.state.uppercase(), color = if (pr.state == "open") Color.Black else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
                         }
                     }
-                    Text("${pr.headBranch} → ${pr.baseBranch}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                    // No diff stats are loaded for PRs (GitHubPullRequest
+                    // carries none), so none are shown rather than invented.
+                    Text("${pr.headBranch} → ${pr.baseBranch}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                    Text("by ${pr.user}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    if (pr.body.isNotBlank()) {
+                        Text(pr.body, fontSize = 11.5.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
 
                     if (pr.state == "open") {
                         Button(
                             onClick = { onMergePullRequest(pr.number, PullRequestMergeMethod.SQUASH) },
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black)
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("1-Tap Squash & Merge")
+                            Text("Squash & Merge", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -916,19 +1107,53 @@ private fun ActionsSection(runs: List<GitHubWorkflowRun>) {
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (runs.isEmpty()) {
+            item {
+                Text("No workflow runs loaded for this repo.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+
         items(runs, key = { it.id }) { run ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            // Pass uses the orange accent, never green; Fail uses error.
+            val badgeLabel = when (run.conclusion) {
+                "success" -> "Pass"
+                "failure", "cancelled" -> "Fail"
+                else -> "Running"
+            }
+            val badgeBg = when (run.conclusion) {
+                "success" -> PocketOrange
+                "failure", "cancelled" -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         if (run.conclusion == "success") Icons.Default.CheckCircle else Icons.Default.Error,
                         contentDescription = null,
-                        tint = if (run.conclusion == "success") Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
+                        tint = if (run.conclusion == "success") PocketOrange else MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("${run.name} #${run.runNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text("${run.event} on ${run.headBranch} • ${run.status} (${run.conclusion ?: "running"})", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${run.name} #${run.runNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                        Text("${run.event} on ${run.headBranch} • ${run.status} (${run.conclusion ?: "running"})", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = badgeBg
+                    ) {
+                        Text(
+                            badgeLabel,
+                            color = if (badgeBg == PocketOrange) Color.Black else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
                     }
                 }
             }
@@ -943,10 +1168,20 @@ private fun ReleasesSection(releases: List<GitHubRelease>) {
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (releases.isEmpty()) {
+            item {
+                Text("No releases for this repo.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+
         items(releases) { rel ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(rel.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Text(rel.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
                     Text("Tag: ${rel.tagName} • ${rel.publishedAt}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (rel.body.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
@@ -982,9 +1217,13 @@ private fun AutonomousWorkflowTab(
 
         if (!workflowState.isRunning && workflowState.currentStage != WorkflowStage.COMPLETED) {
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Select Target Issue", fontWeight = FontWeight.Bold)
+                        Text("Select Target Issue", fontWeight = FontWeight.Bold, maxLines = 1)
                         if (issues.isEmpty()) {
                             Text("No open issues found.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
@@ -1009,13 +1248,14 @@ private fun AutonomousWorkflowTab(
                         Button(
                             onClick = { selectedIssue?.let { onStartWorkflow(it) } },
                             enabled = selectedIssue != null,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                         ) {
                             Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Start Autonomous Issue Fix")
+                            Text("Start Autonomous Issue Fix", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1033,7 +1273,7 @@ private fun AutonomousWorkflowTab(
                     shape = RoundedCornerShape(8.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = when (step.status) {
-                            WorkflowStepStatus.SUCCESS -> Color(0xFF2E7D32).copy(alpha = 0.12f)
+                            WorkflowStepStatus.SUCCESS -> PocketOrange.copy(alpha = 0.12f)
                             WorkflowStepStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                             WorkflowStepStatus.FAILED -> MaterialTheme.colorScheme.errorContainer
                             else -> MaterialTheme.colorScheme.surface
@@ -1044,7 +1284,7 @@ private fun AutonomousWorkflowTab(
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         when (step.status) {
                             WorkflowStepStatus.IN_PROGRESS -> CircularProgressIndicator(modifier = Modifier.size(16.dp))
-                            WorkflowStepStatus.SUCCESS -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF81C784) else Color(0xFF2E7D32), modifier = Modifier.size(18.dp))
+                            WorkflowStepStatus.SUCCESS -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PocketOrange, modifier = Modifier.size(18.dp))
                             WorkflowStepStatus.FAILED -> Icon(Icons.Default.Error, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                             else -> Box(modifier = Modifier.size(18.dp).background(Color.Gray.copy(alpha = 0.3f), CircleShape))
                         }
@@ -1063,12 +1303,12 @@ private fun AutonomousWorkflowTab(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
-                        containerColor = Color(0xFF2E7D32).copy(alpha = 0.15f),
+                        containerColor = PocketOrange.copy(alpha = 0.15f),
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("🎉 Autonomous Workflow Completed!", fontWeight = FontWeight.Bold, color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFA5D6A7) else Color(0xFF2E7D32))
+                        Text("Autonomous Workflow Completed!", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                         Text("Pull Request: ${workflowState.prUrl}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
