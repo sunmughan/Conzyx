@@ -362,7 +362,8 @@ open class GitHubClient {
                 headBranch = item.optString("head_branch", "main"),
                 event = item.optString("event", "push"),
                 createdAt = item.optString("created_at", ""),
-                runNumber = item.optInt("run_number", 1)
+                runNumber = item.optInt("run_number", 1),
+                updatedAt = item.optString("updated_at", ""),
             )
         }
         return list
@@ -659,6 +660,7 @@ open class GitHubClient {
             event = json.optString("event", ""),
             createdAt = json.optString("created_at", ""),
             runNumber = json.optInt("run_number", 0),
+            updatedAt = json.optString("updated_at", ""),
         )
     }
 
@@ -677,6 +679,7 @@ open class GitHubClient {
                 event = item.optString("event", ""),
                 createdAt = item.optString("created_at", ""),
                 runNumber = item.optInt("run_number", 0),
+                updatedAt = item.optString("updated_at", ""),
             )
         }
     }

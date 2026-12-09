@@ -166,8 +166,18 @@ fun SkillsScreen(
     mcpRunTarget: String? = null,
     mcpRunRunning: Boolean = false,
     onClearMcpRunResult: () -> Unit = {},
+    // Gap fix (drawer 2.8): set by the drawer MCP item; opens the MCP tab
+    // once, then reports back so the request is cleared.
+    openMcpTab: Boolean = false,
+    onMcpTabOpened: () -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(openMcpTab) {
+        if (openMcpTab) {
+            selectedTab = 1
+            onMcpTabOpened()
+        }
+    }
     var query by rememberSaveable { mutableStateOf("") }
     // The search box filters the installed list too, not just GitHub
     // results: name, description and source, case-insensitive.
