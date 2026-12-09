@@ -18,6 +18,10 @@ data class QueuedPrompt(
     val attachments: List<ChatAttachment> = emptyList(),
     val mode: ExecutionMode = ExecutionMode.UNIFIED,
     val createdAtMillis: Long = System.currentTimeMillis(),
+    /** Role that started this prompt, so its run is recorded under the role. Null = plain prompt. */
+    val roleId: String? = null,
+    /** Team step this prompt runs, so the team advances when it starts. Null = not a team step. */
+    val teamRoleId: String? = null,
 )
 
 /** Append a prompt to the end of the queue. */

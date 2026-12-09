@@ -72,6 +72,12 @@ class SecurityCoordinator(
             else -> false
         }
         val logs = permissionPolicyEngine.auditLogger.getEntries(200)
+        // Terminal access for the run screen's Blocked state: off when the
+        // global shell policy denies it, when the kill switch is engaged,
+        // or when this project denies shell execution.
+        val projectId = host.state().activeProject?.id
+        val projectShellDenied = projectId != null &&
+            permissionPolicyEngine.getProjectPolicy(projectId, PermissionCategory.SHELL_EXEC) == PermissionLevel.DENY
         host.updateState {
             it.copy(
                 allowShellExec = shell,
@@ -83,6 +89,7 @@ class SecurityCoordinator(
                 allowAccessEnv = accessEnv,
                 securityAuditLogs = logs,
                 emergencyKillSwitchActive = permissionPolicyEngine.isEmergencyKillSwitchEngaged(),
+                terminalAccessBlocked = !shell || permissionPolicyEngine.isEmergencyKillSwitchEngaged() || projectShellDenied,
             )
         }
     }

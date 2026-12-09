@@ -47,6 +47,11 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("agent_kind", AgentKind.CLAUDE_CODE.stableId) ?: AgentKind.CLAUDE_CODE.stableId
         set(value) { preferences.edit().putString("agent_kind", value).commit() }
 
+    /** User-added role agents (JSON array, see RoleAgents.kt); built-ins are code, not stored. */
+    var customRoleAgentsJson: String
+        get() = preferences.getString("custom_role_agents", "") ?: ""
+        set(value) { preferences.edit().putString("custom_role_agents", value).commit() }
+
     /** Agent chosen for the initial runtime installation; used as the leading UI tab. */
     var primaryAgentKind: String
         get() = preferences.getString("primary_agent_kind", "") ?: ""
@@ -522,6 +527,8 @@ class AppPreferences(private val context: Context) {
                 put("text", queued.text)
                 put("mode", queued.mode.name)
                 put("createdAtMillis", queued.createdAtMillis)
+                put("roleId", queued.roleId)
+                put("teamRoleId", queued.teamRoleId)
                 put("attachments", JSONArray().apply {
                     queued.attachments.forEach { attachment ->
                         put(JSONObject().apply {
@@ -573,6 +580,8 @@ class AppPreferences(private val context: Context) {
                         mode = runCatching { ExecutionMode.valueOf(obj.getString("mode")) }
                             .getOrDefault(ExecutionMode.UNIFIED),
                         createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                        roleId = obj.optString("roleId").takeIf { it.isNotBlank() },
+                        teamRoleId = obj.optString("teamRoleId").takeIf { it.isNotBlank() },
                     )
                 }.getOrNull()
             }

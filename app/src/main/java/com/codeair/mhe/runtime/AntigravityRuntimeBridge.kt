@@ -804,7 +804,7 @@ class AntigravityRuntimeBridge(
                 value.contains("not signed in", true) ->
                 "Antigravity session authentication expired or invalid (401). Please reconnect your Google account in Settings."
             value.contains("out of credits", true) || value.contains("quota", true) ->
-                "Your Antigravity account is out of credits. Check the account plan or wait for credits to reset."
+                "Usage quota limit reached. Auto-switching or check plan limits."
             value.contains("timed out", true) || value.contains("timeout", true) ->
                 "Antigravity reached the 60-minute task limit. Your files were kept."
             value.contains("model", true) && (value.contains("invalid", true) || value.contains("unknown", true)) ->

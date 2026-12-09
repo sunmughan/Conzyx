@@ -29,6 +29,8 @@ data class PersistedAgentSession(
     val status: AgentSessionStatus,
     val activeRoadmap: ActiveRoadmap? = null,
     val summary: String? = null,
+    /** Role agent that ran this session, so detail screens can show real per-role runs. Null = plain run. */
+    val roleId: String? = null,
 )
 
 class AgentSessionManager(private val baseSessionsDir: File) {
@@ -56,6 +58,7 @@ class AgentSessionManager(private val baseSessionsDir: File) {
         chatId: String,
         prompt: String,
         roadmap: ActiveRoadmap? = null,
+        roleId: String? = null,
     ) {
         val session = PersistedAgentSession(
             sessionId = sessionId,
@@ -67,6 +70,7 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             updatedAt = System.currentTimeMillis(),
             status = AgentSessionStatus.RUNNING,
             activeRoadmap = roadmap,
+            roleId = roleId,
         )
         writeActiveSession(sessionId, session)
         AppCrashLogger.checkpoint("AgentSessionStarted", "Session $sessionId in project $projectTitle")
@@ -268,6 +272,7 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             put("updatedAt", session.updatedAt)
             put("status", session.status.name)
             put("summary", session.summary)
+            put("roleId", session.roleId)
             session.activeRoadmap?.let { rm ->
                 put("roadmap", JSONObject().apply {
                     put("id", rm.id)
@@ -331,6 +336,7 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             status = status,
             activeRoadmap = roadmap,
             summary = json.optString("summary").takeIf { it.isNotBlank() },
+            roleId = json.optString("roleId").takeIf { it.isNotBlank() },
         )
     }
 }

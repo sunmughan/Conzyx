@@ -2685,6 +2685,15 @@ private fun RootScreenHost(
                     onRemoveApiKey = viewModel::removeApiKey,
                     onSelectAgent = viewModel::selectAgent,
                     onRunAgent = viewModel::runAgent,
+                    onRunAgentInBackground = viewModel::runAgentInBackground,
+                    onStopRun = viewModel::stopTask,
+                    onRunRole = viewModel::runRoleAgent,
+                    onAddRole = viewModel::addCustomRoleAgent,
+                    onRemoveRole = viewModel::removeCustomRoleAgent,
+                    onStartTeam = viewModel::startTeamRun,
+                    onStopTeam = viewModel::stopTeamRun,
+                    onOpenTeamChat = viewModel::openTeamChat,
+                    onOpenProjectSettings = { onSelectScreen(RootScreen.SETTINGS) },
                     onInstallAgent = viewModel::installAgent,
                     onCancelAgentInstall = viewModel::cancelAgentInstall,
                     onCheckAgentUpdates = viewModel::checkAgentUpdates,
@@ -2821,6 +2830,7 @@ private fun RootScreenHost(
                 showThemeAction = true,
                 showQuickCommands = true,
                 compactHeader = true,
+                onShareLogToChat = viewModel.let { vm -> { log -> vm.shareTerminalLogToChat(log) } },
             )
         }
     }
@@ -5595,8 +5605,14 @@ private fun WorkspaceScreen(
                     onClear = onTerminalClear,
                     onToggleTheme = { viewModel?.toggleTheme() },
                     themeMode = state.themeMode,
-                    title = "Project Terminal",
-                    subtitle = "${state.projectTerminalCwd} · ${RuntimeInstaller.GUEST_OS_LABEL} · Conzyx ${BuildConfig.VERSION_NAME}",
+                    title = state.activeProject?.let { "Terminal — ${it.name}" } ?: "Project Terminal",
+                    subtitle = state.activeProject?.let { project ->
+                        val branch = state.gitStatusInfo.currentBranch.takeIf {
+                            state.gitStatusInfo.isGitRepo && it.isNotBlank()
+                        }
+                        val path = "~" + state.projectTerminalCwd.removePrefix("/workspace")
+                        if (branch != null) "${project.slug}@$branch — $path" else "${project.slug} — $path"
+                    } ?: "${state.projectTerminalCwd} · ${RuntimeInstaller.GUEST_OS_LABEL} · Conzyx ${BuildConfig.VERSION_NAME}",
                     liveOutput = state.projectTerminalLiveOutput,
                     currentCommand = state.projectTerminalCommand,
                     commandDraft = state.projectTerminalDraft,
@@ -5611,6 +5627,9 @@ private fun WorkspaceScreen(
                     onSelectSession = onSelectTerminalSession,
                     onNewSession = onNewTerminalSession,
                     onCloseSession = onCloseTerminalSession,
+                    runningSinceMillis = state.projectTerminalStartedAtMillis,
+                    onShareLogToChat = viewModel?.let { { log -> it.shareTerminalLogToChat(log) } },
+                    projectScoped = true,
                 )
                 WorkspaceTab.CHANGES -> ChangesTab(
                     state.changes,
