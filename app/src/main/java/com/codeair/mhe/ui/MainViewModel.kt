@@ -279,6 +279,8 @@ data class AppUiState(
     val githubRepositoriesLoading: Boolean = false,
     val activeProject: Project? = null,
     val workspaceVisible: Boolean = false,
+    /** More hub "Quick open" bumps this; WorkspaceScreen opens the palette. */
+    val paletteRequest: Int = 0,
     val readOnlyProject: Project? = null,
     val readOnlyProjectChats: List<ProjectChat> = emptyList(),
     val readOnlyChatId: String? = null,
@@ -2620,6 +2622,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun consumeToast() = _state.update { it.copy(toastMessage = null) }
     fun showToast(message: String) = _state.update { it.copy(toastMessage = message) }
+
+    /** More hub "Quick open": WorkspaceScreen opens the palette on the bump. */
+    fun requestPalette() = _state.update { it.copy(paletteRequest = it.paletteRequest + 1) }
 
     fun createProject(name: String, folderUri: Uri? = null) {
         if (name.isBlank() && folderUri == null) return

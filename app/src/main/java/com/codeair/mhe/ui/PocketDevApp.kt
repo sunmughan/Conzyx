@@ -132,6 +132,7 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.BatterySaver
@@ -218,6 +219,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key as InputKey
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
@@ -282,6 +289,7 @@ import com.codeair.mhe.model.WorkspaceEntry
 import com.codeair.mhe.model.projectSlug
 import com.codeair.mhe.runtime.RuntimeExecutionService
 import com.codeair.mhe.runtime.RuntimeInstaller
+import com.codeair.mhe.runtime.SkillInfo
 import com.codeair.mhe.runtime.NotificationCoordinator
 import com.codeair.mhe.runtime.RuntimeSetupService
 import com.codeair.mhe.runtime.supportsArm64Runtime
@@ -568,6 +576,7 @@ fun PocketDevApp(
             detectedPorts = detectedPorts,
             onScanPorts = viewModel::scanActiveLocalhostPorts,
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
+            onOpenSkills = { rootScreen = RootScreen.SKILLS },
             viewModel = viewModel,
         )
         else -> RootScreenHost(
@@ -2425,6 +2434,7 @@ private fun ConzyxDrawer(
     onNavigate: (RootScreen) -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBlueprint: () -> Unit = {},
+    onOpenMore: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2453,6 +2463,7 @@ private fun ConzyxDrawer(
             DrawerNavItem("Blueprint", Icons.Default.Description, false) { onOpenBlueprint(); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
             DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS) { onNavigate(RootScreen.SETTINGS); onClose() }
+            DrawerNavItem("More", Icons.Default.MoreHoriz, false) { onOpenMore(); onClose() }
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Spacer(Modifier.height(8.dp))
@@ -2548,6 +2559,8 @@ private fun RootScreenHost(
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showBlueprint by rememberSaveable { mutableStateOf(false) }
+    var showMoreHub by rememberSaveable { mutableStateOf(false) }
+    var moreScreen by rememberSaveable { mutableStateOf<MoreDestination?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -2584,6 +2597,113 @@ private fun RootScreenHost(
                 )
             }
         }
+    } else if (showMoreHub || moreScreen != null) {
+        // More hub: search, quick open, offline CI bundle, smart
+        // notifications, security check — all over real stored data.
+        val nowMillis = System.currentTimeMillis()
+        val latestSession = state.sessionHistory.maxByOrNull { it.updatedAt }
+        val interrupted = state.interruptedSession
+        val approval = state.pendingApproval
+        val openRun: () -> Unit = {
+            when {
+                interrupted != null -> {
+                    viewModel.resumeInterruptedSession()
+                    showMoreHub = false
+                    moreScreen = null
+                }
+                approval != null -> {
+                    // The approval card lives in the workspace chat.
+                    showMoreHub = false
+                    moreScreen = null
+                }
+                latestSession != null -> {
+                    state.projects.firstOrNull { it.id == latestSession.projectId }
+                        ?.let { viewModel.openProject(it) }
+                    showMoreHub = false
+                    moreScreen = null
+                }
+            }
+        }
+        when (moreScreen) {
+            null -> MoreHubScreen(
+                paletteAvailable = state.activeProject != null,
+                onOpen = { moreScreen = it },
+                onOpenPalette = {
+                    state.activeProject?.let { viewModel.openProject(it) }
+                    viewModel.requestPalette()
+                    showMoreHub = false
+                },
+                onBack = { showMoreHub = false },
+            )
+            MoreDestination.SEARCH -> MoreSearchScreen(
+                projects = state.projects,
+                chats = state.projectChats,
+                skills = state.skills,
+                workspaceDir = state.activeProject?.let { viewModel.projectWorkspaceController.projectWorkspaceRoot(it) },
+                activeProjectName = state.activeProject?.name,
+                onOpenFile = { path, line ->
+                    state.activeProject?.let { viewModel.openProject(it) }
+                    viewModel.openFileByPath(path, line)
+                    showMoreHub = false
+                    moreScreen = null
+                },
+                onOpenChat = { chatId ->
+                    state.activeProject?.let { viewModel.openProject(it) }
+                    viewModel.switchChat(chatId)
+                    showMoreHub = false
+                    moreScreen = null
+                },
+                onOpenProject = { project ->
+                    viewModel.openProject(project)
+                    showMoreHub = false
+                    moreScreen = null
+                },
+                onOpenSkills = {
+                    showMoreHub = false
+                    moreScreen = null
+                    onSelectScreen(RootScreen.SKILLS)
+                },
+                onBack = { moreScreen = null },
+            )
+            MoreDestination.OFFLINE_CI -> OfflineCiBundleScreen(
+                steps = offlineBundleSteps(
+                    fileCount = state.activeProject?.let { state.workspaceFiles.size },
+                    offlineBundlesBakedIn = BuildConfig.OFFLINE_RUNTIME_BUNDLES,
+                    runtimeSetupComplete = state.backgroundSetupComplete,
+                ),
+                onBack = { moreScreen = null },
+            )
+            MoreDestination.NOTIFICATIONS -> SmartNotificationsScreen(
+                runTitle = latestSession?.let { "${it.projectTitle} · ${it.status.name.lowercase()}" },
+                runDetail = latestSession?.summary ?: latestSession?.initialPrompt,
+                runTimeLabel = latestSession?.let { relativeTimeLabel(nowMillis, it.updatedAt) },
+                runUpdates = runStepUpdatesFromRoadmap(latestSession?.activeRoadmap?.steps.orEmpty()),
+                needsYouTitle = when {
+                    interrupted != null -> "Interrupted run"
+                    approval != null -> "Approval waiting"
+                    else -> null
+                },
+                needsYouDetail = when {
+                    interrupted != null -> "Session in ${interrupted.projectTitle} was interrupted. One tap resumes the team run."
+                    approval != null -> "${approval.toolName}: ${approval.explanation}"
+                    else -> null
+                },
+                needsYouTimeLabel = when {
+                    interrupted != null -> relativeTimeLabel(nowMillis, interrupted.updatedAt)
+                    else -> null
+                },
+                onOpenRun = openRun,
+                onBack = { moreScreen = null },
+            )
+            MoreDestination.SECURITY -> SecurityGatewayScreen(
+                rows = gatewayRows(state.securityAuditLogs, secretRedactionSelfCheck()),
+                blockedCount = state.securityAuditLogs.count {
+                    it.decision == com.codeair.mhe.security.AuditDecision.DENIED ||
+                        it.decision == com.codeair.mhe.security.AuditDecision.BLOCKED_DANGEROUS
+                },
+                onBack = { moreScreen = null },
+            )
+        }
     } else {
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -2593,6 +2713,7 @@ private fun RootScreenHost(
                     onNavigate = onSelectScreen,
                     onOpenTerminal = { showQuickTerminal = true },
                     onOpenBlueprint = { showBlueprint = true },
+                    onOpenMore = { showMoreHub = true },
                     onClose = { drawerScope.launch { drawerState.close() } },
                 )
             },
@@ -4908,6 +5029,7 @@ private fun WorkspaceScreen(
     // Phase 3 — deep links: the second param carries the #L line from a
     // chat/stack-trace link (null = open at the top, as before).
     onOpenFileByPath: (String, Int?) -> Unit = { _, _ -> },
+    onOpenSkills: () -> Unit = {},
     workspaceDir: java.io.File? = null,
     onRollbackToBaseline: () -> Unit = {},
     onEngageEmergencyKillSwitch: () -> Unit = {},
@@ -5036,6 +5158,11 @@ private fun WorkspaceScreen(
     }
     var showChats by rememberSaveable { mutableStateOf(false) }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
+    // More hub "Quick open" (or Ctrl+K) requests the palette: the ViewModel
+    // bumps state.paletteRequest and the sheet opens here.
+    LaunchedEffect(state.paletteRequest) {
+        if (state.paletteRequest > 0) showCommandPalette = true
+    }
     // Meta Automation dialog + its view model (one per workspace).
     var showMetaAutomation by rememberSaveable { mutableStateOf(false) }
     val metaAutomationViewModel: MetaAutomationViewModel = viewModel()
@@ -5151,6 +5278,15 @@ private fun WorkspaceScreen(
     if (showCommandPalette) {
         WorkspaceCommandPalette(
             onDismiss = { showCommandPalette = false },
+            files = state.workspaceFiles,
+            skills = state.skills,
+            onOpenFile = { path -> onOpenFileByPath(path, null) },
+            onOpenSkill = onOpenSkills,
+            onSaveCheckpoint = {
+                val checkpoint = viewModel?.createWorkspaceCheckpoint("Quick open checkpoint")
+                viewModel?.showToast(if (checkpoint != null) "Checkpoint saved" else "Checkpoint failed to save")
+            },
+            onOpenWorkflows = { selectedTab = WorkspaceTab.STUDIO },
             onSelect = { command ->
                 showCommandPalette = false
                 when (command) {
@@ -5197,6 +5333,15 @@ private fun WorkspaceScreen(
         )
     }
     Scaffold(
+        // Ctrl+K opens Quick open from anywhere in the workspace.
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == InputKey.K) {
+                showCommandPalette = true
+                true
+            } else {
+                false
+            }
+        },
         topBar = {
             if (selectedTab != WorkspaceTab.PREVIEW && selectedTab != WorkspaceTab.TERMINAL) {
                 Surface(
@@ -5703,13 +5848,53 @@ private enum class WorkspaceCommand(val title: String, val keywords: String) {
 private fun WorkspaceCommandPalette(
     onDismiss: () -> Unit,
     onSelect: (WorkspaceCommand) -> Unit,
+    files: List<WorkspaceEntry> = emptyList(),
+    skills: List<SkillInfo> = emptyList(),
+    onOpenFile: (String) -> Unit = {},
+    onOpenSkill: () -> Unit = {},
+    onSaveCheckpoint: () -> Unit = {},
+    onOpenWorkflows: () -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val normalized = query.trim().lowercase()
-    val commands = WorkspaceCommand.entries.filter { command ->
-        normalized.isBlank() ||
-            command.title.lowercase().contains(normalized) ||
-            command.keywords.contains(normalized)
+    // One flat list so arrow keys + Enter work across files, actions,
+    // skills and screens alike.
+    val rows = remember(normalized, files, skills) {
+        buildList {
+            files.filter { !it.isDirectory && (normalized.isBlank() || it.path.lowercase().contains(normalized)) }
+                .take(8)
+                .forEach { file ->
+                    add(PaletteRow("file_${file.path}", file.name, file.path, "File") { onOpenFile(file.path) })
+                }
+            WorkspaceCommand.entries.filter { command ->
+                normalized.isBlank() ||
+                    command.title.lowercase().contains(normalized) ||
+                    command.keywords.contains(normalized)
+            }.forEach { command ->
+                add(PaletteRow("cmd_${command.name}", command.title, "Workspace screen", "Screen") { onSelect(command) })
+            }
+            if (normalized.isBlank() || "save a checkpoint now".contains(normalized) || "checkpoint".contains(normalized)) {
+                add(PaletteRow("act_checkpoint", "Save a checkpoint now", "Snapshot of the current project", "Action") { onSaveCheckpoint() })
+            }
+            if (normalized.isBlank() || "check github workflows".contains(normalized) || "workflow".contains(normalized)) {
+                add(PaletteRow("act_workflows", "Check GitHub workflows", "Open GitHub Studio", "Action") { onOpenWorkflows() })
+            }
+            if (normalized.isNotBlank()) {
+                skills.filter {
+                    it.name.lowercase().contains(normalized) || it.description.lowercase().contains(normalized)
+                }.take(5).forEach { skill ->
+                    add(PaletteRow("skill_${skill.name}", "${skill.name} skill", "Skill, installed", "Skill") { onOpenSkill() })
+                }
+            }
+        }
+    }
+    var selectedIndex by remember { mutableStateOf(0) }
+    LaunchedEffect(rows) { selectedIndex = 0 }
+    fun activate(index: Int) {
+        rows.getOrNull(index)?.let { row ->
+            onDismiss()
+            row.run()
+        }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -5717,9 +5902,48 @@ private fun WorkspaceCommandPalette(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 260.dp, max = 520.dp)
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 18.dp)
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown || rows.isEmpty()) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        InputKey.DirectionDown -> {
+                            selectedIndex = (selectedIndex + 1) % rows.size
+                            true
+                        }
+                        InputKey.DirectionUp -> {
+                            selectedIndex = (selectedIndex - 1 + rows.size) % rows.size
+                            true
+                        }
+                        InputKey.Enter -> {
+                            activate(selectedIndex)
+                            true
+                        }
+                        else -> false
+                    }
+                },
         ) {
-            Text("Command palette", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Quick open", style = MaterialTheme.typography.headlineSmall, maxLines = 1, softWrap = false)
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Text(
+                        "Ctrl K",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
             Text(
                 "Jump between engineering tools without leaving the workspace.",
                 Modifier.padding(top = 3.dp, bottom = 12.dp),
@@ -5731,13 +5955,13 @@ private fun WorkspaceCommandPalette(
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Search commands") },
+                label = { Text("Search files, actions, skills, screens") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             )
             Spacer(Modifier.height(10.dp))
-            if (commands.isEmpty()) {
+            if (rows.isEmpty()) {
                 Text(
-                    "No commands match your search.",
+                    "No files, actions or skills match \"$query\".",
                     Modifier.padding(vertical = 18.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -5746,35 +5970,83 @@ private fun WorkspaceCommandPalette(
                     // Crashlytics hardening: same as CommandPalette, cap the
                     // list itself so it can never see infinite constraints,
                     // independent of the sheet Column's heightIn cap.
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).weight(1f, fill = false),
+                    contentPadding = PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(commands, key = { it.name }) { command ->
+                    itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
+                        val selected = index == selectedIndex
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelect(command) },
+                                .clickable { activate(index) },
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            color = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(
+                                if (selected) 2.dp else 1.dp,
+                                MaterialTheme.colorScheme.outline,
+                            ),
                         ) {
                             Row(
                                 Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                // No right-side label: it only repeated the enum
-                                // name in lowercase ("chat", "files", ...), the
-                                // same identity as the title, and stole width
-                                // from it. Search still matches on keywords.
-                                Text(command.title, Modifier.weight(1f))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        row.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        row.subtitle,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                ) {
+                                    Text(
+                                        row.kind,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+            Text(
+                "Type to jump to any file, action, skill or screen. Arrow keys move, Enter opens.",
+                Modifier.padding(vertical = 10.dp),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
+
+private data class PaletteRow(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val kind: String,
+    val run: () -> Unit,
+)
 
 @Composable
 private fun ChatSwitcherDialog(
@@ -8445,3 +8717,4 @@ private fun AllProjectsScreen(
         }
     }
 }
+
