@@ -309,6 +309,12 @@ data class AppUiState(
     val workspaceVisible: Boolean = false,
     /** More hub "Quick open" bumps this; WorkspaceScreen opens the palette. */
     val paletteRequest: Int = 0,
+    /** One-shot requests from Settings → Integrations: open the workspace
+     * and show the Meta bridge dialog / Studio tab / voice commands list.
+     * Consumed by WorkspaceScreen; never a persisted preference. */
+    val requestMetaDialog: Boolean = false,
+    val requestStudioTab: Boolean = false,
+    val requestVoiceCommands: Boolean = false,
     val readOnlyProject: Project? = null,
     val readOnlyProjectChats: List<ProjectChat> = emptyList(),
     val readOnlyChatId: String? = null,
@@ -2832,6 +2838,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** More hub "Quick open": WorkspaceScreen opens the palette on the bump. */
     fun requestPalette() = _state.update { it.copy(paletteRequest = it.paletteRequest + 1) }
 
+    /** Settings → Integrations: open the workspace on the Meta bridge dialog. */
+    fun requestMetaDialog() = _state.update { it.copy(requestMetaDialog = true) }
+
+    fun consumeMetaDialogRequest() = _state.update { it.copy(requestMetaDialog = false) }
+
+    /** Settings → Integrations: open the workspace on the GitHub Studio tab. */
+    fun requestStudioTab() = _state.update { it.copy(requestStudioTab = true) }
+
+    fun consumeStudioTabRequest() = _state.update { it.copy(requestStudioTab = false) }
+
+    /** Settings → Integrations: open the workspace on the voice commands list. */
+    fun requestVoiceCommands() = _state.update { it.copy(requestVoiceCommands = true) }
+
+    fun consumeVoiceCommandsRequest() = _state.update { it.copy(requestVoiceCommands = false) }
+
     fun createProject(
         name: String,
         folderUri: Uri? = null,
@@ -2839,6 +2860,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoCheckpoints: Boolean = true,
         skillTemplate: String = "",
     ) {
+
+
         if (name.isBlank() && folderUri == null) return
         if (folderUri != null) {
             _state.update { it.copy(projectImporting = true, projectImportMessage = "Creating project and binding folder…") }

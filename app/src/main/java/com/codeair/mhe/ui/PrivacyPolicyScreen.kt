@@ -126,6 +126,14 @@ For privacy questions or requests, open an issue in the Conzyx repository:
 https://github.com/sunmughan/Conzyx/issues
 """
 
+@Composable
+private fun PrivacyShortLine(title: String, body: String) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        Text(text = body, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrivacyPolicyScreen(
@@ -168,6 +176,26 @@ fun PrivacyPolicyScreen(
                 .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
+            // The design's short lines (10.35), above the full text.
+            Text(
+                text = "How Conzyx handles your data, in short lines.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            PrivacyShortLine(
+                title = "Your code",
+                body = "Project files are used only to run the tasks you start.",
+            )
+            PrivacyShortLine(
+                title = "Secrets",
+                body = "MCP keys and tokens are encrypted and never shown in output.",
+            )
+            PrivacyShortLine(
+                title = "Checkpoints",
+                body = "Stored for your projects, deleted when the project is deleted.",
+            )
+            Spacer(modifier = Modifier.height(12.dp))
             // Real links, above the static text: the published policy
             // opens in the browser. Account deletion is in-app (see the
             // policy's Retention section); there is no deletion URL.

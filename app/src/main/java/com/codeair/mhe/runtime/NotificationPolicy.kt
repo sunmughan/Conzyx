@@ -10,6 +10,23 @@ package com.codeair.mhe.runtime
 object NotificationPolicy {
     enum class Delivery { ALERT, SILENT }
 
+    /** The five per-event toggles in Settings → Notifications. */
+    enum class NotificationEvent {
+        RUN_FINISHED,
+        RUN_NEEDS_INPUT,
+        WORKFLOW_RESULT,
+        TRICK_STREAK_REMINDER,
+        TEAM_UPDATES,
+    }
+
+    /**
+     * Whether a notification for [event] may fire. Failures always alert,
+     * so a broken run is never silently missed; anything else follows the
+     * user's per-event toggle.
+     */
+    fun shouldPostNotification(event: NotificationEvent, enabled: Boolean, failed: Boolean): Boolean =
+        failed || enabled
+
     /** Default quiet window: 10pm to 7am. */
     const val QUIET_START_HOUR = 22
     const val QUIET_END_HOUR = 7

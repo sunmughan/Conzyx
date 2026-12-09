@@ -38,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -56,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +68,7 @@ import com.codeair.mhe.data.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.codeair.mhe.ui.theme.PocketGreen
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -129,6 +132,20 @@ internal fun templateForTriggerAction(trigger: String, action: String): TrickTem
     trigger == "Every morning" || action == "Send a morning summary" -> TrickTemplate.DAILY_REPORT
     trigger == "New pull request opened" || trigger == "Workflow run failed" -> TrickTemplate.REPO_WATCHER
     else -> TrickTemplate.AUTO_REPLY
+}
+
+/** Reverse of [templateForTriggerAction]: seed trigger/action when editing a trick of [template]. */
+internal fun initialTriggerForTemplate(template: TrickTemplate): String = when (template) {
+    TrickTemplate.DAILY_REPORT -> "Every morning"
+    TrickTemplate.REPO_WATCHER -> "New pull request opened"
+    TrickTemplate.AUTO_REPLY -> "New issue opened"
+}
+
+/** Reverse of [templateForTriggerAction]: seed trigger/action when editing a trick of [template]. */
+internal fun initialActionForTemplate(template: TrickTemplate): String = when (template) {
+    TrickTemplate.DAILY_REPORT -> "Send a morning summary"
+    TrickTemplate.REPO_WATCHER -> "Post a short summary in chat"
+    TrickTemplate.AUTO_REPLY -> "Reply and add a label"
 }
 
 internal data class TrickBadgeState(val name: String, val detail: String, val earned: Boolean)
@@ -295,6 +312,7 @@ fun TricksScreen() {
     var runDays by remember { mutableStateOf(store.loadRunDays()) }
     var route by rememberSaveable { mutableStateOf("list") }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var celebrationStreak by remember { mutableStateOf<Int?>(null) }
     var reportText by remember { mutableStateOf<String?>(null) }
 
@@ -416,10 +434,40 @@ fun TricksScreen() {
                     onBack = { route = "list" },
                     onToggle = { enabled -> updateTrick(trick.copy(enabled = enabled)) },
                     onRun = { runDailyReport(trick) },
+                    onEdit = { editId = trick.id; route = "edit" },
                     onDelete = {
                         store.saveTricks(tricks.filter { it.id != trick.id })
                         refresh()
                         route = "list"
+                    },
+                )
+            }
+        }
+        "edit" -> {
+            val trick = tricks.firstOrNull { it.id == editId }
+            if (trick == null) {
+                route = "list"
+            } else {
+                BuildTrickScreen(
+                    onBack = { route = "detail" },
+                    initialName = trick.name,
+                    initialTemplate = trick.template,
+                    initialTarget = trick.target,
+                    submitLabel = "Save changes",
+                    onCreate = { name, template, target, _, _, _ ->
+                        updateTrick(
+                            trick.copy(
+                                name = name.trim(),
+                                template = template,
+                                target = target.trim(),
+                                description = when (template) {
+                                    TrickTemplate.DAILY_REPORT -> "Builds a short report of your projects for today."
+                                    TrickTemplate.REPO_WATCHER -> "Watches ${target.ifBlank { "a repo you pick" }} and tells you when it changes."
+                                    TrickTemplate.AUTO_REPLY -> "Replies to new messages with your saved greeting while you are away."
+                                },
+                            ),
+                        )
+                        route = "detail"
                     },
                 )
             }
@@ -704,6 +752,7 @@ private fun TrickDetailScreen(
     onBack: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onRun: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -761,6 +810,72 @@ private fun TrickDetailScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(trick.description, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                        // Live badge (10.34): live means enabled and armed.
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (trick.enabled) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Text(
+                                if (trick.enabled) "Live" else "Off",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = if (trick.enabled) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+            // How it works (10.34): the real trigger and action for this
+            // template. Watcher and reply tricks are armed recipes — their
+            // trigger is what would fire them, not a run that already ran.
+            item {
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("How it works", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        val trigger = when (trick.template) {
+                            TrickTemplate.DAILY_REPORT -> "You run it from Tricks"
+                            TrickTemplate.REPO_WATCHER -> "Repo ${trick.target.ifBlank { "you pick" }} changes"
+                            TrickTemplate.AUTO_REPLY -> "A new message arrives while you are away"
+                        }
+                        val action = when (trick.template) {
+                            TrickTemplate.DAILY_REPORT -> "Builds a short report of your projects for today"
+                            TrickTemplate.REPO_WATCHER -> "Tells you when the repo changes"
+                            TrickTemplate.AUTO_REPLY -> "Replies with your saved greeting"
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Trigger", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Text(trigger, fontSize = 14.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Action", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Text(action, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Built with", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Text(
+                                "${trick.template.label} template, runs on this device",
+                                fontSize = 14.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Runs so far", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            // No error counter is stored for tricks, so none
+                            // is claimed — only the real run count.
+                            Text(
+                                if (trick.runs == 0) "No runs yet" else "${trick.runs} runs",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
@@ -795,7 +910,7 @@ private fun TrickDetailScreen(
                 Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Enabled", fontSize = 14.sp, maxLines = 1, softWrap = false)
+                            Text("Active", fontSize = 14.sp, maxLines = 1, softWrap = false)
                             Switch(checked = trick.enabled, onCheckedChange = onToggle)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -824,9 +939,19 @@ private fun TrickDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(vertical = 12.dp),
                     ) {
-                        Text("Run now", maxLines = 1, softWrap = false)
+                        Text("Run this trick", maxLines = 1, softWrap = false)
                     }
                 }
+            }
+            item {
+                OutlinedButton(
+                    onClick = onEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                ) {
+                    Text("Edit trick", maxLines = 1, softWrap = false)
+                }
+                Spacer(Modifier.height(4.dp))
             }
             item {
                 TextButton(
@@ -847,14 +972,18 @@ private fun TrickDetailScreen(
 private fun BuildTrickScreen(
     onBack: () -> Unit,
     onCreate: (name: String, template: TrickTemplate, target: String, trigger: String, action: String, steps: List<String>) -> Unit,
+    initialName: String = "",
+    initialTemplate: TrickTemplate = TrickTemplate.DAILY_REPORT,
+    initialTarget: String = "",
+    submitLabel: String = "Save trick",
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(initialName) }
     var startFrom by rememberSaveable { mutableStateOf("chat") }
-    var trigger by rememberSaveable { mutableStateOf(trickTriggers.first()) }
-    var action by rememberSaveable { mutableStateOf(trickActions.first()) }
-    var target by rememberSaveable { mutableStateOf("") }
+    var trigger by rememberSaveable { mutableStateOf(initialTriggerForTemplate(initialTemplate)) }
+    var action by rememberSaveable { mutableStateOf(initialActionForTemplate(initialTemplate)) }
+    var target by rememberSaveable { mutableStateOf(initialTarget) }
     var pastChats by remember { mutableStateOf<List<PastChat>>(emptyList()) }
     var selectedChat by remember { mutableStateOf<PastChat?>(null) }
     var selectedChatSteps by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -968,7 +1097,7 @@ private fun BuildTrickScreen(
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("Build a trick", maxLines = 1, softWrap = false) },
+            title = { Text(if (initialName.isNotBlank()) "Edit trick" else "Build a trick", maxLines = 1, softWrap = false) },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -1130,7 +1259,7 @@ private fun BuildTrickScreen(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 12.dp),
                 ) {
-                    Text("Save trick", maxLines = 1, softWrap = false)
+                    Text(submitLabel, maxLines = 1, softWrap = false)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(

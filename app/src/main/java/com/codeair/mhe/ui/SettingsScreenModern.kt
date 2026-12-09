@@ -2,10 +2,13 @@ package com.codeair.mhe.ui
 
 import com.codeair.mhe.AppCrashLogger
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,6 +34,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,6 +56,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
@@ -154,7 +160,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.codeair.mhe.session.AgentSessionStatus
+import com.codeair.mhe.runtime.MetaAutomationRunner
+import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.update.AppUpdateInfo
 import com.codeair.mhe.auth.model.AppUser
 import com.codeair.mhe.auth.model.AuthState
@@ -209,6 +216,13 @@ fun SettingsScreen(
     onReplayAppTour: () -> Unit = {},
     onOpenTricks: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
+    onConnectGitHub: () -> Unit = {},
+    onOpenGitHub: () -> Unit = {},
+    onOpenMeta: () -> Unit = {},
+    onOpenMcp: () -> Unit = {},
+    onInstallAppUpdate: () -> Unit = {},
+    mcpRunningCount: Int = 0,
+    mcpTotalCount: Int = 0,
 ) {
     val context = LocalContext.current
     val runtimeInstaller = remember { RuntimeInstaller(context) }
@@ -223,6 +237,7 @@ fun SettingsScreen(
     var showReliabilityHelp by rememberSaveable { mutableStateOf(false) }
     var stackPendingRemoval by remember { mutableStateOf<DevStack?>(null) }
     var showAuditLogSheet by rememberSaveable { mutableStateOf(false) }
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { onRefreshInstalledAgents() }
 
     stackPendingRemoval?.let { stack ->
@@ -339,6 +354,72 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
 
+            // Settings header (10.1): avatar initial + real name + real
+            // trick count and streak, one block. Opens Tricks.
+            item {
+                val headerTricksStore = remember { TricksStore(context) }
+                val headerTricks = remember { headerTricksStore.loadTricks() }
+                val headerRunDays = remember { headerTricksStore.loadRunDays() }
+                val headerStreak = currentStreak(headerRunDays)
+                val headerUser = authViewModel?.authState?.collectAsStateWithLifecycle()?.value?.let { auth ->
+                    when (auth) {
+                        is AuthState.Authenticated -> auth.user
+                        is AuthState.EmailVerificationRequired -> auth.user
+                        else -> null
+                    }
+                }
+                val headerName = headerUser?.displayName?.takeIf { it.isNotBlank() } ?: "sunmughan"
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(PocketOrange.copy(alpha = 0.15f), shape = CircleShape)
+                                .border(1.dp, PocketOrange.copy(alpha = 0.4f), shape = CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                headerName.take(1).uppercase(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = PocketOrange,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                headerName,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${headerTricks.size} tricks built, $headerStreak day trick streak",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            // "Your tricks" row (10.5): the design's label, not "My Tricks".
             item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -365,7 +446,7 @@ fun SettingsScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "My Tricks",
+                                "Your tricks",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 maxLines = 1,
@@ -408,6 +489,10 @@ fun SettingsScreen(
                             viewModel = authViewModel,
                             authState = currentAuth,
                             onNavigateToAuth = onNavigateToAuth,
+                            githubAuthStatus = state.githubAuthStatus,
+                            githubLogin = state.githubLogin,
+                            onConnectGitHub = onConnectGitHub,
+                            onOpenGitHub = onOpenGitHub,
                         )
                     } else {
                         Text(
@@ -549,27 +634,205 @@ fun SettingsScreen(
                 val tricks = remember { tricksStore.loadTricks() }
                 val runDays = remember { tricksStore.loadRunDays() }
                 val sessions = state.sessionHistory
-                val sessionsPassed = sessions.count { it.status == AgentSessionStatus.COMPLETED }
-                val sessionsFailed = sessions.count { it.status == AgentSessionStatus.FAILED }
-                val sessionsStopped = sessions.count { it.status == AgentSessionStatus.INTERRUPTED }
-                val sessionsRunning = sessions.count { it.status == AgentSessionStatus.RUNNING }
-                val sessionMillis = sessions.sumOf { (it.updatedAt - it.startedAt).coerceAtLeast(0L) }
+                val nowMillis = System.currentTimeMillis()
+                val todaySummary = todayRunSummary(sessions, nowMillis)
+                val activeByProject = activeTimeByProject(sessions, nowMillis)
+                val activeTotalMillis = activeByProject.sumOf { it.second }
+                val longest = longestSession(sessions)
+                val weekStripDays = weekDays()
+                val todayEpochDay = nowMillis / 86_400_000L
                 SettingsAccordion(
                     title = "Usage",
-                    subtitle = "${tricks.size} tricks · ${sessions.size} sessions",
+                    subtitle = "Run history and trick streak",
                     icon = Icons.Default.Bolt,
                     expanded = expanded == SettingsSection.USAGE,
                     onClick = { toggle(SettingsSection.USAGE) },
                 ) {
                     RuntimeInfoRow("Tricks built", tricks.size.toString())
-                    RuntimeInfoRow("Tricks enabled", tricks.count { it.enabled }.toString())
-                    RuntimeInfoRow("Total trick runs", tricks.sumOf { it.runs }.toString())
-                    RuntimeInfoRow("Active days", runDays.size.toString())
-                    RuntimeInfoRow("Sessions passed", sessionsPassed.toString())
-                    RuntimeInfoRow("Sessions failed", sessionsFailed.toString())
-                    RuntimeInfoRow("Sessions stopped", sessionsStopped.toString())
-                    RuntimeInfoRow("Sessions running", sessionsRunning.toString())
-                    RuntimeInfoRow("Time in sessions", formatSessionTime(sessionMillis))
+                    Text(
+                        "Across all your projects",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    // Today (10.18): real counts from today's sessions only.
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Today", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Agent runs", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(
+                            "${todaySummary.total} runs, ${todaySummary.passed} passed, ${todaySummary.stopped} stopped, ${todaySummary.failed} failed",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    // Active time (10.19): real per-project breakdown.
+                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Active time", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (activeByProject.isEmpty()) "No runs today"
+                                else "${formatDurationMs(activeTotalMillis)} across ${activeByProject.size} project${if (activeByProject.size == 1) "" else "s"}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        activeByProject.forEach { (project, millis) ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(project, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                                Text(formatDurationMs(millis), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    // Trick streak this week (10.20): real done days.
+                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Trick streak this week", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            weekStripDays.forEachIndexed { index, day ->
+                                val ran = day in runDays
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .background(
+                                            color = if (ran) PocketOrange else MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(9.dp),
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (day == todayEpochDay && !ran) PocketOrange else MaterialTheme.colorScheme.outline,
+                                            shape = RoundedCornerShape(9.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        weekDayLetters[index],
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (ran) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Longest run (10.21): the real longest recorded session.
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Longest run", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                        Text(
+                            if (longest == null) "No runs yet"
+                            else "${sessionDisplayName(longest)}, ${formatDurationMs((longest.updatedAt - longest.startedAt).coerceAtLeast(0L))}, ${formatWeekdayShort(longest.startedAt)}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        "Build or run a trick each day to keep your trick streak going.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            item {
+                // Integrations (10.8, 10.29-10.33): one row per connection
+                // with its REAL live status. Meta status is read from the
+                // guest worker when this accordion opens (a status exec, not
+                // a guess); while it loads the row says so.
+                val integrationsScope = rememberCoroutineScope()
+                var metaLiveState by remember { mutableStateOf<String?>(null) }
+                val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                LaunchedEffect(expanded == SettingsSection.INTEGRATIONS) {
+                    if (expanded == SettingsSection.INTEGRATIONS && metaLiveState == null) {
+                        metaLiveState = "Checking…"
+                        integrationsScope.launch {
+                            val status = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    MetaAutomationRunner(RuntimeInstaller(context)).status()
+                                }
+                            }.getOrNull()
+                            metaLiveState = when {
+                                status == null -> "Not installed"
+                                status.socialRunning || status.jobRunning -> "Live"
+                                else -> "Stopped"
+                            }
+                        }
+                    }
+                }
+                SettingsAccordion(
+                    title = "Integrations",
+                    subtitle = "GitHub and Meta bridge",
+                    icon = Icons.Default.Code,
+                    expanded = expanded == SettingsSection.INTEGRATIONS,
+                    onClick = { toggle(SettingsSection.INTEGRATIONS) },
+                ) {
+                    IntegrationRow(
+                        title = "GitHub",
+                        subtitle = "Repos, workflows, PRs, issues",
+                        status = when (state.githubAuthStatus) {
+                            GitHubAuthStatus.CONNECTED -> "Live"
+                            GitHubAuthStatus.STARTING, GitHubAuthStatus.AWAITING_USER -> "Connecting…"
+                            GitHubAuthStatus.ERROR -> "Error"
+                            else -> "Not connected"
+                        },
+                        statusDetail = state.githubLogin?.let { "@$it" },
+                        onClick = {
+                            if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) onOpenGitHub()
+                            else onConnectGitHub()
+                        },
+                    )
+                    IntegrationRow(
+                        title = "Meta bridge",
+                        subtitle = "Facebook and LinkedIn checks",
+                        status = metaLiveState ?: "Checking…",
+                        onClick = onOpenMeta,
+                    )
+                    IntegrationRow(
+                        title = "MCP servers",
+                        subtitle = "$mcpRunningCount of $mcpTotalCount servers running",
+                        status = "$mcpRunningCount live",
+                        onClick = onOpenMcp,
+                    )
+                    IntegrationRow(
+                        title = "Voice",
+                        subtitle = "Mic commands on this device",
+                        status = if (micGranted) "On" else "Off",
+                        onClick = onOpenVoice,
+                    )
+                    Button(
+                        onClick = {
+                            // Manage connections: the first thing that needs
+                            // managing wins — GitHub sign-in when disconnected,
+                            // otherwise the Meta bridge dialog.
+                            if (state.githubAuthStatus != GitHubAuthStatus.CONNECTED) onConnectGitHub()
+                            else onOpenMeta()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Manage connections", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
                 }
             }
 
@@ -597,6 +860,51 @@ fun SettingsScreen(
                     expanded = expanded == SettingsSection.NOTIFICATIONS,
                     onClick = { toggle(SettingsSection.NOTIFICATIONS) },
                 ) {
+                    // Per-event toggles (10.23-10.27). Each one is persisted
+                    // in AppPreferences and really gates its sender; the two
+                    // events with no sender yet (Workflow result, Team
+                    // updates) are stored and labelled honestly below.
+                    var runFinishedOn by remember { mutableStateOf(appPrefs.notificationRunFinishedEnabled) }
+                    var runNeedsInputOn by remember { mutableStateOf(appPrefs.notificationRunNeedsInputEnabled) }
+                    var workflowResultOn by remember { mutableStateOf(appPrefs.notificationWorkflowResultEnabled) }
+                    var streakReminderOn by remember { mutableStateOf(appPrefs.notificationTrickStreakReminderEnabled) }
+                    var teamUpdatesOn by remember { mutableStateOf(appPrefs.notificationTeamUpdatesEnabled) }
+                    NotificationToggleRow(
+                        title = "Run finished",
+                        subtitle = "When an agent run ends",
+                        checked = runFinishedOn,
+                        onCheckedChange = { appPrefs.notificationRunFinishedEnabled = it; runFinishedOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Run needs input",
+                        subtitle = "Agent is waiting on you",
+                        checked = runNeedsInputOn,
+                        onCheckedChange = { appPrefs.notificationRunNeedsInputEnabled = it; runNeedsInputOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Workflow result",
+                        subtitle = "Pass or fail from GitHub",
+                        checked = workflowResultOn,
+                        onCheckedChange = { appPrefs.notificationWorkflowResultEnabled = it; workflowResultOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Trick streak reminder",
+                        subtitle = "Evening nudge if no trick yet",
+                        checked = streakReminderOn,
+                        onCheckedChange = { appPrefs.notificationTrickStreakReminderEnabled = it; streakReminderOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Team updates",
+                        subtitle = "Each agent step change",
+                        checked = teamUpdatesOn,
+                        onCheckedChange = { appPrefs.notificationTeamUpdatesEnabled = it; teamUpdatesOn = it },
+                    )
+                    Text(
+                        "Workflow result and Team updates have no notification sender in the app yet, so those two toggles are saved for when one exists. The other three control real notifications.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1080,6 +1388,7 @@ fun SettingsScreen(
                         onClearDebugUpdateManifestUrl()
                     },
                     onCheckNow = onCheckForUpdate,
+                    onInstallAppUpdate = onInstallAppUpdate,
                     appUpdate = state.appUpdate,
                     appUpdateStatus = state.appUpdateStatus,
                     lastCheckMillis = appPrefs.lastAppUpdateCheckMillis,
@@ -1285,6 +1594,13 @@ fun SettingsScreen(
                     onClick = { toggle(SettingsSection.PERMISSION_CHECKS) },
                 ) {
                     PermissionCheckRow("Notifications", "Task results and approvals", if (notificationsOn) "Allowed" else "Ask")
+                    // Microphone (10.38): real runtime permission state.
+                    val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    PermissionCheckRow("Microphone", "Needed for voice commands", if (micGranted) "Allowed" else "Ask")
+                    // Files (10.38): imports and exports go through the
+                    // system picker, so access is asked for on every pick —
+                    // "Ask" is the honest state, never "Allowed".
+                    PermissionCheckRow("Files", "Needed for imports and exports", "Ask")
                     PermissionCheckRow("Battery optimization", "Background work while locked", if (batteryUnrestricted) "Allowed" else "Limited")
                     PermissionCheckRow("Shell execution", "Agent terminal commands", if (state.allowShellExec) "Allowed" else "Ask")
                     PermissionCheckRow("Network access", "Outbound HTTP and curl", if (state.allowNetworkAccess) "Allowed" else "Ask")
@@ -1293,6 +1609,30 @@ fun SettingsScreen(
                     PermissionCheckRow("Install device APKs", "Background APK installs", if (state.allowApkInstall) "Allowed" else "Ask")
                     PermissionCheckRow("External services", "Calls to external APIs", if (state.allowExternalServices) "Allowed" else "Ask")
                     PermissionCheckRow("Environment variables", "Reading env vars", if (state.allowAccessEnv) "Allowed" else "Ask")
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                        .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+                                )
+                            }.onFailure {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                                }.onFailure {
+                                    Toast.makeText(context, "Could not open system settings", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open system settings", maxLines = 1, softWrap = false)
+                    }
+                    Text(
+                        "If a check fails, the feature shows why and what to tap, instead of failing silently.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -1356,6 +1696,67 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                // About (10.10): the REAL version stays 3.5.25 (BuildConfig).
+                // The design's "Version 4.3.0, build 430" is not the app
+                // version and is never shown. Release notes, Support and
+                // Licenses open their real destinations.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sunmughan/Conzyx/releases")))
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open release notes", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Release notes", fontWeight = FontWeight.Medium)
+                        Text("What changed in each Conzyx release", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "View release notes", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sunmughan/Conzyx/issues")))
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open support", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Support", fontWeight = FontWeight.Medium)
+                        Text("Report a problem or ask for help", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open support", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showLicenses = true }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Licenses", fontWeight = FontWeight.Medium)
+                        Text("Open source notices", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "View licenses", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1388,6 +1789,10 @@ fun SettingsScreen(
                 Spacer(Modifier.height(18.dp))
             }
         }
+    }
+
+    if (showLicenses) {
+        LicensesDialog(onDismiss = { showLicenses = false })
     }
 
     if (showAuditLogSheet) {
@@ -2033,6 +2438,103 @@ private fun GeneralPickerDialog(
 }
 
 @Composable
+private fun IntegrationRow(
+    title: String,
+    subtitle: String,
+    status: String,
+    statusDetail: String? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            statusDetail?.let {
+                Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        PermissionStateChip(status)
+    }
+}
+
+@Composable
+private fun NotificationToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/** Open-source notices: the real license texts bundled in assets/licenses. */
+@Composable
+private fun LicensesDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val files = remember {
+        runCatching { context.assets.list("licenses")?.sorted().orEmpty() }.getOrDefault(emptyList())
+    }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var selectedText by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Licenses", maxLines = 1, softWrap = false) },
+        text = {
+            if (selected == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Open source notices", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (files.isEmpty()) {
+                        Text("No license files are bundled with this build.", fontSize = 12.sp)
+                    } else {
+                        files.forEach { file ->
+                            OutlinedButton(
+                                onClick = {
+                                    selected = file
+                                    selectedText = runCatching {
+                                        context.assets.open("licenses/$file").bufferedReader().use { it.readText() }
+                                    }.getOrNull() ?: "Could not read $file."
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(file, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(selected ?: "", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        Text(selectedText ?: "", fontSize = 11.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (selected != null) {
+                TextButton(onClick = { selected = null; selectedText = null }) { Text("Back", maxLines = 1, softWrap = false) }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Close", maxLines = 1, softWrap = false) }
+            }
+        },
+    )
+}
+
+@Composable
 private fun PermissionCheckRow(label: String, detail: String, state: String) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 5.dp),
@@ -2066,15 +2568,6 @@ private fun PermissionStateChip(state: String) {
             maxLines = 1,
             softWrap = false,
         )
-    }
-}
-
-private fun formatSessionTime(millis: Long): String {
-    val minutes = millis / 60_000L
-    return when {
-        minutes < 1L -> "${(millis / 1000L).coerceAtLeast(0L)}s"
-        minutes < 60L -> "${minutes}m"
-        else -> "${minutes / 60}h ${minutes % 60}m"
     }
 }
 
@@ -2124,6 +2617,7 @@ private fun AppUpdateChannelSection(
     onSave: (String, String) -> Unit = { _, _ -> },
     onClear: () -> Unit = {},
     onCheckNow: () -> Unit,
+    onInstallAppUpdate: () -> Unit = {},
     appUpdate: AppUpdateInfo? = null,
     appUpdateStatus: AppUpdateStatus? = null,
     lastCheckMillis: Long = 0L,
@@ -2229,6 +2723,19 @@ private fun AppUpdateChannelSection(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // Update now (10.39): starts the real download/install for
+                // the available update; the system notification for it is
+                // posted by the update check itself (see RuntimeCoordinator).
+                if (appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE && !BuildConfig.IS_PLAY_BUILD) {
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onInstallAppUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Update now", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
 
@@ -2423,6 +2930,10 @@ private fun AccountSectionContent(
     viewModel: AuthViewModel,
     authState: AuthState,
     onNavigateToAuth: () -> Unit,
+    githubAuthStatus: GitHubAuthStatus = GitHubAuthStatus.DISCONNECTED,
+    githubLogin: String? = null,
+    onConnectGitHub: () -> Unit = {},
+    onOpenGitHub: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val user = when (authState) {
@@ -2575,6 +3086,63 @@ private fun AccountSectionContent(
         }
 
         Spacer(Modifier.height(4.dp))
+
+        // Email (10.12): the real verification state, not a static label.
+        // Tapping an unverified email resends the verification email.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (!user.emailVerified && user.provider == AuthProviderType.EMAIL) {
+                        viewModel.resendEmailVerification()
+                    }
+                }
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("Email", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (user.emailVerified) "On file, verified" else "On file, not verified",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        }
+
+        // GitHub account (10.13): the real GitHub auth state.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (githubAuthStatus == GitHubAuthStatus.CONNECTED) onOpenGitHub()
+                    else onConnectGitHub()
+                }
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("GitHub account", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    when (githubAuthStatus) {
+                        GitHubAuthStatus.CONNECTED -> "Connected"
+                        GitHubAuthStatus.STARTING, GitHubAuthStatus.AWAITING_USER -> "Connecting…"
+                        GitHubAuthStatus.ERROR -> "Connection failed"
+                        else -> "Not connected"
+                    } + (githubLogin?.let { " · @$it" } ?: ""),
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PermissionStateChip(if (githubAuthStatus == GitHubAuthStatus.CONNECTED) "Live" else "Off")
+        }
 
         OutlinedButton(
             onClick = { viewModel.showEditName(true) },

@@ -124,6 +124,7 @@ private fun pocketCtaColors() = ButtonDefaults.buttonColors(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkillsScreen(
+    initialTab: Int = 0,
     installed: List<SkillInfo>,
     results: List<SkillSearchResult>,
     busy: Boolean,
@@ -192,7 +193,7 @@ fun SkillsScreen(
     onMcpToolRequiresConfirm: (String, String) -> Boolean = { _, _ -> false },
     activeProjectId: String? = null,
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
+    var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     LaunchedEffect(openMcpTab) {
         if (openMcpTab) {
             selectedTab = 1
