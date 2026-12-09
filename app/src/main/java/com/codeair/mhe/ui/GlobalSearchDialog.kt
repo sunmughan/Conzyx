@@ -1,5 +1,6 @@
 package com.codeair.mhe.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,18 +26,24 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipColors
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,10 +54,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.workspace.GlobalSearchEngine
 import com.codeair.mhe.workspace.ReplacePreview
 import com.codeair.mhe.workspace.ReplaceTransaction
@@ -187,7 +197,11 @@ fun GlobalSearchDialog(
         performSearch()
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -205,6 +219,9 @@ fun GlobalSearchDialog(
                     text = "Project Search & Replace",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
@@ -221,6 +238,7 @@ fun GlobalSearchDialog(
                 placeholder = { Text("Search everywhere...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 shape = RoundedCornerShape(12.dp),
+                colors = searchFieldColors(),
             )
 
             Spacer(Modifier.height(6.dp))
@@ -236,6 +254,7 @@ fun GlobalSearchDialog(
                 placeholder = { Text("*.kt") },
                 leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
                 shape = RoundedCornerShape(12.dp),
+                colors = searchFieldColors(),
             )
 
             if (showReplace) {
@@ -253,14 +272,15 @@ fun GlobalSearchDialog(
                         placeholder = { Text("Replace with...") },
                         leadingIcon = { Icon(Icons.Default.FindReplace, contentDescription = null) },
                         shape = RoundedCornerShape(12.dp),
+                        colors = searchFieldColors(),
                     )
                     // Milestone 2: preview-before-replace + undo.
-                    Button(
+                    OutlinedButton(
                         onClick = { performReplacePreview() },
                         enabled = !isSearching && query.isNotBlank(),
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Text("Preview")
+                        Text("Preview", maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -277,7 +297,12 @@ fun GlobalSearchDialog(
                             onClick = { undoLastReplace() },
                             enabled = !isSearching && undoAvailable,
                         ) {
-                            Text(if (undoAvailable) "Undo replace" else "Undo unavailable (large change)")
+                            Text(
+                                if (undoAvailable) "Undo replace" else "Undo unavailable",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -346,8 +371,17 @@ fun GlobalSearchDialog(
                         enabled = !isSearching && selectedPreviewFiles.isNotEmpty(),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PocketGreen,
+                            contentColor = Color.Black,
+                        ),
                     ) {
-                        Text("Replace in ${selectedPreviewFiles.size} file(s)")
+                        Text(
+                            "Replace in ${selectedPreviewFiles.size} file(s)",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -366,21 +400,25 @@ fun GlobalSearchDialog(
                     selected = matchCase,
                     onClick = { matchCase = !matchCase },
                     label = { Text("Aa", fontWeight = FontWeight.Bold, fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 FilterChip(
                     selected = wholeWord,
                     onClick = { wholeWord = !wholeWord },
                     label = { Text("Word", fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 FilterChip(
                     selected = isRegex,
                     onClick = { isRegex = !isRegex },
                     label = { Text(".*", fontWeight = FontWeight.Bold, fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 FilterChip(
                     selected = showReplace,
                     onClick = { showReplace = !showReplace },
                     label = { Text("Replace", fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 Spacer(Modifier.weight(1f))
                 if (isSearching) {
@@ -391,7 +429,7 @@ fun GlobalSearchDialog(
             if (statusMessage != null) {
                 Text(
                     text = statusMessage.orEmpty(),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
@@ -432,7 +470,8 @@ fun GlobalSearchDialog(
                                 onNavigateToMatch(match.filePath, match.lineNumber)
                             },
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
@@ -444,13 +483,16 @@ fun GlobalSearchDialog(
                                         Icons.Default.Description,
                                         contentDescription = null,
                                         modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
                                         text = match.filePath,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = ":${match.lineNumber}",
@@ -475,3 +517,31 @@ fun GlobalSearchDialog(
         }
     }
 }
+
+/** Near-black search field: card background, grey text and outline, no accent tint. */
+@Composable
+internal fun searchFieldColors(): TextFieldColors = TextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    focusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    cursorColor = MaterialTheme.colorScheme.onSurface,
+    focusedIndicatorColor = MaterialTheme.colorScheme.outline,
+    unfocusedIndicatorColor = MaterialTheme.colorScheme.outline,
+)
+
+/** Neutral filter chips: white/grey only, selected state is a lighter card, not an accent. */
+@Composable
+internal fun searchChipColors(): FilterChipColors = FilterChipDefaults.filterChipColors(
+    containerColor = MaterialTheme.colorScheme.surface,
+    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+)
