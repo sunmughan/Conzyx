@@ -31,8 +31,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipColors
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -539,7 +539,7 @@ internal fun searchFieldColors(): TextFieldColors = TextFieldDefaults.colors(
 
 /** Neutral filter chips: white/grey only, selected state is a lighter card, not an accent. */
 @Composable
-internal fun searchChipColors(): FilterChipColors = FilterChipDefaults.filterChipColors(
+internal fun searchChipColors(): SelectableChipColors = FilterChipDefaults.filterChipColors(
     containerColor = MaterialTheme.colorScheme.surface,
     labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
     selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,

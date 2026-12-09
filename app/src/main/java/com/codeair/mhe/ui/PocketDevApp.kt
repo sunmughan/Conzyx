@@ -2800,6 +2800,7 @@ private fun RootScreenHost(
         }
     }
         }
+        }
     if (showQuickTerminal) {
         QuickTerminalSheet(
             onDismiss = { showQuickTerminal = false },
