@@ -28,11 +28,14 @@ val BUILTIN_SKILL_TEMPLATES: List<BuiltinSkillTemplate> = listOf(
         description = "Read, fix and rerun Actions workflows from chat.",
         folder = "GitHub",
         access = listOf("Project files", "GitHub account (workflows and runs)", "Terminal"),
+        // Must match the "What it can do" bullets in skillMdContent below:
+        // skillCapabilities() parses those bullets, and the test asserts
+        // the two lists are the same.
         capabilities = listOf(
-            "Read a failed Actions run log",
-            "Fix the failing workflow file",
-            "Rerun the workflow",
-            "Report the failing step in plain words",
+            "List recent workflow runs with `gh run list` and read a run with `gh run view <id> --log`.",
+            "Read the failing step from the log and explain it in plain words.",
+            "Edit the workflow file under `.github/workflows/` in the project, commit the fix, and rerun with `gh run rerun <id>`.",
+            "Check the rerun result with `gh run view <id>`.",
         ),
         skillMdContent = """---
 name: github-workflow-engine

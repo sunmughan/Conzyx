@@ -21,7 +21,7 @@ class MoreLogicTest {
     fun `groupMoreSearch filters each group by query and counts content hits`() {
         val groups = groupMoreSearch(
             query = "checkpoint",
-            projects = listOf(project("Conzyx"), project("Other App")),
+            projects = listOf(project("Conzyx Checkpoints"), project("Other App")),
             chats = listOf(ProjectChat(title = "Restore checkpoint 18"), ProjectChat(title = "Hello")),
             fileMatches = listOf(
                 SearchMatch("a.kt", 1, "checkpoint", 0, 10, "checkpoint"),
@@ -32,7 +32,7 @@ class MoreLogicTest {
                 SkillInfo("Other", "unrelated", "local", 0L, "/y"),
             ),
         )
-        assertEquals(listOf("Conzyx"), groups.projects.map { it.name })
+        assertEquals(listOf("Conzyx Checkpoints"), groups.projects.map { it.name })
         assertEquals(listOf("Restore checkpoint 18"), groups.chats.map { it.title })
         assertEquals(2, groups.files.size)
         assertEquals(listOf("Checkpoint Restore"), groups.skills.map { it.name })

@@ -39,6 +39,8 @@ fun toolDisplayName(raw: String): String = when (raw.trim()) {
 
 private val pathTokenRegex = Regex("""[A-Za-z0-9_.\-/]+""")
 
+private val workflowWordRegex = Regex("(?i)\\bworkflow\\b")
+
 private fun extractPaths(detail: String): List<String> =
     pathTokenRegex.findAll(detail).map { it.value.trim('.', ',', ';', ':') }
         .filter { token ->
@@ -83,9 +85,12 @@ fun summarizeLiveTrace(items: List<ActivityItem>): LiveTraceSummary {
         ) {
             hasError = true
         }
-        if (item.detail.contains("workflow", ignoreCase = true) ||
+        // Word-boundary: reading ".github/workflows/build.yml" is a file
+        // read, not a workflow run; "gh run" / a standalone "workflow"
+        // mention is what proves GitHub Actions ran.
+        if (workflowWordRegex.containsMatchIn(item.detail) ||
             item.detail.contains("gh run", ignoreCase = true) ||
-            item.title.contains("workflow", ignoreCase = true)
+            workflowWordRegex.containsMatchIn(item.title)
         ) {
             toolNames += "GitHub Actions"
         }

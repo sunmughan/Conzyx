@@ -93,7 +93,7 @@ fun offlineBundleSteps(
     OfflineBundleStep(
         number = 1,
         title = "Collect sources",
-        detail = if (fileCount != null) "$fileCount files, done" else "No project open",
+        detail = if (fileCount != null) "${"%,d".format(java.util.Locale.US, fileCount)} files, done" else "No project open",
         state = if (fileCount != null) BundleStepState.DONE else BundleStepState.PENDING,
     ),
     OfflineBundleStep(

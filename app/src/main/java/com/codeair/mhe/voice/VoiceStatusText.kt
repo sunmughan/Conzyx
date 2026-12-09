@@ -53,11 +53,13 @@ fun formatSpokenDuration(millis: Long): String {
         1 -> "One minute"
         else -> "${numberToWords(minutes)} minutes"
     }
+    // Mid-sentence the seconds word is lowercase ("One minute eight
+    // seconds"); standing alone it keeps its capital ("Forty-two seconds").
     val secondPart = when {
         seconds == 0 && minutes > 0 -> null
         seconds == 1 -> "One second"
         else -> "${numberToWords(seconds)} seconds"
-    }
+    }?.let { if (minutePart != null) it.replaceFirstChar { c -> c.lowercaseChar() } else it }
     return listOfNotNull(minutePart, secondPart).joinToString(" ").ifBlank { "Zero seconds" }
 }
 

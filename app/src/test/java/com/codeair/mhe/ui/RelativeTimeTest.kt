@@ -9,7 +9,7 @@ import org.junit.Test
  */
 class RelativeTimeTest {
 
-    private val now = 1_769_000_000_000L // 2026-01-21T00:00:00Z-ish, fixed for the test
+    private val now = 1_768_953_600_000L // 2026-01-21T00:00:00Z, fixed for the test
 
     @Test
     fun `just now under a minute`() {
