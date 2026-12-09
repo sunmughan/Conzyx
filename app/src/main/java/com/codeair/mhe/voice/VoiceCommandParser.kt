@@ -19,7 +19,37 @@ sealed interface VoiceCommand {
     data class Dictate(val text: String) : VoiceCommand
 }
 
+/** The six built-in commands on the Voice screen, in screen order. */
+enum class VoiceScreenCommand {
+    RUN_TESTS,
+    SHOW_STATUS,
+    STOP_RUN,
+    SAVE_CHECKPOINT,
+    OPEN_GITHUB,
+    READ_LAST_ANSWER,
+}
+
 object VoiceCommandParser {
+    private fun normalize(transcript: String): String =
+        transcript.trim().lowercase()
+            .replace("'", "")
+            .replace(Regex("[.,!?;:]+$"), "")
+            .replace(Regex("\\s+"), " ")
+
+    /**
+     * Exact-phrase match for the six Voice screen commands. Returns null
+     * for anything else, so dictation never fires a screen command.
+     */
+    fun parseScreenCommand(transcript: String): VoiceScreenCommand? = when (normalize(transcript)) {
+        "run the tests" -> VoiceScreenCommand.RUN_TESTS
+        "show status" -> VoiceScreenCommand.SHOW_STATUS
+        "stop the run" -> VoiceScreenCommand.STOP_RUN
+        "save a checkpoint" -> VoiceScreenCommand.SAVE_CHECKPOINT
+        "open github" -> VoiceScreenCommand.OPEN_GITHUB
+        "read the last answer" -> VoiceScreenCommand.READ_LAST_ANSWER
+        else -> null
+    }
+
     private val commands: List<Pair<List<String>, VoiceCommand>> = listOf(
         listOf("stop the task", "stop task", "cancel the task", "cancel task", "stop") to
             VoiceCommand.StopTask,
@@ -48,10 +78,7 @@ object VoiceCommandParser {
      * original text.
      */
     fun parse(transcript: String): VoiceCommand {
-        val normalized = transcript.trim().lowercase()
-            .replace("'", "")
-            .replace(Regex("[.,!?;:]+$"), "")
-            .replace(Regex("\\s+"), " ")
+        val normalized = normalize(transcript)
         for ((phrases, command) in commands) {
             if (normalized in phrases) return command
         }

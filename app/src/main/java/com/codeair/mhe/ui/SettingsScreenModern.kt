@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Person
@@ -159,7 +160,7 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS }
+private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, INTEGRATIONS }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -202,6 +203,7 @@ fun SettingsScreen(
     onClearSecurityAuditLogs: () -> Unit = {},
     onReplayAppTour: () -> Unit = {},
     onOpenTricks: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val runtimeInstaller = remember { RuntimeInstaller(context) }
@@ -510,6 +512,34 @@ fun SettingsScreen(
                                 appPrefs.notificationQuietHoursEnabled = it
                                 quietHoursEnabled = it
                             },
+                        )
+                    }
+                }
+            }
+
+            // No Integrations section existed: this is the Settings →
+            // Integrations → Voice row the Voice screen is opened from.
+            item {
+                SettingsAccordion(
+                    title = "Integrations",
+                    subtitle = "Voice · Mic commands on this device",
+                    icon = Icons.Default.Mic,
+                    expanded = expanded == SettingsSection.INTEGRATIONS,
+                    onClick = { toggle(SettingsSection.INTEGRATIONS) },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenVoice() },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Voice", fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                            Text("Mic commands on this device", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
