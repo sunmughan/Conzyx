@@ -2654,9 +2654,13 @@ private fun RootScreenHost(
             }
         }
     } else if (showBlueprint) {
-        // Artifact Blueprint: provider setup over the real stored profile.
-        // No blueprint generator exists in the app yet, so the Generated
-        // output section honestly reports that nothing was generated.
+        // Blueprint: provider setup + generated output, both from real state.
+        // Refresh git status (real branch) and MCP servers (GitHub MCP
+        // availability) when the screen opens, like GitHub Studio does.
+        LaunchedEffect(Unit) {
+            viewModel.refreshGitStudio()
+            viewModel.refreshMcpServers()
+        }
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -2671,9 +2675,19 @@ private fun RootScreenHost(
             Box(Modifier.fillMaxSize().padding(padding)) {
                 BlueprintScreen(
                     currentProfile = state.provider,
-                    onSaveProvider = { profile ->
-                        viewModel.updateProvider(profile, viewModel.getSavedApiKey(profile.kind))
+                    projectName = state.activeProject?.name.orEmpty(),
+                    branch = state.gitStatusInfo.currentBranch,
+                    githubMcpAvailable = isGitHubMcpAvailable(state.mcpServers),
+                    generation = state.blueprintGeneration,
+                    onGenerate = { goal, provider -> viewModel.generateBlueprint(goal, provider) },
+                    onRunPlan = {
+                        viewModel.blueprintPlanPrompt()?.let { prompt ->
+                            viewModel.sendPrompt(prompt)
+                            showBlueprint = false
+                            onSelectScreen(RootScreen.AGENT)
+                        }
                     },
+                    canRunPlan = state.activeProject != null,
                 )
             }
         }

@@ -80,6 +80,11 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("github_login", "") ?: ""
         set(value) { preferences.edit().putString("github_login", value).commit() }
 
+    /** Last generated blueprint, as JSON (see BlueprintPlanGenerator). Blank = none yet. */
+    var blueprintJson: String
+        get() = preferences.getString("blueprint_json", "") ?: ""
+        set(value) { preferences.edit().putString("blueprint_json", value).commit() }
+
     fun saveAgentConversation(agent: AgentKind, projectId: String, chatId: String, conversationId: String?) {
         val key = agentConversationKey(agent, projectId, chatId)
         preferences.edit().apply {

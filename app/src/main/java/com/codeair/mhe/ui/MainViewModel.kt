@@ -261,6 +261,7 @@ data class AppUiState(
     val appTourCompleted: Boolean = false,
     val showAppTour: Boolean = false,
     val provider: ProviderProfile = ProviderProfile(ProviderKind.ANTHROPIC),
+    val blueprintGeneration: BlueprintGeneration? = null,
     val activeApiKeyName: String? = null,
     val themeMode: com.codeair.mhe.ui.theme.AppThemeMode = com.codeair.mhe.ui.theme.AppThemeMode.DARK,
     val apiPingStatus: ApiPingStatus = ApiPingStatus.IDLE,
@@ -931,6 +932,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             agentKind = initialAgentKind,
             primaryAgentKind = initialPrimaryAgentKind,
             provider = initialProvider,
+            blueprintGeneration = blueprintGenerationFromJson(preferences.blueprintJson),
             activeApiKeyName = initialActiveApiKeyName,
             antigravityAuth = AntigravityAuthState(
                 status = if (preferences.antigravitySignedIn) AntigravityAuthStatus.SIGNED_IN else AntigravityAuthStatus.SIGNED_OUT,
@@ -4365,6 +4367,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val requestText = prompt.trim().ifBlank { "Please review the attached files." }
         beginSession(project, requestText, attachments)
     }
+
+    /**
+     * Blueprint: generate a plan from the real goal + project, persist it,
+     * and show it. The project scan runs off the main thread; a failed scan
+     * still generates from the goal alone instead of blocking the screen.
+     */
+    fun generateBlueprint(goal: String, provider: BlueprintProviderChoice) {
+        val project = state.value.activeProject ?: return
+        if (goal.isBlank() || provider == BlueprintProviderChoice.NONE) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val structure = runCatching {
+                scanBlueprintProjectStructure(
+                    projectWorkspaceRoot(project),
+                    File(getApplication<Application>().filesDir, "checkpoints/${project.id}/snapshots"),
+                )
+            }.getOrDefault(BlueprintProjectStructure())
+            val input = BlueprintInput(
+                goal = goal.trim(),
+                projectName = project.name,
+                branch = state.value.gitStatusInfo.currentBranch,
+                providerLabel = blueprintProviderLabel(provider),
+            )
+            val generation = BlueprintGeneration(
+                input,
+                generateBlueprintPlan(input.goal, input.projectName, input.branch, structure),
+            )
+            preferences.blueprintJson = generation.toJson()
+            _state.update { it.copy(blueprintGeneration = generation) }
+        }
+    }
+
+    /** The generated plan as one prompt for the existing agent run flow. Null when nothing generated. */
+    fun blueprintPlanPrompt(): String? =
+        state.value.blueprintGeneration?.let(::blueprintRunPrompt)
 
     /**
      * P1: queue a follow-up in the ACTIVE chat while its task runs. The
