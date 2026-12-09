@@ -82,6 +82,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -446,7 +447,7 @@ fun TerminalScreen(
                     currentCommand = if (isRunning) currentCommand else null,
                     liveOutput = liveOutput,
                     onDismiss = { showLog = false },
-                    onShareToChat = onShareLogToChat,
+                    onShareLogToChat = onShareLogToChat,
                 )
             }
             // HTML §5.7 keyboard command map. Every row runs its real

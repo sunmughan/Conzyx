@@ -21,10 +21,10 @@ class HomeDrawerGapsTest {
     @Test
     fun `relativeTimeAgo matches the recents shape`() {
         val now = 1_770_000_000_000L
-        assertEquals("Just now", relativeTimeAgo(now - 10_000L, now))
+        assertEquals("just now", relativeTimeAgo(now - 10_000L, now))
         assertEquals("12 min ago", relativeTimeAgo(now - 12 * 60_000L, now))
         assertEquals("1 hr ago", relativeTimeAgo(now - 60 * 60_000L, now))
-        assertEquals("Yesterday", relativeTimeAgo(now - 25 * 3_600_000L, now))
+        assertEquals("yesterday", relativeTimeAgo(now - 25 * 3_600_000L, now))
     }
 
     @Test

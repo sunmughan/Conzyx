@@ -423,6 +423,7 @@ private fun NoLinkedRepo(onImport: () -> Unit) {
 }
 
 /** Repos top tab (§6.2): the repo list plus the local git work underneath it. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReposTopTab(
     repo: String?,
@@ -516,6 +517,7 @@ private fun ReposTopTab(
 }
 
 /** Issues top tab (§6.2): the issue list plus the autonomous issue-to-PR engine. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IssuesTopTab(
     issues: List<GitHubIssue>,
@@ -1656,7 +1658,6 @@ private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, Str
     }
 }
 
-@Composable
 /**
  * §6.13: PR cards with real diff stats (+N/−N), real checks status and an
  * "Open PR" button. Stats come from the PR detail + combined-status calls

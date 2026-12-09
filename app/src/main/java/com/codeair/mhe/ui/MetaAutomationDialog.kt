@@ -57,6 +57,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeair.mhe.model.META_POLL_INTERVAL_SECONDS
 import com.codeair.mhe.model.metaPollStatusLine
 import com.codeair.mhe.runtime.MetaAutomationMode
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.runtime.MetaQuestionKind
 

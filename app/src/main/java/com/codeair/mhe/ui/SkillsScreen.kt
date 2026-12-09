@@ -178,7 +178,6 @@ fun SkillsScreen(
     openMcpTab: Boolean = false,
     onMcpTabOpened: () -> Unit = {},
     // §8.1: a standalone MCP root renders this screen with the MCP tab open.
-    initialTab: Int = 0,
     // §7.9–§7.12: folders, template install and real capabilities.
     skillFolders: Map<String, String> = emptyMap(),
     onInstallBuiltinSkill: (BuiltinSkillTemplate, String) -> Unit = { _, _ -> },

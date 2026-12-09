@@ -172,7 +172,7 @@ class McpCoordinator(
                     host.updateState {
                         it.copy(
                             mcpMessage = if (started.state == McpSessionState.RUNNING) "${server.name} installed and running."
-                            else "${server.name} installed, but start failed: ${started.errorMessage}",
+                            else "${server.name} installed, but start failed: ${started.error ?: "unknown error"}",
                         )
                     }
                 }
@@ -197,7 +197,7 @@ class McpCoordinator(
                 it.copy(
                     mcpBusy = false,
                     mcpMessage = if (result.state == McpSessionState.RUNNING) "${server.name} restarted and running."
-                    else "${server.name} restart failed: ${result.errorMessage}",
+                    else "${server.name} restart failed: ${result.error ?: "unknown error"}",
                 )
             }
         }

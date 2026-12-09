@@ -3073,6 +3073,9 @@ private fun RootScreenHost(
         Column(Modifier.fillMaxSize().padding(padding)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
             when (screen) {
+                // Home redirects to the active project's chat (or the
+                // projects list) in the drawer; it never lands here.
+                RootScreen.HOME -> {}
                 RootScreen.PROJECTS -> ProjectsScreen(
                     state = state,
                     listState = projectsListState,
@@ -3294,7 +3297,6 @@ private fun RootScreenHost(
                     onUpdateAllToolsAndSkills = { viewModel.autoUpdateToolsAndSkills(force = true) },
                     onOpenPrivacyPolicy = { showPrivacyPolicy = true },
                     onOpenDiagnostics = onOpenDiagnostics,
-                    onOpenVoice = { showVoice = true },
                     authViewModel = authViewModel,
                     onNavigateToAuth = onNavigateToAuth,
                     onBackupWorkspaces = { viewModel.backupAllWorkspaces() },
@@ -4360,7 +4362,7 @@ private fun ProjectsScreen(
     state: AppUiState,
     listState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
     onOpen: (Project) -> Unit,
-    onCreate: (String, Uri?, String, Boolean, String?) -> Unit,
+    onCreate: (String, Uri?, String, Boolean, String) -> Unit,
     onScaffoldTemplate: (com.codeair.mhe.workspace.ProjectTemplate) -> Unit = {},
     onCreateQuickProject: () -> Unit,
     onImportZip: (Uri) -> Unit,
@@ -6540,6 +6542,8 @@ private fun WorkspaceScreen(
                     onCameraPhotoTaken = onCameraPhotoTaken,
                     sharedTextPrefill = sharedTextPrefill,
                     onSharedTextPrefillConsumed = onSharedTextPrefillConsumed,
+                    requestVoiceCommands = state.requestVoiceCommands,
+                    onConsumeVoiceCommandsRequest = onConsumeVoiceCommandsRequest,
                     onRemoveAttachment = onRemoveAttachment,
                     onOpenAttachment = onOpenAttachment,
                     onSaveAttachment = {
@@ -7776,6 +7780,9 @@ private fun ChatTab(
     // P2c: text shared from another app, prefilled into the composer once.
     sharedTextPrefill: String? = null,
     onSharedTextPrefillConsumed: () -> Unit = {},
+    // Settings → Integrations voice row: open the commands list once.
+    requestVoiceCommands: Boolean = false,
+    onConsumeVoiceCommandsRequest: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit,
     onOpenAttachment: (ChatAttachment) -> Unit,
     onSaveAttachment: (ChatAttachment) -> Unit = {},
@@ -7856,8 +7863,8 @@ private fun ChatTab(
     // Phase 5: voice commands — the in-app command list and the real
     // status screen "show status" opens instead of a Toast.
     var showVoiceCommands by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(state.requestVoiceCommands) {
-        if (state.requestVoiceCommands) {
+    LaunchedEffect(requestVoiceCommands) {
+        if (requestVoiceCommands) {
             showVoiceCommands = true
             onConsumeVoiceCommandsRequest()
         }

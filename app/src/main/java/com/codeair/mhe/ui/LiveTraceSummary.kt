@@ -20,22 +20,6 @@ fun formatDailyHours(millisToday: Long): String {
     return if (rem == 0L) "$hours hrs" else "${hours}h ${rem}m"
 }
 
-/** Relative time for recents, e.g. "12 min ago", "1 hr ago", "Yesterday". */
-fun relativeTimeAgo(millis: Long, nowMillis: Long = System.currentTimeMillis()): String {
-    val diff = (nowMillis - millis).coerceAtLeast(0L)
-    val seconds = diff / 1_000
-    val minutes = seconds / 60
-    val hours = minutes / 60
-    val days = hours / 24
-    return when {
-        seconds < 60 -> "Just now"
-        minutes < 60 -> "$minutes min ago"
-        hours < 24 -> if (hours == 1L) "1 hr ago" else "$hours hrs ago"
-        days == 1L -> "Yesterday"
-        else -> "$days days ago"
-    }
-}
-
 data class LiveTraceSummary(
     val thought: String?,
     val tools: List<String>,
