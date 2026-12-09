@@ -30,8 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -77,39 +76,39 @@ fun ProductOnboardingScreen(
 ) {
     val slides = listOf(
         OnboardingTourSlide(
-            title = "Chat with AI that writes code",
-            subtitle = "Describe what you want. The AI writes, runs, and fixes code on your phone.",
+            title = "Welcome to Conzyx",
+            subtitle = "Your pocket AI coding workspace.",
             icon = Icons.Default.AutoAwesome,
             highlights = listOf(
-                "Ask in plain words, get working code back in seconds",
-                "The agent runs builds and tests right on your device",
-                "Retries a failed fix up to 3 times, then stops for your input",
+                "Chat with AI that writes, runs, and fixes code on your phone",
+                "Preview real apps instantly in the built-in browser",
+                "Commit, push, and open pull requests from your phone",
             ),
-            badges = listOf("No setup", "On-device", "Up to 3 retries"),
+            badges = listOf("On-device", "Live preview", "GitHub ready"),
             quote = "Your pocket pair programmer, available 24/7.",
         ),
         OnboardingTourSlide(
-            title = "Preview real apps instantly",
-            subtitle = "See your work running in the built-in browser as you build.",
-            icon = Icons.Default.Language,
+            title = "Permissions",
+            subtitle = "A few permissions keep Conzyx working at its best.",
+            icon = Icons.Default.Notifications,
             highlights = listOf(
-                "Live preview with mobile, tablet, and desktop viewports",
-                "Inspect elements and read console logs without leaving the app",
-                "Localhost ports auto-detected from your projects",
+                "Notifications: task results and approval requests reach you",
+                "Battery: unrestricted, so long tasks keep running when the screen locks",
+                "Storage: your projects live privately on this device",
             ),
-            badges = listOf("Live preview", "DOM inspector", "Localhost"),
-            quote = "What you build is what you see, the moment you build it.",
+            badges = listOf("Notifications", "Battery", "Storage"),
+            quote = "Nothing leaves this phone unless you send it.",
         ),
         OnboardingTourSlide(
-            title = "Ship to GitHub from your phone",
-            subtitle = "Commit, push, and open pull requests without touching a terminal.",
-            icon = Icons.Default.CloudUpload,
+            title = "Setup complete",
+            subtitle = "You're ready to build.",
+            icon = Icons.Default.CheckCircle,
             highlights = listOf(
-                "Sign in with GitHub once, push from any project",
-                "Write your own commit messages and PR descriptions",
-                "Review diffs and merge right from your phone",
+                "Pick an agent and open a project to start",
+                "Checkpoints are saved automatically before each agent task",
+                "Everything runs locally on your phone",
             ),
-            badges = listOf("GitHub push", "Diff review", "PR ready"),
+            badges = listOf("Pick an agent", "Auto checkpoints", "Local first"),
             quote = "From idea to pull request, entirely from your pocket.",
         ),
     )
@@ -135,7 +134,7 @@ fun ProductOnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Conzyx Tour",
+                    text = "Conzyx",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -219,7 +218,7 @@ fun ProductOnboardingScreen(
                                         modifier = Modifier
                                             .size(16.dp)
                                             .padding(top = 2.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = highlight,
@@ -342,7 +341,7 @@ fun ProductOnboardingScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
+                            containerColor = PocketGreen, contentColor = Color.Black,
                         ),
                     ) {
                         Text(

@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -36,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,11 +48,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeair.mhe.runtime.MetaAutomationMode
+import com.codeair.mhe.ui.theme.PocketGreen
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.codeair.mhe.runtime.MetaQuestionKind
 
 /**
@@ -64,6 +73,12 @@ fun MetaAutomationDialog(
     onDismiss: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+
+    // Last observed status change: the view model polls the worker every
+    // 15s while it runs, and refresh() polls on demand. This stamps the
+    // last time a status actually arrived, never a guessed time.
+    var lastPollMillis by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(state.status) { lastPollMillis = System.currentTimeMillis() }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -109,8 +124,9 @@ fun MetaAutomationDialog(
                         Button(
                             onClick = { viewModel.install() },
                             enabled = !state.busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Install") }
+                        ) { Text("Install", maxLines = 1, softWrap = false) }
                     }
 
                     MetaAutomationPhase.INSTALLING -> {
@@ -132,7 +148,7 @@ fun MetaAutomationDialog(
                             Text(
                                 "${question.section} · ${state.questionIndex + 1} of $total",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Spacer(Modifier.height(8.dp))
                             LinearProgressIndicator(
@@ -197,19 +213,20 @@ fun MetaAutomationDialog(
                                 OutlinedButton(
                                     onClick = { viewModel.back() },
                                     enabled = state.questionIndex > 0,
-                                ) { Text("Back") }
+                                ) { Text("Back", maxLines = 1, softWrap = false) }
                                 Spacer(Modifier.width(8.dp))
                                 Button(
                                     onClick = { viewModel.answer(draft) },
                                     enabled = !state.busy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                                     modifier = Modifier.weight(1f),
-                                ) { Text(if (state.isLastQuestion) "Finish setup" else "Next") }
+                                ) { Text(if (state.isLastQuestion) "Finish setup" else "Next", maxLines = 1, softWrap = false) }
                             }
                             Spacer(Modifier.height(8.dp))
                             TextButton(
                                 onClick = { viewModel.acceptAllDefaults() },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Accept all defaults") }
+                            ) { Text("Accept all defaults", maxLines = 1, softWrap = false) }
                         }
                     }
 
@@ -239,20 +256,25 @@ fun MetaAutomationDialog(
                             Text(message, style = MaterialTheme.typography.bodyMedium)
                         }
                         Spacer(Modifier.height(16.dp))
+                        GoLiveOrderChecklist(MetaAutomationPhase.READY)
+                        Spacer(Modifier.height(8.dp))
+                        LastPollRow(lastPollMillis)
+                        Spacer(Modifier.height(16.dp))
                         Button(
                             onClick = { viewModel.start() },
                             enabled = !state.busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Start") }
+                        ) { Text("Start", maxLines = 1, softWrap = false) }
                         Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(onClick = { viewModel.reconfigure() }) { Text("Change setup") }
-                            TextButton(onClick = { viewModel.refresh() }) { Text("Refresh") }
+                            TextButton(onClick = { viewModel.reconfigure() }) { Text("Change setup", maxLines = 1, softWrap = false) }
+                            TextButton(onClick = { viewModel.refresh() }) { Text("Refresh", maxLines = 1, softWrap = false) }
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(onClick = { viewModel.uninstall() }, enabled = !state.busy) { Text("Uninstall") }
-                            TextButton(onClick = { viewModel.reset() }, enabled = !state.busy) { Text("Reset") }
+                            TextButton(onClick = { viewModel.uninstall() }, enabled = !state.busy) { Text("Uninstall", maxLines = 1, softWrap = false) }
+                            TextButton(onClick = { viewModel.reset() }, enabled = !state.busy) { Text("Reset", maxLines = 1, softWrap = false) }
                         }
                     }
 
@@ -267,14 +289,16 @@ fun MetaAutomationDialog(
                         Button(
                             onClick = { state.loginUrl?.let(onOpenLoginPage) },
                             enabled = state.loginUrl != null,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Open login page") }
+                        ) { Text("Open login page", maxLines = 1, softWrap = false) }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { viewModel.continueAfterLogin() },
                             enabled = !state.busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("I logged in, Continue") }
+                        ) { Text("I logged in, Continue", maxLines = 1, softWrap = false) }
                     }
 
                     MetaAutomationPhase.RUNNING -> {
@@ -301,11 +325,15 @@ fun MetaAutomationDialog(
                             )
                         }
                         Spacer(Modifier.height(16.dp))
-                        Button(
+                        GoLiveOrderChecklist(MetaAutomationPhase.RUNNING)
+                        Spacer(Modifier.height(8.dp))
+                        LastPollRow(lastPollMillis)
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedButton(
                             onClick = { viewModel.stop() },
                             enabled = !state.busy,
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Stop") }
+                        ) { Text("Stop", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false) }
                     }
 
                     MetaAutomationPhase.STOPPING -> {
@@ -323,12 +351,97 @@ fun MetaAutomationDialog(
                         Spacer(Modifier.height(16.dp))
                         Button(
                             onClick = { viewModel.tryAgain() },
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Try again") }
+                        ) { Text("Try again", maxLines = 1, softWrap = false) }
                     }
                 }
             }
         }
         }
     }
+}
+
+/**
+ * The 5-step Go live order, checked against the real dialog phase.
+ * READY means the bridge is installed and setup is answered; login is
+ * only proven once the worker is actually running, so it stays pending
+ * until then. Shown in READY and RUNNING only, where the derivation
+ * above is sound (ERROR cannot tell a failed install from a failed start).
+ */
+private fun goLiveSteps(phase: MetaAutomationPhase): List<Pair<String, Boolean>> {
+    val installed = phase != MetaAutomationPhase.NOT_INSTALLED && phase != MetaAutomationPhase.INSTALLING
+    val configured = phase == MetaAutomationPhase.READY || phase == MetaAutomationPhase.WAITING_LOGIN ||
+        phase == MetaAutomationPhase.RUNNING || phase == MetaAutomationPhase.STOPPING
+    val loggedIn = phase == MetaAutomationPhase.RUNNING || phase == MetaAutomationPhase.STOPPING
+    val started = phase == MetaAutomationPhase.RUNNING || phase == MetaAutomationPhase.STOPPING
+    val live = phase == MetaAutomationPhase.RUNNING
+    return listOf(
+        "Install bridge" to installed,
+        "Answer setup questions" to configured,
+        "Log in to social accounts" to loggedIn,
+        "Start the worker" to started,
+        "Watch it go live" to live,
+    )
+}
+
+@Composable
+private fun GoLiveOrderChecklist(phase: MetaAutomationPhase) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Go live order", style = MaterialTheme.typography.titleMedium)
+        goLiveSteps(phase).forEachIndexed { index, (label, done) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (done) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = "Done",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        } else {
+                            Text(
+                                "${index + 1}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (done) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LastPollRow(lastPollMillis: Long?) {
+    Text(
+        if (lastPollMillis != null) {
+            "Last checked " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(lastPollMillis)) +
+                " · refreshes every 15s"
+        } else {
+            "Status refreshes every 15s while running"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }

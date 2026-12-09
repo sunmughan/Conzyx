@@ -32,8 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Save
@@ -56,6 +54,7 @@ import com.codeair.mhe.runtime.SymbolGraph
 import com.codeair.mhe.runtime.SymbolKind
 import com.codeair.mhe.runtime.SymbolNode
 import com.codeair.mhe.runtime.SymbolReference
+import com.codeair.mhe.ui.theme.PocketOrange
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -1052,7 +1051,7 @@ fun CodeEditorScreen(
                             ) {
                                 Column(Modifier.padding(10.dp)) {
                                     Text(ref.sourceFilePath, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text("Line ${ref.line} (${ref.referenceType.name})", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                    Text("Line ${ref.line} (${ref.referenceType.name})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                         }
@@ -1078,8 +1077,8 @@ fun CodeEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(vertical = 16.dp),
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("No syntax errors or warnings detected in file.", color = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                        Text("No syntax errors or warnings detected in file.", color = MaterialTheme.colorScheme.onSurface)
                     }
                 } else {
                     androidx.compose.foundation.lazy.LazyColumn {
@@ -1106,7 +1105,7 @@ fun CodeEditorScreen(
                                     Icon(
                                         if (diag.severity == DiagnosticSeverity.ERROR) Icons.Default.Error else Icons.Default.Warning,
                                         contentDescription = null,
-                                        tint = if (diag.severity == DiagnosticSeverity.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        tint = if (diag.severity == DiagnosticSeverity.ERROR) MaterialTheme.colorScheme.error else PocketOrange,
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Column(Modifier.weight(1f)) {
@@ -1153,7 +1152,7 @@ fun CodeEditorScreen(
                             ) {
                                 Column(Modifier.padding(10.dp)) {
                                     Text(impl.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text("${impl.filePath}:${impl.line} (${impl.kind.name.lowercase()})", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                    Text("${impl.filePath}:${impl.line} (${impl.kind.name.lowercase()})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                         }
@@ -1255,7 +1254,7 @@ fun CodeEditorScreen(
                             if (saving) {
                                 CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
                             } else {
-                                Icon(Icons.Default.Save, "Save file", tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.Save, "Save file", tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
@@ -1266,7 +1265,7 @@ fun CodeEditorScreen(
                         Icon(
                             Icons.Default.VerticalSplit,
                             contentDescription = "Toggle split editor",
-                            tint = if (splitScreenOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (splitScreenOpen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     IconButton(onClick = { menuOpen = !menuOpen }) {
@@ -1473,7 +1472,7 @@ fun CodeEditorScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(6.dp)
-                                                .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                                .background(PocketOrange, CircleShape),
                                         )
                                     }
                                     IconButton(
@@ -1507,6 +1506,13 @@ fun CodeEditorScreen(
             }
         }
             if (searchOpen) {
+                // Match count for the "Find in file" bar (case-insensitive,
+                // non-overlapping). Empty query shows no count.
+                val matchCountText = if (find.isBlank()) "" else {
+                    val count = value.text.lowercase(java.util.Locale.ROOT)
+                        .split(find.lowercase(java.util.Locale.ROOT)).size - 1
+                    if (count == 0) "No matches" else "$count match${if (count == 1) "" else "es"}"
+                }
                 Surface(
                     Modifier
                         .fillMaxWidth()
@@ -1527,7 +1533,7 @@ fun CodeEditorScreen(
                                 onValueChange = { find = it },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
-                                label = { Text(if (searchInSelection) "Find in selection" else "Find") },
+                                label = { Text(if (searchInSelection) "Find in selection" else "Find in file") },
                             )
                             IconButton(
                                 onClick = {
@@ -1541,23 +1547,47 @@ fun CodeEditorScreen(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = if (searchInSelection) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, if (searchInSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                    color = if (searchInSelection) PocketOrange.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (searchInSelection) PocketOrange else MaterialTheme.colorScheme.outlineVariant),
                                 ) {
                                     Text(
                                         "Sel",
                                         fontSize = 11.sp,
                                         fontWeight = if (searchInSelection) FontWeight.Bold else FontWeight.Normal,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                        color = if (searchInSelection) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (searchInSelection) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            IconButton(onClick = ::findPrevious, enabled = find.isNotBlank()) {
-                                Icon(Icons.Default.ArrowUpward, "Previous match")
+                        }
+                        // Previous / Next are full text buttons on their own
+                        // row so "Previous" never clips at 360dp.
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = ::findPrevious,
+                                enabled = find.isNotBlank(),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Previous", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
-                            IconButton(onClick = ::findNext, enabled = find.isNotBlank()) {
-                                Icon(Icons.Default.ArrowDownward, "Next match")
+                            OutlinedButton(
+                                onClick = ::findNext,
+                                enabled = find.isNotBlank(),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Next", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (matchCountText.isNotEmpty()) {
+                                Text(
+                                    matchCountText,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                         Row(
@@ -1583,7 +1613,7 @@ fun CodeEditorScreen(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 2.dp),
-                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Text(
@@ -1687,7 +1717,7 @@ fun CodeEditorScreen(
                                     Icons.Default.VerticalSplit,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = "Pane 2: " + secondaryFilePath.substringAfterLast('/'),
@@ -1701,7 +1731,7 @@ fun CodeEditorScreen(
                                         text = "· Unsaved",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = PocketOrange,
                                     )
                                 }
                             }
@@ -1723,7 +1753,7 @@ fun CodeEditorScreen(
                                                 Icons.Default.Save,
                                                 contentDescription = "Save Pane 2",
                                                 modifier = Modifier.size(14.dp),
-                                                tint = MaterialTheme.colorScheme.primary,
+                                                tint = MaterialTheme.colorScheme.onSurface,
                                             )
                                         }
                                     }
@@ -1841,7 +1871,7 @@ fun CodeEditorScreen(
                                         fontSize = 12.sp,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = item.kind.name.lowercase(),
@@ -1906,7 +1936,7 @@ fun CodeEditorScreen(
                                 if (errorCount > 0) Icons.Default.Error else if (warnCount > 0) Icons.Default.Warning else Icons.Default.Check,
                                 contentDescription = "Diagnostics",
                                 modifier = Modifier.size(12.dp),
-                                tint = if (errorCount > 0) MaterialTheme.colorScheme.error else if (warnCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
+                                tint = if (errorCount > 0) MaterialTheme.colorScheme.error else if (warnCount > 0) PocketOrange else MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 if (errorCount > 0) "$errorCount err" else if (warnCount > 0) "$warnCount warn" else "0 err",
@@ -1951,10 +1981,10 @@ private fun EditorPane(
     // and the fold VisualTransformation maps display offsets back to buffer
     // offsets. Bracket highlighting is skipped while folded (its offsets
     // are buffer offsets, which the folded view no longer shows 1:1).
-    val keywordColor = MaterialTheme.colorScheme.primary
-    val stringColor = MaterialTheme.colorScheme.tertiary
+    val keywordColor = PocketOrange
+    val stringColor = MaterialTheme.colorScheme.onSurfaceVariant
     val commentColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val numberColor = MaterialTheme.colorScheme.secondary
+    val numberColor = MaterialTheme.colorScheme.onSurface
     val visualTransformation = remember(foldedText, bracketPair, keywordColor, stringColor, commentColor, numberColor) {
         val syntax = CodeSyntaxVisualTransformation(
             keywordColor = keywordColor,
@@ -2071,7 +2101,7 @@ private fun EditorPane(
                     fontSize = 13.sp,
                     lineHeight = EDITOR_LINE_HEIGHT,
                 ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                 visualTransformation = visualTransformation,
             )
         }
@@ -2259,7 +2289,7 @@ private class CodeSyntaxVisualTransformation(
                 if (bp != null && (absolute == bp.cursor || absolute == bp.match)) {
                     builder.pushStyle(
                         SpanStyle(
-                            background = Color(0x664F72FF),
+                            background = PocketOrange.copy(alpha = 0.28f),
                             color = Color.Unspecified,
                         ),
                     )

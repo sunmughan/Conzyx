@@ -135,6 +135,7 @@ import com.codeair.mhe.runtime.EnvironmentUpdateManager
 import com.codeair.mhe.runtime.RuntimeInstallProgress
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
+import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -146,7 +147,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.codeair.mhe.session.AgentSessionStatus
+import com.codeair.mhe.update.AppUpdateInfo
 import com.codeair.mhe.auth.model.AppUser
 import com.codeair.mhe.auth.model.AuthState
 import com.codeair.mhe.auth.model.AuthProviderType
@@ -155,7 +159,7 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, NOTIFICATIONS }
+private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -282,12 +286,12 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(32.dp)
                                 .background(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                                     shape = RoundedCornerShape(9.dp),
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+                                    color = MaterialTheme.colorScheme.outline,
                                     shape = RoundedCornerShape(9.dp),
                                 ),
                             contentAlignment = Alignment.Center,
@@ -295,7 +299,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Default.Settings,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(17.dp),
                             )
                         }
@@ -339,7 +343,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(32.dp)
                                 .background(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                                     shape = RoundedCornerShape(9.dp),
                                 ),
                             contentAlignment = Alignment.Center,
@@ -347,7 +351,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(17.dp),
                             )
                         }
@@ -410,9 +414,68 @@ fun SettingsScreen(
 
             item {
                 SettingsAccordion(
+                    title = "General",
+                    subtitle = "Mode, checkpoints, editor & terminal",
+                    icon = Icons.Default.Tune,
+                    expanded = expanded == SettingsSection.GENERAL,
+                    onClick = { toggle(SettingsSection.GENERAL) },
+                ) {
+                    GeneralRow("Default mode", state.executionMode.title)
+                    GeneralRow("Auto checkpoints", "On · before each agent task")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Confirm before push", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                            Text("Ask before pushing commits to remote", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = !state.allowGitPush,
+                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.GIT_PUSH, !it) },
+                        )
+                    }
+                    GeneralRow("Editor font size", "Medium · 13sp monospace")
+                    GeneralRow("Terminal shell", "Bash")
+                    GeneralRow("Language", java.util.Locale.getDefault().displayLanguage.ifBlank { "English" })
+                }
+            }
+
+            item {
+                val tricksStore = remember { TricksStore(context) }
+                val tricks = remember { tricksStore.loadTricks() }
+                val runDays = remember { tricksStore.loadRunDays() }
+                val sessions = state.sessionHistory
+                val sessionsPassed = sessions.count { it.status == AgentSessionStatus.COMPLETED }
+                val sessionsFailed = sessions.count { it.status == AgentSessionStatus.FAILED }
+                val sessionsStopped = sessions.count { it.status == AgentSessionStatus.INTERRUPTED }
+                val sessionsRunning = sessions.count { it.status == AgentSessionStatus.RUNNING }
+                val sessionMillis = sessions.sumOf { (it.updatedAt - it.startedAt).coerceAtLeast(0L) }
+                SettingsAccordion(
+                    title = "Usage",
+                    subtitle = "${tricks.size} tricks · ${sessions.size} sessions",
+                    icon = Icons.Default.Bolt,
+                    expanded = expanded == SettingsSection.USAGE,
+                    onClick = { toggle(SettingsSection.USAGE) },
+                ) {
+                    RuntimeInfoRow("Tricks built", tricks.size.toString())
+                    RuntimeInfoRow("Tricks enabled", tricks.count { it.enabled }.toString())
+                    RuntimeInfoRow("Total trick runs", tricks.sumOf { it.runs }.toString())
+                    RuntimeInfoRow("Active days", runDays.size.toString())
+                    RuntimeInfoRow("Sessions passed", sessionsPassed.toString())
+                    RuntimeInfoRow("Sessions failed", sessionsFailed.toString())
+                    RuntimeInfoRow("Sessions stopped", sessionsStopped.toString())
+                    RuntimeInfoRow("Sessions running", sessionsRunning.toString())
+                    RuntimeInfoRow("Time in sessions", formatSessionTime(sessionMillis))
+                }
+            }
+
+            item {
+                SettingsAccordion(
                     title = "Appearance",
                     subtitle = when (state.themeMode) { AppThemeMode.DARK -> "Dark theme"; AppThemeMode.LIGHT -> "Light theme"; AppThemeMode.SYSTEM -> "Follow system" },
-                    icon = Icons.Default.Tune,
+                    icon = Icons.Default.DarkMode,
                     expanded = expanded == SettingsSection.APPEARANCE,
                     onClick = { toggle(SettingsSection.APPEARANCE) },
                 ) {
@@ -578,7 +641,7 @@ fun SettingsScreen(
                                 Text(
                                     statusLabel,
                                     fontSize = 11.sp,
-                                    color = if (installed) MaterialTheme.colorScheme.primary else PocketOrange,
+                                    color = if (installed) MaterialTheme.colorScheme.onSurface else PocketOrange,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -774,7 +837,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.DeleteSweep, null, Modifier.size(17.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text(if (terminalCleared) "Terminal history cleared" else "Clear terminal history")
+                        Text(if (terminalCleared) "Terminal history cleared" else "Clear terminal history", maxLines = 1, softWrap = false)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Text(
@@ -832,7 +895,7 @@ fun SettingsScreen(
                             ) {
                                 Icon(Icons.Default.BatterySaver, null, Modifier.size(17.dp))
                                 Spacer(Modifier.width(7.dp))
-                                Text("Battery optimization (Unrestricted)")
+                                Text("Battery optimization (Unrestricted)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             if (BackgroundProtectionHelper.isOemDeviceWithAggressiveKiller()) {
                                 OutlinedButton(
@@ -841,7 +904,7 @@ fun SettingsScreen(
                                 ) {
                                     Icon(Icons.Default.Settings, null, Modifier.size(17.dp))
                                     Spacer(Modifier.width(7.dp))
-                                    Text("Configure ${BackgroundProtectionHelper.getOemName()} Autostart")
+                                    Text("Configure ${BackgroundProtectionHelper.getOemName()} Autostart", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             Text(
@@ -855,7 +918,7 @@ fun SettingsScreen(
                                         .onFailure { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Open Developer options") }
+                            ) { Text("Open Developer options", maxLines = 1, softWrap = false) }
                         }
                     }
                 }
@@ -887,6 +950,9 @@ fun SettingsScreen(
                         onClearDebugUpdateManifestUrl()
                     },
                     onCheckNow = onCheckForUpdate,
+                    appUpdate = state.appUpdate,
+                    appUpdateStatus = state.appUpdateStatus,
+                    lastCheckMillis = appPrefs.lastAppUpdateCheckMillis,
                 )
             }
 
@@ -1070,9 +1136,33 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("View Security Audit Log", fontSize = 12.sp)
+                            Text("View Security Audit Log", fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
                     }
+                }
+            }
+
+            item {
+                // Read live on every composition (no remember): the user may
+                // grant a permission in system settings and come straight back.
+                val notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                val batteryUnrestricted = BackgroundProtectionHelper.isBatteryOptimizationIgnored(context)
+                SettingsAccordion(
+                    title = "Permissions checks",
+                    subtitle = "System & agent permissions",
+                    icon = Icons.Default.Lock,
+                    expanded = expanded == SettingsSection.PERMISSION_CHECKS,
+                    onClick = { toggle(SettingsSection.PERMISSION_CHECKS) },
+                ) {
+                    PermissionCheckRow("Notifications", "Task results and approvals", if (notificationsOn) "Allowed" else "Ask")
+                    PermissionCheckRow("Battery optimization", "Background work while locked", if (batteryUnrestricted) "Allowed" else "Limited")
+                    PermissionCheckRow("Shell execution", "Agent terminal commands", if (state.allowShellExec) "Allowed" else "Ask")
+                    PermissionCheckRow("Network access", "Outbound HTTP and curl", if (state.allowNetworkAccess) "Allowed" else "Ask")
+                    PermissionCheckRow("Delete files", "Deleting files without a prompt", if (state.allowFileDeletion) "Allowed" else "Ask")
+                    PermissionCheckRow("Git push", "Pushing commits to remote", if (state.allowGitPush) "Allowed" else "Ask")
+                    PermissionCheckRow("Install device APKs", "Background APK installs", if (state.allowApkInstall) "Allowed" else "Ask")
+                    PermissionCheckRow("External services", "Calls to external APIs", if (state.allowExternalServices) "Allowed" else "Ask")
+                    PermissionCheckRow("Environment variables", "Reading env vars", if (state.allowAccessEnv) "Allowed" else "Ask")
                 }
             }
 
@@ -1118,7 +1208,7 @@ fun SettingsScreen(
                         Icons.Default.PrivacyTip,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1147,7 +1237,7 @@ fun SettingsScreen(
                         Icons.Default.BugReport,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1337,7 +1427,7 @@ fun SettingsScreen(
                                                     fontFamily = FontFamily.Monospace,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                                    color = MaterialTheme.colorScheme.primary,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                 )
                                             }
                                             Text(
@@ -1356,7 +1446,7 @@ fun SettingsScreen(
                                             maxLines = 1,
                                             softWrap = false,
                                             color = when (entry.decision) {
-                                                com.codeair.mhe.security.AuditDecision.ALLOWED -> MaterialTheme.colorScheme.primary
+                                                com.codeair.mhe.security.AuditDecision.ALLOWED -> MaterialTheme.colorScheme.onSurface
                                                 com.codeair.mhe.security.AuditDecision.BLOCKED_DANGEROUS, com.codeair.mhe.security.AuditDecision.DENIED -> MaterialTheme.colorScheme.error
                                                 else -> PocketOrange
                                             },
@@ -1686,8 +1776,8 @@ private fun SettingsAccordion(
                 Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), modifier = Modifier.size(40.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary) }
+                Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), modifier = Modifier.size(40.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface) }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -1741,6 +1831,77 @@ private fun ModernThemeChoice(title: String, icon: ImageVector, selected: Boolea
 }
 
 @Composable
+private fun GeneralRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            Modifier.weight(1f, fill = false).padding(end = 8.dp),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            value,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PermissionCheckRow(label: String, detail: String, state: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        PermissionStateChip(state)
+    }
+}
+
+@Composable
+private fun PermissionStateChip(state: String) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Text(
+            state,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+            color = when (state) {
+                "Allowed" -> MaterialTheme.colorScheme.onSurface
+                "Ask" -> PocketOrange
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+private fun formatSessionTime(millis: Long): String {
+    val minutes = millis / 60_000L
+    return when {
+        minutes < 1L -> "${(millis / 1000L).coerceAtLeast(0L)}s"
+        minutes < 60L -> "${minutes}m"
+        else -> "${minutes / 60}h ${minutes % 60}m"
+    }
+}
+
+@Composable
 private fun RuntimeInfoRow(label: String, value: String) {
     Row(
         Modifier
@@ -1759,7 +1920,7 @@ private fun RuntimeInfoRow(label: String, value: String) {
         Surface(
             shape = RoundedCornerShape(6.dp),
             color = when {
-                value.startsWith("Installed") -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                value.startsWith("Installed") -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 value.startsWith("Included") -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
                 else -> MaterialTheme.colorScheme.surfaceVariant
             },
@@ -1769,7 +1930,7 @@ private fun RuntimeInfoRow(label: String, value: String) {
                 fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
                 color = when {
-                    value.startsWith("Installed") -> MaterialTheme.colorScheme.primary
+                    value.startsWith("Installed") -> MaterialTheme.colorScheme.onSurface
                     value.startsWith("Included") -> MaterialTheme.colorScheme.onSecondaryContainer
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
@@ -1786,6 +1947,9 @@ private fun AppUpdateChannelSection(
     onSave: (String, String) -> Unit = { _, _ -> },
     onClear: () -> Unit = {},
     onCheckNow: () -> Unit,
+    appUpdate: AppUpdateInfo? = null,
+    appUpdateStatus: AppUpdateStatus? = null,
+    lastCheckMillis: Long = 0L,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isOnline = BuildConfig.APP_VARIANT.equals("online", ignoreCase = true)
@@ -1814,7 +1978,7 @@ private fun AppUpdateChannelSection(
                 // rounded like the button beside it, and smaller than before.
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (isOnline) Color(0xFF2874F0) else Color(0xFF2E7D32),
+                    color = if (isOnline) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Text(
                         text = "v${BuildConfig.VERSION_NAME} ${if (isOnline) "ONLINE" else "OFFLINE"}",
@@ -1837,19 +2001,57 @@ private fun AppUpdateChannelSection(
                 } else {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = PocketGreen,
                         modifier = Modifier.clickable(onClick = onCheckNow),
                     ) {
                         Text(
                             text = "Check now",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            color = Color.Black,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                             maxLines = 1,
                         )
                     }
                 }
+            }
+        }
+
+        // App update notification card: real check state, never a guessed
+        // "up to date" — without a recorded check it says so.
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    when {
+                        appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE ->
+                            "Update available: v${appUpdate.versionName}"
+                        appUpdateStatus == AppUpdateStatus.DOWNLOADING -> "Downloading update…"
+                        appUpdateStatus == AppUpdateStatus.INSTALLING -> "Installing update…"
+                        appUpdateStatus == AppUpdateStatus.ERROR -> "Last update check failed"
+                        appUpdateStatus == AppUpdateStatus.PERMISSION_REQUIRED -> "Update needs install permission"
+                        lastCheckMillis > 0L -> "No update found at last check"
+                        else -> "Update status unknown"
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    when {
+                        appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE && appUpdate.notes.isNotBlank() -> appUpdate.notes
+                        lastCheckMillis > 0L -> "Last checked " + java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(lastCheckMillis))
+                        else -> "Tap Check now to look for a newer build."
+                    },
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -2075,16 +2277,16 @@ private fun AccountSectionContent(
     uiState.successMessage?.let { success ->
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = Color(0xFF2E9D72).copy(alpha = 0.15f),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
             modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
         ) {
             Row(
                 modifier = Modifier.padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.Check, null, tint = Color(0xFF2E9D72), modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(success, fontSize = 12.sp, color = Color(0xFF2E9D72), modifier = Modifier.weight(1f))
+                Text(success, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 IconButton(onClick = viewModel::dismissSuccess, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, "Dismiss", modifier = Modifier.size(14.dp))
                 }
@@ -2140,13 +2342,13 @@ private fun AccountSectionContent(
                     Text("Provider", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                     ) {
                         Text(
                             user.provider.title,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
@@ -2160,13 +2362,13 @@ private fun AccountSectionContent(
                     Text("Email Verification", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (user.emailVerified) Color(0xFF2E9D72).copy(alpha = 0.12f) else MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                        color = if (user.emailVerified) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
                     ) {
                         Text(
                             if (user.emailVerified) "Verified" else "Unverified",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (user.emailVerified) Color(0xFF2E9D72) else MaterialTheme.colorScheme.error,
+                            color = if (user.emailVerified) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
@@ -2269,9 +2471,9 @@ private fun AccountSectionContent(
             Button(
                 onClick = onNavigateToAuth,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange),
+                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
             ) {
-                Text("Sign In / Create Account", fontWeight = FontWeight.SemiBold)
+                Text("Sign In / Create Account", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         }
     }
