@@ -1,5 +1,6 @@
 package com.codeair.mhe.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.model.WorkspaceEntry
@@ -135,7 +137,11 @@ fun CommandPalette(
         workspaceFiles.filter { !it.isDirectory && it.path.lowercase().contains(normalizedQuery) }.take(8)
     } else emptyList()
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -151,6 +157,9 @@ fun CommandPalette(
                     text = "Command Palette",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
@@ -167,6 +176,7 @@ fun CommandPalette(
                 placeholder = { Text("Type command or file name...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 shape = RoundedCornerShape(12.dp),
+                colors = searchFieldColors(),
             )
 
             Spacer(Modifier.height(8.dp))
@@ -182,26 +192,31 @@ fun CommandPalette(
                     selected = selectedCategory == null,
                     onClick = { selectedCategory = null },
                     label = { Text("All", fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 FilterChip(
                     selected = selectedCategory == PaletteActionCategory.EDITOR,
                     onClick = { selectedCategory = if (selectedCategory == PaletteActionCategory.EDITOR) null else PaletteActionCategory.EDITOR },
                     label = { Text("Editor", fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 FilterChip(
                     selected = selectedCategory == PaletteActionCategory.NAVIGATION,
                     onClick = { selectedCategory = if (selectedCategory == PaletteActionCategory.NAVIGATION) null else PaletteActionCategory.NAVIGATION },
                     label = { Text("Nav", fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 FilterChip(
                     selected = selectedCategory == PaletteActionCategory.FILE,
                     onClick = { selectedCategory = if (selectedCategory == PaletteActionCategory.FILE) null else PaletteActionCategory.FILE },
                     label = { Text("Files", fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
                 FilterChip(
                     selected = selectedCategory == PaletteActionCategory.BUILD,
                     onClick = { selectedCategory = if (selectedCategory == PaletteActionCategory.BUILD) null else PaletteActionCategory.BUILD },
                     label = { Text("Build", fontSize = 11.sp) },
+                    colors = searchChipColors(),
                 )
             }
 
@@ -221,10 +236,13 @@ fun CommandPalette(
                 if (matchingFiles.isNotEmpty()) {
                     item(key = "header_files") {
                         Text(
-                            text = "Matching Files (${matchingFiles.size})",
+                            text = "Quick open (${matchingFiles.size})",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(vertical = 4.dp),
                         )
                     }
@@ -235,7 +253,8 @@ fun CommandPalette(
                                 onFileSelected(file.path)
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -245,7 +264,7 @@ fun CommandPalette(
                                 Icon(
                                     Icons.Default.Description,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(10.dp))
@@ -254,18 +273,26 @@ fun CommandPalette(
                                         file.name,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         file.path,
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 Text(
                                     "Open",
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
@@ -289,6 +316,9 @@ fun CommandPalette(
                             modifier = Modifier.padding(vertical = 24.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 } else {
@@ -299,7 +329,8 @@ fun CommandPalette(
                                 onActionSelected(action.id)
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -314,16 +345,27 @@ fun CommandPalette(
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(action.title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        action.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                     Text(
                                         action.description,
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                     modifier = Modifier.padding(start = 6.dp),
                                 ) {
                                     Text(
@@ -332,6 +374,8 @@ fun CommandPalette(
                                         fontSize = 9.sp,
                                         fontFamily = FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }
