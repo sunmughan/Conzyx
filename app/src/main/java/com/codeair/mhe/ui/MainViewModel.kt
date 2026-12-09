@@ -31,6 +31,7 @@ import com.codeair.mhe.AppCrashLogger
 import com.codeair.mhe.data.ApiKeyVault
 import com.codeair.mhe.data.ApiKeyInfo
 import com.codeair.mhe.data.AppPreferences
+import com.codeair.mhe.ui.coordinators.github.RepoImportPreview
 import com.codeair.mhe.core.result.OperationResult
 import com.codeair.mhe.core.result.OperationStatus
 import com.codeair.mhe.runtime.TestResultParser
@@ -90,6 +91,7 @@ import com.codeair.mhe.runtime.truncateHeadAndTail
 import com.codeair.mhe.runtime.supportsArm64Runtime
 import com.codeair.mhe.runtime.RuntimeFailureClassifier
 import com.codeair.mhe.runtime.WorkspaceCheckpoints
+import com.codeair.mhe.workspace.MoveImportUpdater
 import com.codeair.mhe.workspace.deleteTreeWithoutFollowingSymlinks
 import com.codeair.mhe.runtime.ProjectIndex
 import com.codeair.mhe.runtime.ContextEngine
@@ -345,6 +347,8 @@ data class AppUiState(
     val skillUpdates: Set<String> = emptySet(),
     val skillScanReport: SkillScanReport? = null,
     val skillScanBusy: Boolean = false,
+    /** Skill name → folder (§7.10); unassigned skills live in "Coding" until moved. */
+    val skillFolders: Map<String, String> = emptyMap(),
     val toastMessage: String? = null,
     val projectTerminalLines: List<TerminalOutputLine> = emptyList(),
     val projectTerminalLiveOutput: String = "",
@@ -436,6 +440,12 @@ data class AppUiState(
     val gitReleases: List<com.codeair.mhe.network.GitHubRelease> = emptyList(),
     val gitIssues: List<com.codeair.mhe.network.GitHubIssue> = emptyList(),
     val gitPullRequests: List<com.codeair.mhe.network.GitHubPullRequest> = emptyList(),
+    /** Live diff/checks stats per PR number (§6.13); absent when that PR's detail call failed. */
+    val gitPrStats: Map<Int, com.codeair.mhe.network.GitHubPrStats> = emptyMap(),
+    /** Real workspace checkpoints for the active project (§6.12), newest first. */
+    val gitCheckpoints: List<com.codeair.mhe.workspace.WorkspaceCheckpoint> = emptyList(),
+    /** Ordinal of the checkpoint the last editor save was covered by (§6.10/§9.4); null before any save. */
+    val lastEditorCheckpointNumber: Int? = null,
     val gitConnectedRepo: String? = null,
     // Project that owns the git fields above; null when they hold no
     // project's data. A switch clears them before the new refresh lands,
@@ -1007,6 +1017,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             mcpPermissionManager = mcpPermissionManager,
             toolRegistry = mcpToolRegistry,
             credentialStore = mcpCredentialStore,
+            workspaceRootFor = { project -> projectWorkspaceRoot(project) },
         )
     init {
         AppCrashLogger.log("MainViewModel.init entered")
@@ -1306,6 +1317,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferences = preferences,
             fileOperationsController = fileOperationsController,
             editorCheckpoints = editorCheckpoints,
+            checkpointManager = checkpointManager,
             workspaceRootFor = { project -> projectWorkspaceRoot(project) },
         )
     private val runtimeCoordinator =
@@ -1554,8 +1566,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun installMcpTemplate(templateId: String, envOverrides: Map<String, String> = emptyMap(), projectId: String? = _state.value.activeProject?.id) =
         mcpCoordinator.installMcpTemplate(templateId, envOverrides, projectId)
 
-    fun installMcpTemplateWithSecrets(templateId: String, secrets: Map<String, String>, projectId: String? = _state.value.activeProject?.id) =
-        mcpCoordinator.installMcpTemplateWithSecrets(templateId, secrets, projectId)
+    fun installMcpTemplateWithSecrets(
+        templateId: String,
+        secrets: Map<String, String>,
+        startAfterInstall: Boolean = true,
+        projectId: String? = _state.value.activeProject?.id,
+    ) = mcpCoordinator.installMcpTemplateWithSecrets(templateId, secrets, startAfterInstall, projectId)
+
+    fun restartMcpServer(server: com.codeair.mhe.mcp.McpServerInfo) =
+        mcpCoordinator.restartMcpServer(server)
+
+    suspend fun testRemoteMcp(server: com.codeair.mhe.mcp.McpServerInfo, secrets: Map<String, String> = emptyMap()): String =
+        mcpCoordinator.testRemoteMcp(server, secrets)
+
+    fun mcpToolRequiresConfirm(serverId: String, toolName: String): Boolean =
+        mcpCoordinator.mcpToolRequiresConfirm(serverId, toolName)
 
     fun toggleMcpServer(serverId: String, enabled: Boolean) =
         mcpCoordinator.toggleMcpServer(serverId, enabled)
@@ -3098,6 +3123,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cloneGitHubRepository(repository: GitHubRepository) =
         gitHubAuthCoordinator.cloneGitHubRepository(repository)
 
+    /** Direct GitHub import (§6.6): clone [branch] with the push-link toggle applied. */
+    fun cloneGitHubRepository(repository: GitHubRepository, branch: String, linkFuturePushes: Boolean) =
+        gitHubAuthCoordinator.cloneGitHubRepository(repository, branch, linkFuturePushes)
+
+    /** Branches of a repo for the import branch picker (§6.6); empty when GitHub cannot be reached. */
+    suspend fun gitHubRepoBranches(repoFullName: String): List<String> =
+        withContext(Dispatchers.IO) { gitHubAuthCoordinator.repoBranches(repoFullName) }
+
+    /** Real import size + file count for the import preview (§6.6); null when GitHub cannot be reached. */
+    suspend fun gitHubRepoImportPreview(repoFullName: String, branch: String): RepoImportPreview? =
+        withContext(Dispatchers.IO) { gitHubAuthCoordinator.repoImportPreview(repoFullName, branch) }
+
     fun cancelGitClone() = gitHubAuthCoordinator.cancelGitClone()
     // ---- Milestone 1: GitHub auth moved to GitHubAuthCoordinator. ----
     fun startGitHubLogin() =
@@ -3772,14 +3809,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val result = fileOperationsController.moveEntry(root, sourceRelativePath, targetRelativePath)
         if (result.isSuccess) {
             val moved = result.getOrNull()
+            val newRel = moved?.relativeTo(root)?.invariantSeparatorsPath ?: targetRelativePath
             if (sourceRelativePath in _state.value.openEditorTabs && moved != null) {
-                val newRel = moved.relativeTo(root).invariantSeparatorsPath
                 val updatedTabs = _state.value.openEditorTabs.map { if (it == sourceRelativePath) newRel else it }
                 val newOpenedPath = if (_state.value.openedFilePath == sourceRelativePath) newRel else _state.value.openedFilePath
                 preferences.setOpenEditorTabs(project.id, updatedTabs)
                 _state.update { it.copy(openEditorTabs = updatedTabs, openedFilePath = newOpenedPath) }
             }
             refreshProjectFiles()
+            // §6.11: update the imports that point at the moved entry, then
+            // commit the move together with those updates in one commit.
+            // The scan + commit run off the main thread; the move itself is
+            // already done, so failures here only change the toast.
+            viewModelScope.launch(Dispatchers.IO) {
+                val updated = MoveImportUpdater.updateImports(root, sourceRelativePath, newRel)
+                val message = if (_state.value.gitStatusInfo.isGitRepo) {
+                    val commitMessage = "Move $sourceRelativePath to $newRel"
+                    gitCoordinator.commitPaths(listOf(newRel) + updated, commitMessage)
+                } else {
+                    "Moved" + if (updated.isNotEmpty()) " — ${updated.size} import(s) updated (not a git repo, nothing committed)" else ""
+                }
+                val withImports = if (_state.value.gitStatusInfo.isGitRepo && updated.isNotEmpty() && message == "Moved and committed") {
+                    "Moved and committed (${updated.size} import(s) updated)"
+                } else message
+                _state.update { it.copy(toastMessage = withImports) }
+            }
         } else {
             AppCrashLogger.log("Failed to move: ${result.exceptionOrNull()?.message}")
             _state.update { it.copy(toastMessage = "Move failed: ${result.exceptionOrNull()?.message}") }
@@ -3846,9 +3900,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = withContext(Dispatchers.IO) {
                 val file = File(projectWorkspaceRoot(project), cleanPath)
                 runCatching {
-                    if (file.length() > 512_000L) {
+                    if (file.length() > 1_000_000L) {
                         file.inputStream().use { stream ->
-                            val buf = ByteArray(512_000)
+                            val buf = ByteArray(1_000_000)
                             val read = stream.read(buf)
                             String(buf, 0, read)
                         } + "\n\n[File truncated — too large to display fully]"
@@ -6148,6 +6202,15 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
     fun toggleSkill(name: String, enabled: Boolean) =
         skillsCoordinator.toggleSkill(name, enabled)
 
+    fun installBuiltinSkill(template: com.codeair.mhe.runtime.BuiltinSkillTemplate, folder: String) =
+        skillsCoordinator.installBuiltinSkill(template, folder)
+
+    fun setSkillFolder(name: String, folder: String) =
+        skillsCoordinator.setSkillFolder(name, folder)
+
+    /** §7.9: real capabilities of a skill, read from its SKILL.md. */
+    fun skillCapabilities(name: String): List<String> = skillManager.skillCapabilities(name)
+
     // Milestone 1: restored — these were accidentally dropped by the
     // Security/MCP/Skills extraction (commit b4cd244); bodies verbatim
     // from the pre-extraction file.
@@ -6350,8 +6413,24 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
     fun attachVisualInspectionToAgent(url: String, note: String = "") =
         visualCoordinator.attachVisualInspectionToAgent(url, note)
     // ---- Milestone 1: Git Studio moved to GitCoordinator. ----
-    fun refreshGitStudio(targetDirectory: File? = null) =
+    fun refreshGitStudio(targetDirectory: File? = null) {
         gitCoordinator.refreshGitStudio(targetDirectory)
+        // §6.12: the Studio checkpoints list is the real workspace
+        // checkpoint list, refreshed with the Studio.
+        _state.update { it.copy(gitCheckpoints = projectsCoordinator.listWorkspaceCheckpoints()) }
+    }
+
+    /** Restores a Studio checkpoint (§6.12), then refreshes the Studio so the restore is visible. */
+    fun restoreGitCheckpoint(checkpointId: String) {
+        val restored = projectsCoordinator.rollbackWorkspaceCheckpoint(checkpointId)
+        _state.update {
+            it.copy(toastMessage = if (restored) "Restored checkpoint" else "Could not restore checkpoint")
+        }
+        if (restored) {
+            refreshProjectFiles()
+            refreshGitStudio()
+        }
+    }
 
     fun clearGitStudioState() =
         gitCoordinator.clearGitStudioState()
@@ -6380,8 +6459,18 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
     fun gitCreateBranch(name: String, targetDirectory: File? = null) =
         gitCoordinator.gitCreateBranch(name, targetDirectory)
 
-    fun gitCheckoutBranch(name: String, targetDirectory: File? = null) =
+    /**
+     * §6.15: switching branches saves a checkpoint on the current branch
+     * first, so the pre-switch state is always restorable from the
+     * Checkpoints list. The checkpoint is created only for the active
+     * project's own switch (no targetDirectory override).
+     */
+    fun gitCheckoutBranch(name: String, targetDirectory: File? = null) {
+        if (targetDirectory == null) {
+            projectsCoordinator.createWorkspaceCheckpoint("Before switching to $name")
+        }
         gitCoordinator.gitCheckoutBranch(name, targetDirectory)
+    }
 
     fun gitDeleteBranch(name: String, targetDirectory: File? = null) =
         gitCoordinator.gitDeleteBranch(name, targetDirectory)
@@ -6640,7 +6729,7 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
         private const val MAX_VISIBLE_WORKSPACE_ENTRIES = 2_000
         private const val MAX_PROCESS_OUTPUT_BYTES = 512 * 1024
         private const val MAX_ATTACHMENT_BYTES = 25L * 1024L * 1024L
-        private const val MAX_EDITABLE_FILE_CHARS = 512_000
+        private const val MAX_EDITABLE_FILE_CHARS = 1_000_000
         private const val MAX_IMPORTED_PROJECT_BYTES = 8L * 1024L * 1024L * 1024L
         private const val MAX_IMPORTED_ZIP_ENTRIES = 100_000
         private const val LEGACY_GITHUB_TOKEN_KEY = "GITHUB_APP"

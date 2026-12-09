@@ -87,6 +87,25 @@ data class GitHubPullRequestDetail(
     val merged: Boolean = false,
     val mergeable: Boolean? = null,
     val mergeableState: String = "unknown",
+    /** Diff stats from the PR payload; 0 when GitHub did not report them. */
+    val additions: Int = 0,
+    val deletions: Int = 0,
+)
+
+/**
+ * Live per-PR stats for the Studio PR cards (§6.13): diff stats from the
+ * PR payload and the combined commit-status rollup for the head SHA.
+ * Null fields mean that call failed — the card shows no stats rather than
+ * invented ones.
+ */
+data class GitHubPrStats(
+    val number: Int,
+    val additions: Int? = null,
+    val deletions: Int? = null,
+    /** "success" / "failure" / "error" / "pending" from the Status API, or null. */
+    val checksState: String? = null,
+    val checksTotal: Int? = null,
+    val merged: Boolean = false,
 )
 
 data class GitHubLabel(

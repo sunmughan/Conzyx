@@ -46,6 +46,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -90,19 +91,56 @@ import com.codeair.mhe.git.workflow.WorkflowExecutionState
 import com.codeair.mhe.git.workflow.WorkflowStage
 import com.codeair.mhe.git.workflow.WorkflowStepStatus
 import com.codeair.mhe.network.GitHubIssue
+import com.codeair.mhe.network.GitHubPrStats
 import com.codeair.mhe.network.GitHubPullRequest
 import com.codeair.mhe.network.GitHubRelease
+import com.codeair.mhe.network.GitHubRepository
 import com.codeair.mhe.network.GitHubWorkflowRun
 import com.codeair.mhe.network.PullRequestMergeMethod
+import com.codeair.mhe.ui.GitHubAuthStatus
+import com.codeair.mhe.ui.coordinators.github.RepoImportPreview
+import com.codeair.mhe.ui.relativeTimeFromGithubIso
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
+import com.codeair.mhe.workspace.WorkspaceCheckpoint
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
+/** Top-level Studio tabs (§6.2): exactly the HTML's four. The old
+ * staging/branches/history tabs live under Repos, where they belong. */
 private enum class GitStudioTab(val title: String, val icon: ImageVector) {
-    STAGING("Staging & Changes", Icons.Default.Code),
-    BRANCHES("Branches & Remotes", Icons.Default.CallMerge),
-    COMMITS("Commit History", Icons.Default.History),
-    GITHUB("GitHub Hub", Icons.Default.Share),
-    AUTONOMOUS("Autonomous Issue-to-PR", Icons.Default.AutoAwesome)
+    REPOS("Repos", Icons.Default.Code),
+    WORKFLOWS("Workflows", Icons.Default.PlayArrow),
+    PULL_REQUESTS("Pull requests", Icons.Default.CallMerge),
+    ISSUES("Issues", Icons.Default.Error)
+}
+
+/** Sub-tabs of the Repos top tab: the repo list plus the local git work. */
+private enum class ReposSubTab(val title: String) {
+    REPOSITORIES("Repositories"),
+    STAGING("Staging"),
+    BRANCHES("Branches"),
+    CHECKPOINTS("Checkpoints"),
+    COMMITS("Commits"),
+    RELEASES("Releases")
+}
+
+/** Sub-tabs of the Issues top tab. */
+private enum class IssuesSubTab(val title: String) {
+    ISSUES("Issues"),
+    AUTONOMOUS("Autonomous")
+}
+
+/** "48 MB, 1,248 files" style size for the import preview (§6.6). */
+private fun formatImportSize(bytes: Long): String = when {
+    bytes < 1_024 -> "$bytes B"
+    bytes < 1_048_576 -> "%.1f KB".format(bytes / 1_024.0)
+    bytes < 1_073_741_824 -> "%.1f MB".format(bytes / 1_048_576.0)
+    else -> "%.2f GB".format(bytes / 1_073_741_824.0)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -141,16 +179,54 @@ fun GitHubStudioScreen(
     onResetToCommit: (hash: String, mode: GitResetMode) -> Unit,
     onCreateIssue: (title: String, body: String) -> Unit,
     onMergePullRequest: (prNumber: Int, method: PullRequestMergeMethod) -> Unit,
-    onStartAutonomousWorkflow: (issue: GitHubIssue) -> Unit
+    onStartAutonomousWorkflow: (issue: GitHubIssue) -> Unit,
+    // §6.1/§6.5: the real connected account and its real repo list.
+    githubLogin: String? = null,
+    githubAuthStatus: GitHubAuthStatus = GitHubAuthStatus.DISCONNECTED,
+    repositories: List<GitHubRepository> = emptyList(),
+    repositoriesLoading: Boolean = false,
+    repositoriesMessage: String? = null,
+    onRefreshRepositories: () -> Unit = {},
+    // §6.4/§6.6: direct GitHub import.
+    onImportGitHubRepo: (GitHubRepository, String, Boolean) -> Unit = { _, _, _ -> },
+    onFetchRepoBranches: suspend (String) -> List<String> = { emptyList() },
+    onFetchRepoPreview: suspend (String, String) -> RepoImportPreview? = { _, _ -> null },
+    // §6.12: the real checkpoint list (not the commit log).
+    checkpoints: List<WorkspaceCheckpoint> = emptyList(),
+    onRestoreCheckpoint: (String) -> Unit = {},
+    onCreateCheckpoint: (String) -> Unit = {},
+    // §6.13: live diff/checks stats per PR number.
+    prStats: Map<Int, GitHubPrStats> = emptyMap(),
+    onOpenUrl: (String) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var viewingDiff by rememberSaveable { mutableStateOf(false) }
+    var showImport by rememberSaveable { mutableStateOf(false) }
+    var importRepo by remember { mutableStateOf<GitHubRepository?>(null) }
 
     if (viewingDiff) {
         val fileDiffs = remember(rawDiffOutput) { GitDiffParser.parse(rawDiffOutput) }
         GitDiffViewer(
             fileDiffs = fileDiffs,
             onClose = { viewingDiff = false }
+        )
+        return
+    }
+
+    if (showImport) {
+        DirectGitHubImportScreen(
+            repositories = repositories,
+            repositoriesLoading = repositoriesLoading,
+            repositoriesMessage = repositoriesMessage,
+            initialRepo = importRepo,
+            onRefreshRepositories = onRefreshRepositories,
+            onFetchBranches = onFetchRepoBranches,
+            onFetchPreview = onFetchRepoPreview,
+            onImport = { repo, branch, linkPushes ->
+                showImport = false
+                onImportGitHubRepo(repo, branch, linkPushes)
+            },
+            onBack = { showImport = false },
         )
         return
     }
@@ -181,14 +257,20 @@ fun GitHubStudioScreen(
                                 }
                             }
                         }
+                        // §6.1: the real account, the real repo count, the
+                        // real live state — never a hardcoded "sunmughan / 12".
                         Text(
                             text = when {
-                                !statusInfo.isGitRepo -> "Not a git repository"
-                                connectedRepo == null -> "No GitHub repo linked"
-                                else -> connectedRepo
+                                githubLogin.isNullOrBlank() -> "Not connected to GitHub"
+                                repositoriesLoading -> "Connected as $githubLogin — Loading repositories…"
+                                githubAuthStatus == GitHubAuthStatus.CONNECTED ->
+                                    "Connected as $githubLogin — ${repositories.size} repos accessible — Live"
+                                else -> "Connected as $githubLogin — ${repositories.size} repos accessible"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -229,6 +311,14 @@ fun GitHubStudioScreen(
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { showImport = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Import a repo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             } else {
             PrimaryScrollableTabRow(
@@ -246,8 +336,19 @@ fun GitHubStudioScreen(
             }
 
             when (GitStudioTab.entries[selectedTab]) {
-                GitStudioTab.STAGING -> StagingTab(
+                GitStudioTab.REPOS -> ReposTopTab(
+                    repo = connectedRepo,
+                    repositories = repositories,
+                    repositoriesLoading = repositoriesLoading,
+                    repositoriesMessage = repositoriesMessage,
+                    onRefreshRepositories = onRefreshRepositories,
+                    onImportRepo = { repo -> importRepo = repo; showImport = true },
+                    onShowImport = { importRepo = null; showImport = true },
                     statusInfo = statusInfo,
+                    branches = branches,
+                    commits = commits,
+                    checkpoints = checkpoints,
+                    releases = releases,
                     onStageFile = onStageFile,
                     onStageAll = onStageAll,
                     onUnstageFile = onUnstageFile,
@@ -255,11 +356,7 @@ fun GitHubStudioScreen(
                     onDiscardFile = onDiscardFile,
                     onDiscardAll = onDiscardAll,
                     onCommit = onCommit,
-                    onViewDiff = { viewingDiff = true }
-                )
-                GitStudioTab.BRANCHES -> BranchesTab(
-                    branches = branches,
-                    currentBranch = statusInfo.currentBranch,
+                    onViewDiff = { viewingDiff = true },
                     onCreateBranch = onCreateBranch,
                     onCheckoutBranch = onCheckoutBranch,
                     onDeleteBranch = onDeleteBranch,
@@ -267,28 +364,183 @@ fun GitHubStudioScreen(
                     onRebaseBranch = onRebaseBranch,
                     onPush = onPush,
                     allowGitPush = allowGitPush,
-                    onPull = onPull
+                    onPull = onPull,
+                    onResetToCommit = onResetToCommit,
+                    onRestoreCheckpoint = onRestoreCheckpoint,
+                    onCreateCheckpoint = onCreateCheckpoint,
                 )
-                GitStudioTab.COMMITS -> CommitsTab(
-                    commits = commits,
-                    onResetToCommit = onResetToCommit
-                )
-                GitStudioTab.GITHUB -> GitHubHubTab(
-                    repo = connectedRepo,
-                    issues = issues,
-                    pullRequests = pullRequests,
-                    workflowRuns = workflowRuns,
-                    releases = releases,
-                    onCreateIssue = onCreateIssue,
-                    onMergePullRequest = onMergePullRequest
-                )
-                GitStudioTab.AUTONOMOUS -> AutonomousWorkflowTab(
-                    issues = issues,
-                    workflowState = workflowState,
-                    onStartWorkflow = onStartAutonomousWorkflow
-                )
+                GitStudioTab.WORKFLOWS -> ActionsSection(workflowRuns)
+                GitStudioTab.PULL_REQUESTS -> {
+                    if (connectedRepo == null) {
+                        NoLinkedRepo(onImport = { showImport = true })
+                    } else {
+                        PullRequestsSection(
+                            pullRequests,
+                            prStats,
+                            onMergePullRequest,
+                            onOpenUrl,
+                        )
+                    }
+                }
+                GitStudioTab.ISSUES -> {
+                    if (connectedRepo == null) {
+                        NoLinkedRepo(onImport = { showImport = true })
+                    } else {
+                        IssuesTopTab(
+                            issues = issues,
+                            workflowState = workflowState,
+                            onCreateIssue = onCreateIssue,
+                            onStartWorkflow = onStartAutonomousWorkflow,
+                        )
+                    }
+                }
                 }
             }
+        }
+    }
+}
+
+/** Empty Hub state shared by the PRs and Issues top tabs: no linked repo, no data to show. */
+@Composable
+private fun NoLinkedRepo(onImport: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("No GitHub repo linked", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "This project has no remote origin on github.com, so issues, PRs, Actions and releases stay empty here.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(16.dp))
+        DirectGitHubImportCard(onImport = onImport)
+    }
+}
+
+/** Repos top tab (§6.2): the repo list plus the local git work underneath it. */
+@Composable
+private fun ReposTopTab(
+    repo: String?,
+    repositories: List<GitHubRepository>,
+    repositoriesLoading: Boolean,
+    repositoriesMessage: String?,
+    onRefreshRepositories: () -> Unit,
+    onImportRepo: (GitHubRepository) -> Unit,
+    onShowImport: () -> Unit,
+    statusInfo: GitStatusInfo,
+    branches: List<GitBranchInfo>,
+    commits: List<GitCommitInfo>,
+    checkpoints: List<WorkspaceCheckpoint>,
+    releases: List<GitHubRelease>,
+    onStageFile: (String) -> Unit,
+    onStageAll: () -> Unit,
+    onUnstageFile: (String) -> Unit,
+    onUnstageAll: () -> Unit,
+    onDiscardFile: (String) -> Unit,
+    onDiscardAll: () -> Unit,
+    onCommit: (String, Boolean, Boolean) -> Unit,
+    onViewDiff: () -> Unit,
+    onCreateBranch: (String) -> Unit,
+    onCheckoutBranch: (String) -> Unit,
+    onDeleteBranch: (String) -> Unit,
+    onMergeBranch: (String) -> Unit,
+    onRebaseBranch: (String) -> Unit,
+    onPush: () -> Unit,
+    allowGitPush: Boolean,
+    onPull: () -> Unit,
+    onResetToCommit: (String, GitResetMode) -> Unit,
+    onRestoreCheckpoint: (String) -> Unit,
+    onCreateCheckpoint: (String) -> Unit,
+) {
+    var subTab by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        PrimaryScrollableTabRow(selectedTabIndex = subTab, edgePadding = 12.dp) {
+            ReposSubTab.entries.forEachIndexed { idx, tab ->
+                Tab(
+                    selected = subTab == idx,
+                    onClick = { subTab = idx },
+                    text = { Text(tab.title, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+        }
+        when (ReposSubTab.entries[subTab]) {
+            ReposSubTab.REPOSITORIES -> ReposSection(
+                repo = repo,
+                repositories = repositories,
+                repositoriesLoading = repositoriesLoading,
+                repositoriesMessage = repositoriesMessage,
+                onRefreshRepositories = onRefreshRepositories,
+                onImportRepo = onImportRepo,
+                onShowImport = onShowImport,
+            )
+            ReposSubTab.STAGING -> StagingTab(
+                statusInfo = statusInfo,
+                onStageFile = onStageFile,
+                onStageAll = onStageAll,
+                onUnstageFile = onUnstageFile,
+                onUnstageAll = onUnstageAll,
+                onDiscardFile = onDiscardFile,
+                onDiscardAll = onDiscardAll,
+                onCommit = onCommit,
+                onViewDiff = onViewDiff
+            )
+            ReposSubTab.BRANCHES -> BranchesTab(
+                branches = branches,
+                currentBranch = statusInfo.currentBranch,
+                onCreateBranch = onCreateBranch,
+                onCheckoutBranch = onCheckoutBranch,
+                onDeleteBranch = onDeleteBranch,
+                onMergeBranch = onMergeBranch,
+                onRebaseBranch = onRebaseBranch,
+                onPush = onPush,
+                allowGitPush = allowGitPush,
+                onPull = onPull
+            )
+            ReposSubTab.CHECKPOINTS -> CheckpointsTab(
+                checkpoints = checkpoints,
+                onRestoreCheckpoint = onRestoreCheckpoint,
+                onCreateCheckpoint = onCreateCheckpoint,
+            )
+            ReposSubTab.COMMITS -> CommitsTab(
+                commits = commits,
+                onResetToCommit = onResetToCommit
+            )
+            ReposSubTab.RELEASES -> ReleasesSection(releases)
+        }
+    }
+}
+
+/** Issues top tab (§6.2): the issue list plus the autonomous issue-to-PR engine. */
+@Composable
+private fun IssuesTopTab(
+    issues: List<GitHubIssue>,
+    workflowState: WorkflowExecutionState,
+    onCreateIssue: (String, String) -> Unit,
+    onStartWorkflow: (GitHubIssue) -> Unit,
+) {
+    var subTab by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        PrimaryScrollableTabRow(selectedTabIndex = subTab, edgePadding = 12.dp) {
+            IssuesSubTab.entries.forEachIndexed { idx, tab ->
+                Tab(
+                    selected = subTab == idx,
+                    onClick = { subTab = idx },
+                    text = { Text(tab.title, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+        }
+        when (IssuesSubTab.entries[subTab]) {
+            IssuesSubTab.ISSUES -> IssuesSection(issues, onCreateIssue)
+            IssuesSubTab.AUTONOMOUS -> AutonomousWorkflowTab(
+                issues = issues,
+                workflowState = workflowState,
+                onStartWorkflow = onStartWorkflow
+            )
         }
     }
 }
@@ -588,6 +840,13 @@ private fun BranchesTab(
             Text("Branch picker (${filteredBranches.size} of ${branches.size})", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
         }
 
+        item {
+            Text(
+                "Switching saves a checkpoint on the current branch first.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         if (filteredBranches.isEmpty()) {
             item {
                 Text(
@@ -724,22 +983,6 @@ private fun CommitsTab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Checkpoints (${commits.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                    Text(
-                        "No separate checkpoint list is passed to this screen, so each commit below is the restore point. Use Reset Here on a commit to restore it.",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        item {
             Text("Commit Log (${commits.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
         }
 
@@ -797,89 +1040,52 @@ private fun CommitsTab(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GitHubHubTab(
-    repo: String?,
-    issues: List<GitHubIssue>,
-    pullRequests: List<GitHubPullRequest>,
-    workflowRuns: List<GitHubWorkflowRun>,
-    releases: List<GitHubRelease>,
-    onCreateIssue: (String, String) -> Unit,
-    onMergePullRequest: (Int, PullRequestMergeMethod) -> Unit
-) {
-    var subTab by rememberSaveable { mutableIntStateOf(0) }
-    val subTabs = listOf(
-        "Repos (1)", "PRs (${pullRequests.size})", "Issues (${issues.size})",
-        "Workflows (${workflowRuns.size})", "Releases (${releases.size})"
-    )
-
-    // No linked repo means no other project's data here: empty on purpose.
-    if (repo == null) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text("No GitHub repo linked", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "This project has no remote origin on github.com, so issues, PRs, Actions and releases stay empty here.",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(16.dp))
-            DirectGitHubImportCard()
-        }
-        return
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        PrimaryScrollableTabRow(selectedTabIndex = subTab) {
-            subTabs.forEachIndexed { idx, title ->
-                Tab(
-                    selected = subTab == idx,
-                    onClick = { subTab = idx },
-                    text = { Text(title, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                )
-            }
-        }
-
-        when (subTab) {
-            0 -> ReposSection(repo = repo)
-            1 -> PullRequestsSection(pullRequests, onMergePullRequest)
-            2 -> IssuesSection(issues, onCreateIssue)
-            3 -> ActionsSection(workflowRuns)
-            4 -> ReleasesSection(releases)
-        }
-    }
-}
-
-@Composable
-private fun DirectGitHubImportCard() {
+private fun DirectGitHubImportCard(onImport: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Direct GitHub import", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
             Text(
-                "Clone a GitHub repo from Projects → Import (ZIP, Git repo, or GitHub). No import action is wired into this screen, so import starts there.",
+                "Import any GitHub repo straight into a Conzyx project. No zip files, no manual clone steps.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Button(
+                onClick = onImport,
+                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Import a repo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
 
+/**
+ * §6.5: every repo the connected account can access, from the real GitHub
+ * API list — name, Private/Public, language, updated time, branch. The
+ * connected repo is badged; tapping any repo opens the import screen for
+ * it. An empty list shows the real load state, never a fake count.
+ */
 @Composable
-private fun ReposSection(repo: String) {
+private fun ReposSection(
+    repo: String?,
+    repositories: List<GitHubRepository>,
+    repositoriesLoading: Boolean,
+    repositoriesMessage: String?,
+    onRefreshRepositories: () -> Unit,
+    onImportRepo: (GitHubRepository) -> Unit,
+    onShowImport: () -> Unit,
+) {
     var repoQuery by rememberSaveable { mutableStateOf("") }
-    // Only the connected repo is passed to this screen; there is no repo
-    // list to load, so the search filters this one repo and never invents more.
-    val shown = repoQuery.isBlank() || repo.contains(repoQuery, ignoreCase = true)
+    val filtered = remember(repoQuery, repositories) {
+        val q = repoQuery.trim()
+        if (q.isBlank()) repositories
+        else repositories.filter { it.fullName.contains(q, ignoreCase = true) }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -898,23 +1104,62 @@ private fun ReposSection(repo: String) {
             )
         }
 
-        if (shown) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (repositoriesLoading) "Loading repositories…"
+                    else "${repositories.size} repos accessible",
+                    fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRefreshRepositories, enabled = !repositoriesLoading) {
+                    Text("Refresh", fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+
+        if (repositoriesLoading) {
             item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Loading repositories…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else if (repositories.isEmpty()) {
+            item {
+                Text(
+                    repositoriesMessage ?: "No repositories loaded. Connect GitHub to list the repos your account can access.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else if (filtered.isEmpty()) {
+            item {
+                Text("No repos match \"$repoQuery\".", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        } else {
+            items(filtered, key = { it.fullName }) { repository ->
+                val isConnected = repo != null && repository.fullName.equals(repo, ignoreCase = true)
                 Card(
                     modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
                     shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    onClick = { onImportRepo(repository) },
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(repo, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            Text(repository.fullName, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
                                 color = PocketOrange.copy(alpha = 0.15f),
                                 modifier = Modifier.border(1.dp, PocketOrange.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
                             ) {
                                 Text(
-                                    "Connected",
+                                    if (isConnected) "Connected" else if (repository.private) "Private" else "Public",
                                     color = PocketOrange,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -923,17 +1168,385 @@ private fun ReposSection(repo: String) {
                                 )
                             }
                         }
-                        Text("1 repo accessible from this screen.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(
+                            listOfNotNull(
+                                repository.language.takeIf { it.isNotBlank() },
+                                "updated ${relativeTimeFromGithubIso(repository.updatedAt)}",
+                                repository.defaultBranch,
+                            ).joinToString(" · "),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+                        )
+                        if (repository.description.isNotBlank()) {
+                            Text(repository.description, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                        }
                     }
                 }
             }
-        } else {
-            item {
-                Text("No repos match \"$repoQuery\".", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+
+        item { DirectGitHubImportCard(onImport = onShowImport) }
+    }
+}
+
+/**
+ * §6.12: the real checkpoint list — newest first, numbered by recency
+ * (Checkpoint N is the Nth saved checkpoint), with a working Restore per
+ * row. This is the workspace checkpoint list, not the commit log.
+ */
+@Composable
+private fun CheckpointsTab(
+    checkpoints: List<WorkspaceCheckpoint>,
+    onRestoreCheckpoint: (String) -> Unit,
+    onCreateCheckpoint: (String) -> Unit,
+) {
+    var restoringId by remember { mutableStateOf<String?>(null) }
+    val total = checkpoints.size
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Checkpoints ($total)", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                    Text(
+                        "A checkpoint saves the full project state. Restore brings every file back to that point.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { onCreateCheckpoint("Manual checkpoint") },
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("New checkpoint", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
 
-        item { DirectGitHubImportCard() }
+        if (checkpoints.isEmpty()) {
+            item {
+                Text("No checkpoints saved yet for this project.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        items(checkpoints, key = { it.id }) { checkpoint ->
+            val index = checkpoints.indexOf(checkpoint)
+            val number = total - index
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Checkpoint $number", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                        Text(checkpoint.formattedDate, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                    Text(checkpoint.label, fontSize = 12.sp, maxLines = 2)
+                    Text("${checkpoint.fileCount} files", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            onClick = { restoringId = checkpoint.id },
+                            enabled = restoringId == null,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        ) {
+                            Text("Restore", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val target = restoringId?.let { id -> checkpoints.firstOrNull { it.id == id } }
+    if (target != null) {
+        val number = total - checkpoints.indexOf(target)
+        AlertDialog(
+            onDismissRequest = { restoringId = null },
+            title = { Text("Restore Checkpoint $number?") },
+            text = { Text("Every file in this project goes back to \"${target.label}\". Changes since then are lost unless they are committed.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        restoringId = null
+                        onRestoreCheckpoint(target.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                ) { Text("Restore", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            },
+            dismissButton = {
+                TextButton(onClick = { restoringId = null }) { Text("Cancel", maxLines = 1) }
+            },
+        )
+    }
+}
+
+/**
+ * §6.6: direct GitHub import. Repository picker (owner/repo from the real
+ * accessible list), branch picker (real branches from GitHub), "Link future
+ * pushes" toggle (keeps the origin remote so commits push to this repo;
+ * off removes it right after the clone), real import size + file count,
+ * "Ready" state, and the "Private repos stay private" note. Nothing here
+ * is estimated: without a preview the button stays disabled.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DirectGitHubImportScreen(
+    repositories: List<GitHubRepository>,
+    repositoriesLoading: Boolean,
+    repositoriesMessage: String?,
+    initialRepo: GitHubRepository?,
+    onRefreshRepositories: () -> Unit,
+    onFetchBranches: suspend (String) -> List<String>,
+    onFetchPreview: suspend (String, String) -> RepoImportPreview?,
+    onImport: (GitHubRepository, String, Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    var repoQuery by rememberSaveable { mutableStateOf("") }
+    var selectedRepo by remember { mutableStateOf<GitHubRepository?>(initialRepo) }
+    var branches by remember { mutableStateOf<List<String>>(emptyList()) }
+    var branchesLoading by remember { mutableStateOf(false) }
+    var selectedBranch by remember { mutableStateOf("") }
+    var branchMenuOpen by remember { mutableStateOf(false) }
+    var linkPushes by rememberSaveable { mutableStateOf(true) }
+    var preview by remember { mutableStateOf<RepoImportPreview?>(null) }
+    var previewLoading by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    val filteredRepos = remember(repoQuery, repositories) {
+        val q = repoQuery.trim()
+        if (q.isBlank()) repositories
+        else repositories.filter { it.fullName.contains(q, ignoreCase = true) }
+    }
+
+    // Branches load when the repo changes; the preview loads when the
+    // repo or branch changes. Either failure leaves the previous preview
+    // cleared and the error shown — never a stale or invented preview.
+    LaunchedEffect(selectedRepo) {
+        val repo = selectedRepo ?: return@LaunchedEffect
+        branches = emptyList()
+        selectedBranch = ""
+        preview = null
+        previewError = null
+        branchesLoading = true
+        branches = onFetchBranches(repo.fullName)
+        branchesLoading = false
+        selectedBranch = branches.firstOrNull { it == repo.defaultBranch } ?: branches.firstOrNull().orEmpty()
+    }
+    LaunchedEffect(selectedRepo, selectedBranch) {
+        val repo = selectedRepo ?: return@LaunchedEffect
+        if (selectedBranch.isBlank()) return@LaunchedEffect
+        preview = null
+        previewError = null
+        previewLoading = true
+        preview = runCatching { onFetchPreview(repo.fullName, selectedBranch) }.getOrNull()
+        if (preview == null) previewError = "Could not load the import preview for ${repo.fullName}@$selectedBranch. Check the connection and try again."
+        previewLoading = false
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Import repo", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Text(
+                    "Import any GitHub repo straight into a Conzyx project. No zip files, no manual clone steps.",
+                    fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            item {
+                Text("Repository", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+            }
+            item {
+                OutlinedTextField(
+                    value = repoQuery,
+                    onValueChange = { repoQuery = it },
+                    label = { Text("Search repos", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+            }
+            if (repositoriesLoading) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Loading repositories…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else if (repositories.isEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            repositoriesMessage ?: "No repositories loaded. Connect GitHub to list the repos your account can access.",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(onClick = onRefreshRepositories, modifier = Modifier.fillMaxWidth()) {
+                            Text("Refresh repositories", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            } else {
+                items(filteredRepos, key = { it.fullName }) { repository ->
+                    val selected = selectedRepo?.fullName == repository.fullName
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        onClick = { selectedRepo = repository },
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(repository.fullName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                                Text(
+                                    "${if (repository.private) "Private" else "Public"} · ${repository.defaultBranch}" +
+                                        (repository.language.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+                                )
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            val repo = selectedRepo
+            if (repo != null) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Branch", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        if (branchesLoading) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Loading branches…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else if (branches.isEmpty()) {
+                            Text("No branches loaded for ${repo.fullName}.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Box {
+                                OutlinedButton(
+                                    onClick = { branchMenuOpen = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(selectedBranch.ifBlank { "Select a branch" }, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                }
+                                DropdownMenu(expanded = branchMenuOpen, onDismissRequest = { branchMenuOpen = false }) {
+                                    branches.forEach { branch ->
+                                        DropdownMenuItem(
+                                            text = { Text(branch, fontSize = 12.sp) },
+                                            onClick = {
+                                                selectedBranch = branch
+                                                branchMenuOpen = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = linkPushes, onCheckedChange = { linkPushes = it })
+                        Column {
+                            Text("Link future pushes", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(
+                                if (linkPushes) "Commits from Conzyx go to this repo."
+                                else "The origin remote is removed after import, so nothing pushes to GitHub.",
+                                fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            when {
+                                previewLoading -> {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Loading import preview…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                previewError != null -> Text(previewError!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                preview != null -> {
+                                    val p = preview!!
+                                    Text(
+                                        "Import size ${formatImportSize(p.sizeBytes)}, ${"%,d".format(p.fileCount)} files" +
+                                            if (p.truncated) " (at least — GitHub truncated the tree)" else "",
+                                        fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2
+                                    )
+                                    if (p.language.isNotBlank()) {
+                                        Text("Language: ${p.language}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("Ready", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PocketGreen)
+                                }
+                                else -> Text("Select a branch to preview the import.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Button(
+                        onClick = { onImport(repo, selectedBranch, linkPushes) },
+                        enabled = preview != null && selectedBranch.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Import from GitHub", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                item {
+                    Text(
+                        "Uses your connected GitHub account. Private repos stay private.",
+                        fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1044,9 +1657,17 @@ private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, Str
 }
 
 @Composable
+/**
+ * §6.13: PR cards with real diff stats (+N/−N), real checks status and an
+ * "Open PR" button. Stats come from the PR detail + combined-status calls
+ * in the refresh; a PR whose calls failed shows no stats row at all.
+ */
+@Composable
 private fun PullRequestsSection(
     prs: List<GitHubPullRequest>,
-    onMergePullRequest: (Int, PullRequestMergeMethod) -> Unit
+    prStats: Map<Int, GitHubPrStats>,
+    onMergePullRequest: (Int, PullRequestMergeMethod) -> Unit,
+    onOpenUrl: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1060,6 +1681,7 @@ private fun PullRequestsSection(
         }
 
         items(prs, key = { it.number }) { pr ->
+            val stats = prStats[pr.number]
             Card(
                 modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
                 shape = RoundedCornerShape(10.dp),
@@ -1072,26 +1694,61 @@ private fun PullRequestsSection(
                             shape = RoundedCornerShape(4.dp),
                             color = if (pr.state == "open") PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant
                         ) {
-                            Text(pr.state.uppercase(), color = if (pr.state == "open") Color.Black else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                            Text(
+                                if (stats?.merged == true) "MERGED" else pr.state.uppercase(),
+                                color = if (pr.state == "open") Color.Black else Color.White,
+                                fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
                         }
                     }
-                    // No diff stats are loaded for PRs (GitHubPullRequest
-                    // carries none), so none are shown rather than invented.
                     Text("${pr.headBranch} → ${pr.baseBranch}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
                     Text("by ${pr.user}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     if (pr.body.isNotBlank()) {
                         Text(pr.body, fontSize = 11.5.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (stats != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (stats.additions != null && stats.deletions != null) {
+                                Text(
+                                    "+${stats.additions}, −${stats.deletions}",
+                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace, maxLines = 1,
+                                )
+                            }
+                            val checksText = when {
+                                stats.merged -> "Merged"
+                                stats.checksState == "success" -> "Checks pass"
+                                stats.checksState == "pending" -> "${stats.checksTotal ?: 0} checks running"
+                                stats.checksState == "failure" || stats.checksState == "error" -> "Checks failing"
+                                stats.checksState != null -> "Checks ${stats.checksState}"
+                                else -> null
+                            }
+                            if (checksText != null) {
+                                Text(checksText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                    }
 
-                    if (pr.state == "open") {
-                        Button(
-                            onClick = { onMergePullRequest(pr.number, PullRequestMergeMethod.SQUASH) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black)
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Squash & Merge", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (pr.htmlUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { onOpenUrl(pr.htmlUrl) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Open PR", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (pr.state == "open") {
+                            Button(
+                                onClick = { onMergePullRequest(pr.number, PullRequestMergeMethod.SQUASH) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black)
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Squash & Merge", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }

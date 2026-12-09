@@ -54,6 +54,7 @@ class McpToolRegistry(
 ) {
     private val sessions = mutableMapOf<String, McpServerSession>()
     private val discoveryCache = mutableMapOf<String, McpDiscoveredTools>()
+    private val startedAtMillis = mutableMapOf<String, Long>()
     private val lock = Any()
 
     /**
@@ -241,6 +242,11 @@ class McpToolRegistry(
         sessions[serverId]?.state
     }
 
+    /** §8.10: when the server's current session started, or null when stopped. */
+    fun serverStartedAtMillis(serverId: String): Long? = synchronized(lock) {
+        startedAtMillis[serverId]
+    }
+
     /**
      * Explicitly starts a server: stdio via the session's ensureRunning,
      * remote via a ping round-trip. Returns the real session state and the
@@ -252,8 +258,10 @@ class McpToolRegistry(
             val config = server.remoteConfig()
                 ?: return McpServerStartResult(McpSessionState.FAILED, "Remote MCP server '$serverId' has no URL configured")
             return try {
-                if (remoteClientFactory(server, config).ping()) McpServerStartResult(McpSessionState.RUNNING)
-                else McpServerStartResult(McpSessionState.FAILED, "Remote MCP server '$serverId' did not answer ping")
+                if (remoteClientFactory(server, config).ping()) {
+                    synchronized(lock) { startedAtMillis[serverId] = System.currentTimeMillis() }
+                    McpServerStartResult(McpSessionState.RUNNING)
+                } else McpServerStartResult(McpSessionState.FAILED, "Remote MCP server '$serverId' did not answer ping")
             } catch (t: Exception) {
                 McpServerStartResult(McpSessionState.FAILED, t.message ?: "Remote MCP server '$serverId' could not be started")
             }
@@ -266,6 +274,7 @@ class McpToolRegistry(
             return McpServerStartResult(McpSessionState.FAILED, t.message ?: "MCP server '$serverId' could not be started")
         }
         if (started && !wasRunning) auditServerSpawn(server, projectId)
+        if (started) synchronized(lock) { startedAtMillis[serverId] = System.currentTimeMillis() }
         return if (started) McpServerStartResult(McpSessionState.RUNNING)
         else McpServerStartResult(
             session.state,
@@ -283,6 +292,7 @@ class McpToolRegistry(
         synchronized(lock) {
             sessions.remove(serverId)?.let { runCatching { it.stop() } }
             discoveryCache.remove(serverId)
+            startedAtMillis.remove(serverId)
         }
     }
 
@@ -292,6 +302,7 @@ class McpToolRegistry(
             sessions.values.forEach { runCatching { it.stop() } }
             sessions.clear()
             discoveryCache.clear()
+            startedAtMillis.clear()
         }
     }
 }

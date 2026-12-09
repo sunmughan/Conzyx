@@ -31,7 +31,36 @@ class SkillsCoordinator(
     private val preferences: AppPreferences,
 ) {
     fun refreshSkills() {
-        host.updateState { it.copy(skills = skillManager.installed()) }
+        host.updateState { it.copy(skills = skillManager.installed(), skillFolders = skillManager.skillFolders()) }
+    }
+
+    /** §7.3–§7.8: installs one built-in template as a real skill, in [folder]. */
+    fun installBuiltinSkill(template: com.codeair.mhe.runtime.BuiltinSkillTemplate, folder: String) {
+        host.scope.launch(Dispatchers.IO) {
+            val ok = skillManager.installBuiltinTemplate(template, folder)
+            host.updateState {
+                it.copy(
+                    skills = skillManager.installed(),
+                    skillFolders = skillManager.skillFolders(),
+                    skillsMessage = if (ok) "Installed ${template.name} in $folder."
+                    else if (skillManager.installed().any { skill -> skill.name == template.name }) "${template.name} is already installed."
+                    else "$folder is full (20 skills max). Pick another folder.",
+                )
+            }
+        }
+    }
+
+    /** §7.10: moves a skill to another folder (cap enforced by the manager). */
+    fun setSkillFolder(name: String, folder: String) {
+        host.scope.launch(Dispatchers.IO) {
+            val ok = skillManager.setFolder(name, folder)
+            host.updateState {
+                it.copy(
+                    skillFolders = skillManager.skillFolders(),
+                    skillsMessage = if (ok) "Moved $name to $folder." else "$folder is full (20 skills max).",
+                )
+            }
+        }
     }
 
     fun checkSkillUpdates() {

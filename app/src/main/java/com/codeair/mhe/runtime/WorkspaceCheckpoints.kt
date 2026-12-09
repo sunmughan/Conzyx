@@ -39,6 +39,16 @@ class WorkspaceCheckpoints(private val filesDir: File) {
 
     fun checkpointDir(projectId: String) = File(filesDir, "checkpoints/$projectId/latest")
 
+    /**
+     * §6.10: true when a pre-edit baseline already exists for this
+     * project, so [createCheckpoint] would be a no-op and no new numbered
+     * checkpoint is owed for this change-set.
+     */
+    fun hasBaseline(projectId: String): Boolean {
+        val checkpoint = checkpointDir(projectId)
+        return File(checkpoint, "project").isDirectory && File(checkpoint, "changes.json").isFile
+    }
+
     fun createCheckpoint(projectId: String, workspace: File) {
         val checkpoint = checkpointDir(projectId)
         // Keep the original baseline until every pending file is accepted or undone.

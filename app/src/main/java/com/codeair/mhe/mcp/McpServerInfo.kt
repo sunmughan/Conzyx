@@ -174,18 +174,32 @@ val McpBuiltInCatalogTemplates: List<McpCatalogTemplate> = listOf(
     ),
     McpCatalogTemplate(
         id = "filesystem",
-        name = "Filesystem Explorer",
-        description = "Read, write, and inspect local project directories with secure boundaries.",
+        name = "Filesystem MCP",
+        description = "Project files, read and write",
         defaultCommand = "npx -y @modelcontextprotocol/server-filesystem",
         defaultArgs = listOf("/workspace"),
         category = "Storage"
     ),
     McpCatalogTemplate(
         id = "github",
-        name = "GitHub Platform",
-        description = "Search repos, create issues, view pull requests, and commit files via GitHub API.",
+        name = "GitHub MCP",
+        description = "Repos, PRs, issues and workflows",
         defaultCommand = "npx -y @modelcontextprotocol/server-github",
         requiredEnv = listOf("GITHUB_PERSONAL_ACCESS_TOKEN"),
+        category = "Development"
+    ),
+    // §8.4: Terminal MCP is a first-party Node script shipped as an app
+    // asset (app/src/main/assets/mcp/terminal-mcp.mjs). There is no
+    // official @modelcontextprotocol terminal server; this script exposes
+    // one `run_command` tool that runs `bash -lc` in the project directory
+    // through the Conzyx guest runtime, gated by the MCP confirm prompt
+    // like every other tool that changes things.
+    McpCatalogTemplate(
+        id = "terminal",
+        name = "Terminal MCP",
+        description = "Shell commands in this project",
+        defaultCommand = "node",
+        defaultArgs = listOf("/workspace/.agents/mcp/terminal-mcp.mjs"),
         category = "Development"
     ),
     McpCatalogTemplate(

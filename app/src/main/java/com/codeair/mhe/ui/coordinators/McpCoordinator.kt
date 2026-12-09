@@ -44,6 +44,9 @@ class McpCoordinator(
     private val mcpPermissionManager: McpPermissionManager,
     private val toolRegistry: McpToolRegistry,
     private val credentialStore: McpCredentialStore,
+    private val workspaceRootFor: (com.codeair.mhe.model.Project) -> java.io.File = { project ->
+        java.io.File(project.rootPath)
+    },
 ) {
     fun refreshMcpServers(projectId: String? = host.state().activeProject?.id) {
         val servers = mcpRegistry.listServers(projectId)
@@ -96,10 +99,43 @@ class McpCoordinator(
             require(template.requiredEnv.isEmpty()) {
                 "MCP template '$templateId' needs its secrets first: ${template.requiredEnv.joinToString(", ")}"
             }
-            mcpRegistry.installFromTemplate(templateId, envOverrides, projectId)
+            val server = mcpRegistry.installFromTemplate(templateId, envOverrides, projectId)
+            afterTemplateInstall(server)
             refreshMcpServers(projectId)
         }.onFailure { err ->
             host.updateState { it.copy(toastMessage = "Failed to install MCP template: ${err.message}") }
+        }
+    }
+
+    /**
+     * §8.4: the Terminal MCP script lives in the app assets; it is copied
+     * into the active project's `.agents/mcp/` at install time (and again
+     * at start time, in case the workspace was wiped) and the installed
+     * server's working directory is set to the project workspace, so its
+     * shell commands run in the project.
+     */
+    private fun afterTemplateInstall(server: McpServerInfo) {
+        if (server.command != "node" || server.args.none { it.endsWith("terminal-mcp.mjs") }) return
+        val project = host.state().activeProject ?: return
+        val root = workspaceRootFor(project)
+        runCatching {
+            val dest = java.io.File(root, ".agents/mcp/terminal-mcp.mjs")
+            dest.parentFile?.mkdirs()
+            if (!dest.isFile) {
+                host.appContext.assets.open("mcp/terminal-mcp.mjs").use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            mcpRegistry.updateServer(server.copy(workingDir = root.absolutePath))
+        }.onFailure { err ->
+            host.updateState { it.copy(toastMessage = "Terminal MCP installed, but its script could not be written: ${err.message}") }
+        }
+    }
+
+    /** Re-copies the Terminal MCP script before a start, in case the workspace was wiped. */
+    private fun ensureTerminalScript(server: McpServerInfo) {
+        if (server.command == "node" && server.args.any { it.endsWith("terminal-mcp.mjs") }) {
+            afterTemplateInstall(server)
         }
     }
 
@@ -110,7 +146,12 @@ class McpCoordinator(
      * overrides in plaintext). The server is registered first so a failure
      * there never leaves orphaned secrets behind.
      */
-    fun installMcpTemplateWithSecrets(templateId: String, secrets: Map<String, String>, projectId: String? = host.state().activeProject?.id) {
+    fun installMcpTemplateWithSecrets(
+        templateId: String,
+        secrets: Map<String, String>,
+        startAfterInstall: Boolean = true,
+        projectId: String? = host.state().activeProject?.id,
+    ) {
         runCatching {
             val template = mcpRegistry.catalogTemplates.find { it.id == templateId }
                 ?: throw IllegalArgumentException("Template with ID '$templateId' not found.")
@@ -122,10 +163,78 @@ class McpCoordinator(
                     credentialStore.setCredential(server.id, name, value)
                 }
             }
+            afterTemplateInstall(server)
             refreshMcpServers(projectId)
+            // §8.9: "Start after install" really starts the server when on.
+            if (startAfterInstall) {
+                host.scope.launch {
+                    val started = startMcpServer(server.id, projectId)
+                    host.updateState {
+                        it.copy(
+                            mcpMessage = if (started.state == McpSessionState.RUNNING) "${server.name} installed and running."
+                            else "${server.name} installed, but start failed: ${started.errorMessage}",
+                        )
+                    }
+                }
+            }
         }.onFailure { err ->
             host.updateState { it.copy(toastMessage = "Failed to install MCP template: ${err.message}") }
         }
+    }
+
+    /**
+     * §8.10: Restart really restarts — stop the session (which drops the
+     * discovery cache and the uptime clock) and start it again.
+     */
+    fun restartMcpServer(server: McpServerInfo) {
+        host.scope.launch {
+            host.updateState { it.copy(mcpBusy = true, mcpMessage = "Restarting ${server.name}...") }
+            val result = withContext(Dispatchers.IO) {
+                toolRegistry.stopServer(server.id)
+                startMcpServer(server.id, host.state().activeProject?.id)
+            }
+            host.updateState {
+                it.copy(
+                    mcpBusy = false,
+                    mcpMessage = if (result.state == McpSessionState.RUNNING) "${server.name} restarted and running."
+                    else "${server.name} restart failed: ${result.errorMessage}",
+                )
+            }
+        }
+    }
+
+    /**
+     * §8.11: really tests a remote server — a live `tools/list` round-trip
+     * against the configured URL with the credential. The credential is
+     * stored first (that is how McpRemoteClient resolves it); installing
+     * the server afterwards stores the same value again, and cancelling
+     * after a test only leaves an unused credential keyed by the server
+     * id, never a server.
+     */
+    suspend fun testRemoteMcp(server: McpServerInfo, secrets: Map<String, String> = emptyMap()): String {
+        val config = server.remoteConfig()
+            ?: return "No server URL configured."
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                secrets.forEach { (name, value) ->
+                    if (name.isNotBlank() && value.isNotBlank()) {
+                        credentialStore.setCredential(server.id, name, value)
+                    }
+                }
+                val tools = com.codeair.mhe.mcp.McpRemoteClient(server, config, credentialStore).listTools()
+                "Connected — ${tools.size} tool(s) found."
+            }.getOrElse { err -> "Connection failed: ${err.message ?: "unknown error"}" }
+        }
+    }
+
+    /** §8.12: read-only confirm check for the tools list (never spends a grant). */
+    fun mcpToolRequiresConfirm(
+        serverId: String,
+        toolName: String,
+        projectId: String? = host.state().activeProject?.id,
+    ): Boolean {
+        val server = mcpRegistry.getServer(serverId) ?: return true
+        return mcpPermissionManager.toolRequiresConfirm(server, toolName, projectId)
     }
 
     /**
@@ -135,6 +244,8 @@ class McpCoordinator(
      */
     suspend fun startMcpServer(serverId: String, projectId: String? = host.state().activeProject?.id): McpServerStartResult {
         return withContext(Dispatchers.IO) {
+            val server = mcpRegistry.getServer(serverId)
+            if (server != null) ensureTerminalScript(server)
             runCatching { toolRegistry.startServer(serverId, projectId) }
                 .getOrElse { McpServerStartResult(McpSessionState.FAILED, it.message ?: "MCP server '$serverId' could not be started") }
         }

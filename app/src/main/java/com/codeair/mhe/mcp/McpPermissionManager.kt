@@ -77,6 +77,18 @@ class McpPermissionManager(
         return decision
     }
 
+    /**
+     * §8.12: read-only confirm check for the tools list — true when this
+     * tool needs the user's confirm tap before it may run. Unlike
+     * [evaluate] this never consumes a one-time approval, so rendering the
+     * list cannot spend the user's grant.
+     */
+    fun toolRequiresConfirm(
+        server: McpServerInfo,
+        toolName: String,
+        projectId: String? = null,
+    ): Boolean = evaluatePolicy(server, toolName, projectId).requiresPrompt
+
     fun grantOneTimeApproval(serverId: String, toolName: String, projectId: String? = null) {
         oneTimeApprovals[approvalKey(serverId, toolName, projectId)] = Unit
         persist()

@@ -51,6 +51,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
@@ -94,9 +96,13 @@ import com.codeair.mhe.mcp.McpServerStartResult
 import com.codeair.mhe.mcp.McpSessionState
 import com.codeair.mhe.mcp.McpTransportType
 import com.codeair.mhe.mcp.defaultRemoteCredentialName
+import com.codeair.mhe.mcp.isMutatingMcpToolName
+import com.codeair.mhe.runtime.BUILTIN_SKILL_TEMPLATES
+import com.codeair.mhe.runtime.BuiltinSkillTemplate
 import com.codeair.mhe.runtime.McpToolCallResult
 import com.codeair.mhe.runtime.McpToolDefinition
 import com.codeair.mhe.runtime.SkillInfo
+import com.codeair.mhe.runtime.SkillManager
 import com.codeair.mhe.runtime.SkillScanReport
 import com.codeair.mhe.runtime.SkillSearchResult
 import com.codeair.mhe.ui.coordinators.McpToolApproval
@@ -153,7 +159,7 @@ fun SkillsScreen(
     onStartMcpServer: suspend (McpServerInfo) -> McpServerStartResult =
         { McpServerStartResult(McpSessionState.FAILED, "MCP start is not connected yet") },
     onInstallMcpTemplate: (String) -> Unit = {},
-    onInstallMcpTemplateWithSecrets: (String, Map<String, String>) -> Unit = { _, _ -> },
+    onInstallMcpTemplateWithSecrets: (String, Map<String, String>, Boolean) -> Unit = { _, _, _ -> },
     onInstallCustomMcp: (McpServerInfo, Map<String, String>) -> Unit = { _, _ -> },
     onToggleMcpServer: (String, Boolean) -> Unit = { _, _ -> },
     onRemoveMcpServer: (String) -> Unit = {},
@@ -166,8 +172,23 @@ fun SkillsScreen(
     mcpRunTarget: String? = null,
     mcpRunRunning: Boolean = false,
     onClearMcpRunResult: () -> Unit = {},
+    // §8.1: a standalone MCP root renders this screen with the MCP tab open.
+    initialTab: Int = 0,
+    // §7.9–§7.12: folders, template install and real capabilities.
+    skillFolders: Map<String, String> = emptyMap(),
+    onInstallBuiltinSkill: (BuiltinSkillTemplate, String) -> Unit = { _, _ -> },
+    onSetSkillFolder: (String, String) -> Unit = { _, _ -> },
+    onSkillCapabilities: (String) -> List<String> = { emptyList() },
+    activeAgentKindTitle: String = "",
+    activeProjectName: String = "",
+    // §8.10/§8.11: uptime, restart and remote test.
+    mcpServerStartedAt: Map<String, Long> = emptyMap(),
+    onRestartMcpServer: (McpServerInfo) -> Unit = {},
+    onTestRemoteMcp: suspend (McpServerInfo, Map<String, String>) -> String = { _, _ -> "Remote test is not connected yet" },
+    onMcpToolRequiresConfirm: (String, String) -> Boolean = { _, _ -> false },
+    activeProjectId: String? = null,
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
     var query by rememberSaveable { mutableStateOf("") }
     // The search box filters the installed list too, not just GitHub
     // results: name, description and source, case-insensitive.
@@ -182,6 +203,15 @@ fun SkillsScreen(
     }
     var githubUrl by rememberSaveable { mutableStateOf("") }
     var showAddCustomMcpDialog by rememberSaveable { mutableStateOf(false) }
+    var showAddSkillDialog by rememberSaveable { mutableStateOf(false) }
+    var installTemplate by remember { mutableStateOf<BuiltinSkillTemplate?>(null) }
+    // §7.10: real per-folder counts from the persisted folder map.
+    val folderCounts = remember(installed, skillFolders) {
+        installed.groupingBy { skillFolders[it.name] ?: SkillManager.DEFAULT_SKILL_FOLDER }.eachCount()
+    }
+    val foldersShown = remember(folderCounts) {
+        (listOf("Coding", "GitHub", "Automation", "Voice") + folderCounts.keys).distinct()
+    }
     var secretTemplate by remember { mutableStateOf<McpCatalogTemplate?>(null) }
     var runDialogServer by remember { mutableStateOf<McpServerInfo?>(null) }
     var runDialogTool by remember { mutableStateOf<McpToolDefinition?>(null) }
@@ -216,7 +246,7 @@ fun SkillsScreen(
                     title = {
                         Column {
                             Text(
-                                if (selectedTab == 0) "Skills Platform" else "MCP Platform",
+                                if (selectedTab == 0) "Skills Platform" else "MCP servers",
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -227,6 +257,13 @@ fun SkillsScreen(
                         }
                     },
                     actions = {
+                        // §7.1: the Skills header "+" really adds a skill
+                        // (GitHub scan, ZIP upload or folder pick).
+                        if (selectedTab == 0) {
+                            IconButton(onClick = { showAddSkillDialog = true }) {
+                                Icon(Icons.Default.Add, contentDescription = "Add skill")
+                            }
+                        }
                         if (selectedTab == 1) {
                             IconButton(onClick = { showAddCustomMcpDialog = true }) {
                                 Icon(Icons.Default.Add, contentDescription = "Add Custom MCP")
@@ -484,6 +521,90 @@ fun SkillsScreen(
                     }
                 }
 
+                // §7.3–§7.8: the six built-in skill templates. Each installs
+                // a real SKILL.md that the agent actually gets as context.
+                item {
+                    Text("Built-in skill templates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                items(BUILTIN_SKILL_TEMPLATES, key = { "template:${it.name}" }) { template ->
+                    val isInstalled = installed.any { skill -> skill.name == template.name }
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(template.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(template.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                ) {
+                                    Text(
+                                        template.folder,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (isInstalled) {
+                                    Text("Installed", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                } else {
+                                    Button(
+                                        onClick = { installTemplate = template },
+                                        enabled = !busy,
+                                        colors = pocketCtaColors(),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    ) { Text("Install", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // §7.10/§7.11: folders with real counts, cap and explainer.
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Skill folders", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            foldersShown.forEach { folder ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(folder, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${folderCounts[folder] ?: 0} of ${SkillManager.MAX_SKILLS_PER_FOLDER}",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Text(
+                                "Folders only organise skills. A skill gives the agent context and tools, it never runs code on its own.",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
                 if (results.isNotEmpty()) {
                     item { Text("GitHub results", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                     items(results, key = { it.repositoryUrl }) { result ->
@@ -563,6 +684,15 @@ fun SkillsScreen(
                     }
                 }
 
+                // §8.7: how servers run.
+                item {
+                    Text(
+                        "Servers run through the Conzyx runtime on your device session, never as raw host processes.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
                 // 1. Installed MCP Servers
                 item {
                     Row(
@@ -602,6 +732,11 @@ fun SkillsScreen(
                     // which threw "Key was already used" on subcomposition.
                     // Namespace each block's keys so they can never collide.
                     items(mcpServers, key = { "installed:${it.id}" }) { server ->
+                        // §8.10: real error count + last call from the audit log.
+                        val serverLogs = mcpAuditLogs.filter { entry -> entry.serverId == server.id }
+                        val lastCall = serverLogs.maxByOrNull { entry -> entry.timestamp }?.let { entry ->
+                            "${entry.toolName}, ${relativeTimeAgo(entry.timestamp)}"
+                        }
                         McpServerCard(
                             server = server,
                             tools = mcpTools.filter { it.serverId == server.id },
@@ -614,7 +749,12 @@ fun SkillsScreen(
                             onRunTool = { tool ->
                                 runDialogServer = server
                                 runDialogTool = tool
-                            }
+                            },
+                            startedAtMillis = mcpServerStartedAt[server.id],
+                            errorCount = serverLogs.count { entry -> !entry.success },
+                            lastCallText = lastCall,
+                            onRestart = { onRestartMcpServer(server) },
+                            toolRequiresConfirm = { toolName -> onMcpToolRequiresConfirm(server.id, toolName) },
                         )
                     }
                 }
@@ -708,7 +848,9 @@ fun SkillsScreen(
             onAdd = { customServer, secrets ->
                 onInstallCustomMcp(customServer, secrets)
                 showAddCustomMcpDialog = false
-            }
+            },
+            activeProjectId = activeProjectId,
+            onTestRemote = onTestRemoteMcp,
         )
     }
 
@@ -719,8 +861,8 @@ fun SkillsScreen(
         McpTemplateSecretsDialog(
             template = pendingTemplate,
             onDismiss = { secretTemplate = null },
-            onConfirm = { secrets ->
-                onInstallMcpTemplateWithSecrets(pendingTemplate.id, secrets)
+            onConfirm = { secrets, startAfterInstall ->
+                onInstallMcpTemplateWithSecrets(pendingTemplate.id, secrets, startAfterInstall)
                 secretTemplate = null
             }
         )
@@ -802,6 +944,80 @@ fun SkillsScreen(
             onRemove = { onRemove(selectedSkill.name); detailSkill = null },
             onToggleEnabled = { onToggleSkill(selectedSkill.name, it) },
             onExport = { onExport(selectedSkill.name) },
+            capabilities = onSkillCapabilities(selectedSkill.name),
+            usedByText = listOf(activeAgentKindTitle, activeProjectName).filter { it.isNotBlank() }.joinToString(", "),
+            folder = skillFolders[selectedSkill.name] ?: SkillManager.DEFAULT_SKILL_FOLDER,
+            folders = foldersShown,
+            onSetFolder = { onSetSkillFolder(selectedSkill.name, it) },
+        )
+    }
+
+    // §7.1: the header "+" — the same three real add paths as the
+    // Direct Import card below.
+    if (showAddSkillDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddSkillDialog = false },
+            title = { Text("Add skill", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = githubUrl,
+                        onValueChange = { githubUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("GitHub repository URL") },
+                        placeholder = { Text("https://github.com/owner/skill-repository", fontSize = 12.sp) },
+                    )
+                    Button(
+                        onClick = {
+                            onScanGitHub(githubUrl)
+                            githubUrl = ""
+                            showAddSkillDialog = false
+                        },
+                        enabled = githubUrl.startsWith("https://github.com/") && !busy && !scanBusy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = pocketCtaColors(),
+                    ) {
+                        Text("Scan URL", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = { zipLauncher.launch(arrayOf("application/zip", "application/octet-stream")); showAddSkillDialog = false },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text("Upload ZIP", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = { folderLauncher.launch(null); showAddSkillDialog = false },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text("Pick Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showAddSkillDialog = false }) { Text("Cancel", maxLines = 1) }
+            },
+        )
+    }
+
+    // §7.12: install dialog for a built-in template.
+    val templateToInstall = installTemplate
+    if (templateToInstall != null) {
+        BuiltinSkillInstallDialog(
+            template = templateToInstall,
+            folders = foldersShown,
+            busy = busy,
+            onDismiss = { installTemplate = null },
+            onInstall = { folder ->
+                onInstallBuiltinSkill(templateToInstall, folder)
+                installTemplate = null
+            },
         )
     }
 }
@@ -818,7 +1034,14 @@ private fun McpServerCard(
     onToggle: (Boolean) -> Unit,
     onDiscoverTools: () -> Unit,
     onRemove: () -> Unit,
-    onRunTool: (McpToolDefinition) -> Unit = {}
+    onRunTool: (McpToolDefinition) -> Unit = {},
+    // §8.10: real uptime, error count and last call for the detail rows.
+    startedAtMillis: Long? = null,
+    errorCount: Int = 0,
+    lastCallText: String? = null,
+    onRestart: () -> Unit = {},
+    // §8.12: read-only confirm check per tool (never spends a grant).
+    toolRequiresConfirm: (String) -> Boolean = { false },
 ) {
     // Start outcome is local: the button shows Starting while the real
     // start runs, Running only when the session reports RUNNING, and Failed
@@ -894,6 +1117,16 @@ private fun McpServerCard(
                     ) {
                         Text("Stop", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    // §8.10: Restart really restarts (stop + start).
+                    OutlinedButton(
+                        onClick = onRestart,
+                        enabled = !busy && server.enabled,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Restart", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 } else {
                     OutlinedButton(
                         onClick = {
@@ -914,7 +1147,7 @@ private fun McpServerCard(
                             Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(14.dp))
                         }
                         Spacer(Modifier.width(4.dp))
-                        Text(if (starting) "Starting…" else "Start", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (starting) "Starting…" else "Start server", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -938,15 +1171,45 @@ private fun McpServerCard(
                 }
             }
 
+            // §8.10: real detail rows — uptime + errors, tools loaded,
+            // last call. When stopped, the "When stopped…" explainer.
             when (displayState) {
-                McpSessionState.RUNNING -> Text("Running", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                McpSessionState.RUNNING -> {
+                    val uptime = startedAtMillis?.let { formatUptimeDuration(System.currentTimeMillis() - it) }
+                    Text(
+                        if (uptime != null) "Running for $uptime, $errorCount error${if (errorCount == 1) "" else "s"}"
+                        else "Running, $errorCount error${if (errorCount == 1) "" else "s"}",
+                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (tools.isNotEmpty()) {
+                        Text("Tools available — ${tools.size} tools loaded for agents", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("Tools available — tap Tools to discover them", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    lastCallText?.let {
+                        Text("Last call — $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 McpSessionState.STARTING, McpSessionState.INITIALIZING -> Text("Starting…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                McpSessionState.FAILED -> Text(
-                    "Failed to start" + (startOutcome?.error?.let { ": $it" } ?: ""),
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                else -> {}
+                McpSessionState.FAILED -> {
+                    Text(
+                        "Failed to start" + (startOutcome?.error?.let { ": $it" } ?: ""),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        "When stopped — Agents lose ${server.name} tools right away. Start brings the same tools back, no reinstall needed.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> {
+                    Text(
+                        "When stopped — Agents lose ${server.name} tools right away. Start brings the same tools back, no reinstall needed.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             if (tools.isNotEmpty()) {
@@ -958,22 +1221,42 @@ private fun McpServerCard(
                     Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Available Tools (${tools.size})", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
                         tools.forEach { tool ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("• ${tool.name}", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (tool.description.isNotBlank()) {
-                                    Text(" — ${tool.description}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                } else {
-                                    Spacer(Modifier.weight(1f))
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("• ${tool.name}", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (tool.description.isNotBlank()) {
+                                        Text(" — ${tool.description}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                    TextButton(
+                                        onClick = { onRunTool(tool) },
+                                        enabled = !busy && server.enabled,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("Run", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
-                                TextButton(
-                                    onClick = { onRunTool(tool) },
-                                    enabled = !busy && server.enabled,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                ) {
-                                    Text("Run", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                // §8.12: the confirm note only where the
+                                // gate really applies — mutating tools.
+                                if (toolRequiresConfirm(tool.name) && isMutatingMcpToolName(tool.name)) {
+                                    Text(
+                                        "Off by default, needs your confirm tap",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 10.dp),
+                                    )
                                 }
                             }
                         }
+                        // §8.13: where else these tools can be called from.
+                        // Team runs do not exist in Conzyx (one agent at a
+                        // time), so only the real sections are listed.
+                        Text(
+                            "Tools from this server that agents in other sections can also call: chat, terminal runs.",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -1141,11 +1424,13 @@ private fun McpCatalogCard(
 private fun McpTemplateSecretsDialog(
     template: McpCatalogTemplate,
     onDismiss: () -> Unit,
-    onConfirm: (Map<String, String>) -> Unit
+    onConfirm: (Map<String, String>, Boolean) -> Unit
 ) {
     val values = remember(template.id) {
         template.requiredEnv.associateWith { mutableStateOf("") }
     }
+    // §8.9: start the server right after install when on (default on).
+    var startAfterInstall by remember { mutableStateOf(true) }
     val complete = template.requiredEnv.all { values[it]?.value?.isNotBlank() == true }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1178,11 +1463,19 @@ private fun McpTemplateSecretsDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Start after install", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Switch(checked = startAfterInstall, onCheckedChange = { startAfterInstall = it })
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(template.requiredEnv.associateWith { values.getValue(it).value }) },
+                onClick = { onConfirm(template.requiredEnv.associateWith { values.getValue(it).value }, startAfterInstall) },
                 enabled = complete,
                 colors = pocketCtaColors(),
             ) {
@@ -1214,7 +1507,9 @@ internal fun parseKeyValueList(text: String): Map<String, String> {
 @Composable
 private fun AddCustomMcpDialog(
     onDismiss: () -> Unit,
-    onAdd: (McpServerInfo, Map<String, String>) -> Unit
+    onAdd: (McpServerInfo, Map<String, String>) -> Unit,
+    activeProjectId: String? = null,
+    onTestRemote: suspend (McpServerInfo, Map<String, String>) -> String = { _, _ -> "Remote test is not connected yet" },
 ) {
     var id by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -1226,8 +1521,46 @@ private fun AddCustomMcpDialog(
     var transport by remember { mutableStateOf(McpTransportType.STDIO) }
     var authType by remember { mutableStateOf(McpAuthType.NONE) }
     var credentialValue by remember { mutableStateOf("") }
+    // §8.11: the auth header name (Authorization for bearer, X-API-Key
+    // for API keys) and whether the server applies to all projects.
+    var authHeaderName by remember { mutableStateOf("Authorization") }
+    var useInAllProjects by remember { mutableStateOf(true) }
     var acknowledged by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val isRemote = transport != McpTransportType.STDIO
+
+    // The server object the dialog would install, for the test round-trip.
+    fun buildServer(): McpServerInfo {
+        val serverId = id.ifBlank { "custom-" + System.currentTimeMillis() }
+        val credentialName = if (isRemote && authType != McpAuthType.NONE) {
+            defaultRemoteCredentialName(authType)
+        } else null
+        return McpServerInfo(
+            id = serverId,
+            name = name.ifBlank { id },
+            command = if (isRemote) "" else command,
+            args = if (isRemote) emptyList() else argsText.split(" ").map { it.trim() }.filter { it.isNotBlank() },
+            env = if (isRemote) emptyMap() else parseKeyValueList(envText),
+            secretEnvNames = if (isRemote) emptyList() else parseKeyValueList(secretsText).keys.toList(),
+            enabled = true,
+            isBuiltIn = false,
+            projectId = if (useInAllProjects) null else activeProjectId,
+            transport = transport,
+            remoteUrl = remoteUrl.takeIf { it.isNotBlank() && isRemote },
+            authType = if (isRemote) authType else McpAuthType.NONE,
+            credentialName = credentialName,
+            apiKeyHeaderName = authHeaderName.ifBlank { "Authorization" },
+        )
+    }
+
+    fun buildSecrets(): Map<String, String> {
+        val credentialName = if (isRemote && authType != McpAuthType.NONE) {
+            defaultRemoteCredentialName(authType)
+        } else null
+        return if (credentialName != null) mapOf(credentialName to credentialValue) else parseKeyValueList(secretsText)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1330,10 +1663,54 @@ private fun AddCustomMcpDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedTextField(
+                            value = authHeaderName,
+                            onValueChange = { authHeaderName = it },
+                            label = { Text("Auth header name", fontSize = 11.sp) },
+                            placeholder = { Text(if (authType == McpAuthType.BEARER) "Authorization" else "X-API-Key", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Text(
                             "Stored encrypted in the credential store, never in the server config.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // §8.11: project scope + a real connection test.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Use in all projects", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Switch(checked = useInAllProjects, onCheckedChange = { useInAllProjects = it })
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            testing = true
+                            testResult = null
+                            scope.launch {
+                                testResult = onTestRemote(buildServer(), buildSecrets())
+                                testing = false
+                            }
+                        },
+                        enabled = !testing && remoteUrl.isNotBlank() &&
+                            (authType == McpAuthType.NONE || credentialValue.isNotBlank()),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        if (testing) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(if (testing) "Testing…" else "Test and connect", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    testResult?.let { result ->
+                        Text(
+                            result,
+                            fontSize = 11.5.sp,
+                            color = if (result.startsWith("Connected")) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
                         )
                     }
                 } else {
@@ -1385,34 +1762,7 @@ private fun AddCustomMcpDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val envMap = parseKeyValueList(envText)
-                    val secretsMap = parseKeyValueList(secretsText)
-                    val argsList = argsText.split(" ").map { it.trim() }.filter { it.isNotBlank() }
-                    val serverId = id.ifBlank { "custom-" + System.currentTimeMillis() }
-                    // Remote auth credentials go through the credential store
-                    // under the name McpRemoteClient looks up, never into env.
-                    val credentialName = if (isRemote && authType != McpAuthType.NONE) {
-                        defaultRemoteCredentialName(authType)
-                    } else null
-                    onAdd(
-                        McpServerInfo(
-                            id = serverId,
-                            name = name.ifBlank { id },
-                            command = if (isRemote) "" else command,
-                            args = if (isRemote) emptyList() else argsList,
-                            env = if (isRemote) emptyMap() else envMap,
-                            secretEnvNames = if (isRemote) emptyList() else secretsMap.keys.toList(),
-                            enabled = true,
-                            isBuiltIn = false,
-                            transport = transport,
-                            remoteUrl = remoteUrl.takeIf { it.isNotBlank() && isRemote },
-                            authType = if (isRemote) authType else McpAuthType.NONE,
-                            credentialName = credentialName,
-                        ),
-                        if (credentialName != null) mapOf(credentialName to credentialValue) else secretsMap,
-                    )
-                },
+                onClick = { onAdd(buildServer(), buildSecrets()) },
                 enabled = acknowledged && if (isRemote) {
                     remoteUrl.isNotBlank() && (authType == McpAuthType.NONE || credentialValue.isNotBlank())
                 } else {
@@ -1443,6 +1793,11 @@ private fun SkillDetailDialog(
     onRemove: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onExport: () -> Unit,
+    capabilities: List<String> = emptyList(),
+    usedByText: String = "",
+    folder: String = SkillManager.DEFAULT_SKILL_FOLDER,
+    folders: List<String> = listOf(SkillManager.DEFAULT_SKILL_FOLDER),
+    onSetFolder: (String) -> Unit = {},
 ) {
     val installedDate = remember(skill.installedAtMillis) {
         SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(skill.installedAtMillis))
@@ -1461,6 +1816,46 @@ private fun SkillDetailDialog(
                 Text("Source: ${skill.source}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("Installed: $installedDate", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(skill.path, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // §7.9: real capabilities from the skill's SKILL.md.
+                if (capabilities.isNotEmpty()) {
+                    Text("What it can do", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    capabilities.forEach { capability ->
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("✓", fontSize = 12.sp, color = PocketGreen, fontWeight = FontWeight.Bold)
+                            Text(capability, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+                // §7.9: the skill reaches the agent through the prompt
+                // context of every run, and syncs to the active project.
+                if (usedByText.isNotBlank()) {
+                    Text("Used by — $usedByText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // §7.10: move the skill between folders (cap enforced).
+                var folderMenuOpen by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box {
+                        OutlinedButton(onClick = { folderMenuOpen = true }, enabled = !busy) {
+                            Text(folder, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        DropdownMenu(expanded = folderMenuOpen, onDismissRequest = { folderMenuOpen = false }) {
+                            folders.forEach { candidate ->
+                                DropdownMenuItem(
+                                    text = { Text(candidate, fontSize = 12.sp, maxLines = 1) },
+                                    onClick = {
+                                        folderMenuOpen = false
+                                        if (candidate != folder) onSetFolder(candidate)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1473,6 +1868,15 @@ private fun SkillDetailDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // §7.9: enables the skill for the current context (every
+                // agent run's prompt context + the active project sync).
+                Button(
+                    onClick = { onToggleEnabled(true) },
+                    enabled = !busy && !skill.enabled,
+                    colors = pocketCtaColors(),
+                ) {
+                    Text(if (skill.enabled) "In use" else "Use this skill", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 if (updateAvailable && skill.source.startsWith("https://github.com/", ignoreCase = true)) {
                     Button(onClick = onUpdate, enabled = !busy, colors = pocketCtaColors()) {
                         Text("Update", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1486,7 +1890,7 @@ private fun SkillDetailDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onRemove, enabled = !busy) {
-                    Text("Remove", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Remove from project", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton(onClick = onDismiss) { Text("Close", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
@@ -1663,4 +2067,82 @@ private fun SkillScanReportCard(
             }
         }
     }
+}
+
+/**
+ * §7.12: install dialog for a built-in skill template. The access list is
+ * the template's real list; the folder picker files the skill into one of
+ * the real folders; the scope is "All agents in Conzyx" because skills
+ * reach every agent run through the shared prompt context — there is no
+ * per-agent scope to pick.
+ */
+@Composable
+private fun BuiltinSkillInstallDialog(
+    template: BuiltinSkillTemplate,
+    folders: List<String>,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onInstall: (String) -> Unit,
+) {
+    var folder by rememberSaveable { mutableStateOf(template.folder) }
+    var folderMenuOpen by remember { mutableStateOf(false) }
+    var scopeMenuOpen by remember { mutableStateOf(false) }
+    val scope = "All agents in Conzyx"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Install ${template.name}", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(template.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Needs access to", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                template.access.forEach { item ->
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("•", fontSize = 12.sp)
+                        Text(item, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+                Text("Add to folder", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Box {
+                    OutlinedButton(onClick = { folderMenuOpen = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(folder, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    DropdownMenu(expanded = folderMenuOpen, onDismissRequest = { folderMenuOpen = false }) {
+                        folders.forEach { candidate ->
+                            DropdownMenuItem(
+                                text = { Text(candidate, fontSize = 12.sp, maxLines = 1) },
+                                onClick = { folder = candidate; folderMenuOpen = false },
+                            )
+                        }
+                    }
+                }
+                Text("Enable for", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Box {
+                    OutlinedButton(onClick = { scopeMenuOpen = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(scope, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    DropdownMenu(expanded = scopeMenuOpen, onDismissRequest = { scopeMenuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(scope, fontSize = 12.sp, maxLines = 1) },
+                            onClick = { scopeMenuOpen = false },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onInstall(folder) },
+                enabled = !busy,
+                colors = pocketCtaColors(),
+            ) {
+                Text("Install skill", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        },
+    )
 }

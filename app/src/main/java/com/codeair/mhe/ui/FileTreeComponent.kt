@@ -363,9 +363,10 @@ fun DeleteEntryDialog(
 fun MoveEntryDialog(
     entry: WorkspaceEntry,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onConfirm: (String, String) -> Unit,
 ) {
-    var targetPath by rememberSaveable { mutableStateOf(entry.path) }
+    var targetPath by rememberSaveable { mutableStateOf(entry.path.substringBeforeLast('/', "")) }
+    var newName by rememberSaveable { mutableStateOf(entry.name) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -383,16 +384,31 @@ fun MoveEntryDialog(
                     value = targetPath,
                     onValueChange = { targetPath = it.trim() },
                     singleLine = true,
-                    label = { Text("Target relative path") },
+                    label = { Text("Target folder (relative path)") },
+                    placeholder = { Text("Project root") },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it.trim() },
+                    singleLine = true,
+                    label = { Text("New name") },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Imports that point to this file will be updated in the same commit.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(targetPath) },
-                enabled = targetPath.isNotBlank() && targetPath != entry.path,
+                onClick = { onConfirm(targetPath, newName) },
+                enabled = newName.isNotBlank() &&
+                    (targetPath.trim('/') != entry.path.substringBeforeLast('/', "") || newName != entry.name),
             ) {
                 Text("Move")
             }

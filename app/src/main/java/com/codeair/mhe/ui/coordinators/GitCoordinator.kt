@@ -210,6 +210,8 @@ class GitCoordinator(
                 gitProjectId = null,
                 gitIssues = emptyList(),
                 gitPullRequests = emptyList(),
+                gitPrStats = emptyMap(),
+                gitCheckpoints = emptyList(),
                 gitWorkflowRuns = emptyList(),
                 gitReleases = emptyList(),
                 gitWorkflowState = WorkflowExecutionState(),
@@ -246,6 +248,29 @@ class GitCoordinator(
                 runCatching { gitHubClient.pullRequests("", repoFullName) }.getOrDefault(emptyList())
             } else emptyList()
 
+            // §6.13: per-PR diff stats + checks rollup for the PR cards.
+            // Two extra calls per open PR, capped at 10 so a long PR list
+            // cannot stall the refresh; a failed call leaves that PR
+            // without stats instead of inventing them.
+            val prStats = if (repoFullName != null && preferences.githubLogin.isNotBlank()) {
+                prs.filter { it.state == "open" }.take(10).mapNotNull { pr ->
+                    runCatching {
+                        val detail = gitHubClient.getPullRequest("", repoFullName, pr.number)
+                        val status = runCatching {
+                            gitHubClient.getCombinedStatus("", repoFullName, detail.headSha)
+                        }.getOrNull()
+                        pr.number to com.codeair.mhe.network.GitHubPrStats(
+                            number = pr.number,
+                            additions = detail.additions,
+                            deletions = detail.deletions,
+                            checksState = status?.state,
+                            checksTotal = status?.totalCount,
+                            merged = detail.merged,
+                        )
+                    }.getOrNull()
+                }.toMap()
+            } else emptyMap()
+
             val runs = if (repoFullName != null && preferences.githubLogin.isNotBlank()) {
                 runCatching { gitHubClient.listWorkflowRuns("", repoFullName) }.getOrDefault(emptyList())
             } else emptyList()
@@ -266,6 +291,7 @@ class GitCoordinator(
                     gitProjectId = projectId,
                     gitIssues = issues,
                     gitPullRequests = prs,
+                    gitPrStats = prStats,
                     gitWorkflowRuns = runs,
                     gitReleases = releases
                 )
@@ -314,6 +340,24 @@ class GitCoordinator(
         val res = gitDomainController.commitDetailed(dir, message, amend, signOff)
         host.updateState { it.copy(toastMessage = if (res.success) "Committed successfully" else res.errorMessage ?: "Commit failed") }
         refreshGitStudio(dir)
+    }
+
+    /**
+     * §6.11: commits exactly [paths] (the moved file plus the files whose
+     * imports were updated) in one commit. Unlike `gitCommit` this never
+     * stages the whole tree, so unrelated changes stay uncommitted.
+     * Returns a short human message for the toast.
+     */
+    fun commitPaths(paths: List<String>, message: String, targetDirectory: File? = null): String {
+        val dir = targetDirectory ?: host.state().activeProject?.let { workspaceRootFor(it) }
+            ?: return "Moved, but no project is open to commit in"
+        for (path in paths) {
+            val staged = gitDomainController.stageFile(dir, path)
+            if (!staged.success) return "Moved, imports updated, commit failed: ${staged.errorMessage ?: "could not stage $path"}"
+        }
+        val res = gitDomainController.commitDetailed(dir, message)
+        if (res.success) refreshGitStudio(dir)
+        return if (res.success) "Moved and committed" else "Moved, imports updated, commit failed: ${res.errorMessage ?: "unknown error"}"
     }
 
     fun gitCreateBranch(name: String, targetDirectory: File? = null) {

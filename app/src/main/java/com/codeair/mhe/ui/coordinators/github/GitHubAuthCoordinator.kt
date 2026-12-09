@@ -26,6 +26,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/** Real import preview for one repo+branch (§6.6): size and file count from GitHub, never estimated. */
+data class RepoImportPreview(
+    val sizeBytes: Long,
+    val fileCount: Int,
+    /** True when GitHub truncated the recursive tree: the count is a lower bound. */
+    val truncated: Boolean = false,
+    val language: String = "",
+)
 
 /**
  * GitHub authentication + repository-clone coordinator (Milestone 1).
@@ -252,11 +262,70 @@ class GitHubAuthCoordinator(
     }
 
     fun cloneGitHubRepository(repository: GitHubRepository) {
+        cloneGitHubRepository(repository, repository.defaultBranch, linkFuturePushes = true)
+    }
+
+    /**
+     * Direct GitHub import (§6.6): clones [branch] of [repository]. With
+     * [linkFuturePushes] on (default) the clone keeps its origin remote, so
+     * commits from Conzyx push to this repo; with it off the origin remote
+     * is removed right after the clone, so nothing can push to GitHub by
+     * accident. Removing origin is part of the clone: if it fails, the
+     * import fails instead of silently leaving pushes linked.
+     */
+    fun cloneGitHubRepository(repository: GitHubRepository, branch: String, linkFuturePushes: Boolean) {
         if (host.state().githubAuthStatus != GitHubAuthStatus.CONNECTED) {
             host.updateState { it.copy(githubAuthStatus = GitHubAuthStatus.DISCONNECTED, githubMessage = "Connect GitHub again") }
             return
         }
-        cloneGitRepository(repository.cloneUrl, repository.fullName, repository.defaultBranch, useGitHubCli = true)
+        cloneGitRepository(
+            repository.cloneUrl,
+            repository.fullName,
+            branch.takeIf { it.isNotBlank() } ?: repository.defaultBranch,
+            useGitHubCli = true,
+            keepOrigin = linkFuturePushes,
+        )
+    }
+
+    /** Branches of a repo, newest activity first, via the authenticated `gh` CLI. Empty when the call fails. */
+    fun repoBranches(repoFullName: String): List<String> {
+        val (exit, output) = runCatching {
+            runGitHubCli(listOf("api", "repos/$repoFullName/branches", "--paginate", "--jq", ".[].name"))
+        }.getOrElse { return emptyList() }
+        if (exit != 0) return emptyList()
+        return output.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.distinct().toList()
+    }
+
+    /**
+     * Import preview (§6.6): real size (KB from the repo payload) and real
+     * file count (recursive git tree on [branch]) from the authenticated
+     * `gh` CLI. Null when either call fails, so the UI shows no preview
+     * rather than invented numbers.
+     */
+    fun repoImportPreview(repoFullName: String, branch: String): RepoImportPreview? {
+        return runCatching {
+            val (repoExit, repoOut) = runGitHubCli(
+                listOf("api", "repos/$repoFullName", "--jq", "{size: .size, language: .language}")
+            )
+            check(repoExit == 0) { "Could not read repository $repoFullName" }
+            val repoJson = JSONObject(repoOut)
+            val sizeKb = repoJson.optLong("size", -1L).takeIf { it >= 0 } ?: return null
+            val language = repoJson.optString("language").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+            val (treeExit, treeOut) = runGitHubCli(
+                listOf(
+                    "api", "repos/$repoFullName/git/trees/$branch?recursive=1",
+                    "--jq", "{count: (.tree | map(select(.type == \"blob\")) | length), truncated: .truncated}",
+                )
+            )
+            check(treeExit == 0) { "Could not read the file tree of $repoFullName@$branch" }
+            val treeJson = JSONObject(treeOut)
+            RepoImportPreview(
+                sizeBytes = sizeKb * 1024L,
+                fileCount = treeJson.optInt("count", -1).takeIf { it >= 0 } ?: return null,
+                truncated = treeJson.optBoolean("truncated", false),
+                language = language,
+            )
+        }.getOrNull()
     }
 
     /**
@@ -272,7 +341,7 @@ class GitHubAuthCoordinator(
         cloneJob?.cancel()
     }
 
-    private fun cloneGitRepository(url: String, repositoryName: String?, branch: String?, useGitHubCli: Boolean) {
+    private fun cloneGitRepository(url: String, repositoryName: String?, branch: String?, useGitHubCli: Boolean, keepOrigin: Boolean = true) {
         if (host.state().gitCloneRunning || host.state().projectImporting || host.state().isRunning || host.state().projectTerminalRunning) return
         val normalized = runCatching { validateGitUrl(url) }.getOrElse { error ->
             host.updateState { it.copy(toastMessage = error.message ?: "Enter a valid public HTTPS Git URL") }
@@ -323,6 +392,28 @@ class GitHubAuthCoordinator(
                         val exit = process.waitFor()
                         val details = output.readText().trim()
                         check(exit == 0) { details.takeLast(600).ifBlank { "Git clone failed with exit code $exit" } }
+                        if (!keepOrigin) {
+                            // "Link future pushes" off: drop the origin
+                            // remote now, while the clone is still
+                            // in-flight, so no later push can reach GitHub.
+                            val unlinked = File(host.appContext.cacheDir, "git-unlink-${System.nanoTime()}.log")
+                            try {
+                                val unlink = installer.process(
+                                    installed.proot,
+                                    installed.rootfs,
+                                    workspace,
+                                    environment,
+                                    listOf("git", "remote", "remove", "origin"),
+                                    guestWorkspacePath = "/workspace/${identity.slug}",
+                                    outputFile = unlinked,
+                                )
+                                check(unlink.waitFor() == 0) {
+                                    "Clone succeeded but the origin remote could not be removed, so future pushes would still go to GitHub"
+                                }
+                            } finally {
+                                unlinked.delete()
+                            }
+                        }
                         val metadata = detectImportedProjectMetadata(workspace)
                         Project(
                             id = projectId,
@@ -453,7 +544,7 @@ class GitHubAuthCoordinator(
                 "--paginate",
                 endpoint,
                 "--jq",
-                ".[] | [.full_name, .clone_url, (.private | tostring), .default_branch, .description, .updated_at, .owner.login, .owner.type] | @tsv",
+                ".[] | [.full_name, .clone_url, (.private | tostring), .default_branch, .description, .updated_at, .owner.login, .owner.type, .language] | @tsv",
             ),
         )
         check(exit == 0) {
@@ -465,7 +556,7 @@ class GitHubAuthCoordinator(
         output.lineSequence()
             .filter { it.isNotBlank() }
             .forEach { line ->
-                val fields = line.split("\t", limit = 8)
+                val fields = line.split("\t", limit = 9)
                 if (fields.size < 6) return@forEach
                 val fullName = fields[0].trim().takeIf(String::isNotBlank) ?: return@forEach
                 repositories[fullName] = GitHubRepository(
@@ -477,6 +568,7 @@ class GitHubAuthCoordinator(
                     updatedAt = fields[5].trim(),
                     ownerLogin = fields.getOrElse(6) { "" }.trim(),
                     ownerType = fields.getOrElse(7) { "" }.trim(),
+                    language = fields.getOrElse(8) { "" }.trim().takeIf { it != "null" }.orEmpty(),
                 )
             }
         return repositories.values.toList()

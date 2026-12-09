@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.sp
  * Mobile-optimized coding symbol and action toolbar.
  * Provides instant access to coding symbols, brackets, indentation, and cursor movement
  * without needing to switch keyboards on mobile devices.
+ *
+ * §9.1: the action buttons carry visible text labels (Undo / Redo / Fold /
+ * Find / Save), not icon-only glyphs.
  */
 @Composable
 fun CodingToolbar(
@@ -40,6 +43,10 @@ fun CodingToolbar(
     canRedo: Boolean = false,
     onUndo: (() -> Unit)? = null,
     onRedo: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+    onFind: (() -> Unit)? = null,
+    onSave: (() -> Unit)? = null,
+    canSave: Boolean = false,
 ) {
     val scrollState = rememberScrollState()
 
@@ -58,7 +65,7 @@ fun CodingToolbar(
         ) {
             if (onUndo != null) {
                 ToolbarButton(
-                    label = "↶",
+                    label = "Undo",
                     description = "Undo",
                     enabled = canUndo,
                     onClick = onUndo,
@@ -66,11 +73,20 @@ fun CodingToolbar(
             }
             if (onRedo != null) {
                 ToolbarButton(
-                    label = "↷",
+                    label = "Redo",
                     description = "Redo",
                     enabled = canRedo,
                     onClick = onRedo,
                 )
+            }
+            if (onFold != null) {
+                ToolbarButton(label = "Fold", description = "Fold block at cursor", onClick = onFold)
+            }
+            if (onFind != null) {
+                ToolbarButton(label = "Find", description = "Find in file", onClick = onFind)
+            }
+            if (onSave != null) {
+                ToolbarButton(label = "Save", description = "Save file", enabled = canSave, onClick = onSave)
             }
 
             ToolbarButton(label = "Tab", description = "Indent") {

@@ -25,6 +25,7 @@ data class GitHubRepository(
     val updatedAt: String,
     val ownerLogin: String = "",
     val ownerType: String = "",
+    val language: String = "",
 )
 
 data class GitHubIssue(
@@ -114,6 +115,7 @@ open class GitHubClient {
                     updatedAt = item.optString("updated_at"),
                     ownerLogin = owner?.optString("login").orEmpty(),
                     ownerType = owner?.optString("type").orEmpty(),
+                    language = item.optString("language", ""),
                 )
                 result[repo.fullName] = repo
             }
@@ -471,6 +473,8 @@ open class GitHubClient {
             merged = json.optBoolean("merged", false),
             mergeable = if (json.isNull("mergeable")) null else json.optBoolean("mergeable"),
             mergeableState = json.optString("mergeable_state", "unknown"),
+            additions = json.optInt("additions", 0),
+            deletions = json.optInt("deletions", 0),
         )
     }
 
