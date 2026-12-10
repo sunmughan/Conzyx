@@ -2694,9 +2694,8 @@ private fun formatMegabytes(bytes: Long): String = "%.1f MB".format(bytes / 1_04
 // MCP (real live count) / GitHub destinations, My Tricks with the real
 // count badge, Daily hours from real per-day usage, real trick streak with
 // week strip and subtitle, Trick of the day, and Recents from sessionHistory.
-@Composable
 /** One item inside a screen's three-dot menu. */
-data class HeaderMenuItem(val label: String, val onClick: () -> Unit, val enabled: Boolean = true)
+data class HeaderMenuItem(val label: String, val enabled: Boolean = true, val onClick: () -> Unit)
 
 /**
  * The clean header on every screen (Freebuff layout): hamburger left,
