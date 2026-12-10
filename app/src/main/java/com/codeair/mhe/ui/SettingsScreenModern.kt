@@ -2459,7 +2459,6 @@ private fun formatTransferEta(downloaded: Long, total: Long, bytesPerSecond: Lon
 }
 
 @Composable
-@Composable
 private fun SettingsGroupLabel(label: String) {
     Text(
         label,
@@ -2586,6 +2585,7 @@ private fun AboutScreen(
     }
 }
 
+@Composable
 private fun SettingsAccordion(
     title: String,
     subtitle: String,

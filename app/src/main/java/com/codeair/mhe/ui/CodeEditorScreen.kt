@@ -55,6 +55,7 @@ import com.codeair.mhe.runtime.SymbolGraph
 import com.codeair.mhe.runtime.SymbolKind
 import com.codeair.mhe.runtime.SymbolNode
 import com.codeair.mhe.runtime.SymbolReference
+import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType

@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -1813,6 +1814,7 @@ private fun AddRoleDialog(
  * access is really on, the real "Can use" tool list, the guardrails,
  * and real recent runs recorded under this role.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelText: String, onRunRole: (RoleAgent) -> Unit) {
     val provider = viewedRole.provider ?: state.agentKind
@@ -2207,7 +2209,7 @@ private enum class RunTraceKind(val title: String, val pending: String) {
  * thought. Null = a run-level event (approval, preview, finished) that
  * fits none of the four traces. Pure.
  */
-internal fun runTraceKindFor(item: com.codeair.mhe.model.ActivityItem): RunTraceKind? {
+private fun runTraceKindFor(item: com.codeair.mhe.model.ActivityItem): RunTraceKind? {
     if (item.title == "Task completed" && item.detail.contains("finished successfully")) return null
     val tool = when {
         item.title.startsWith("Running ") -> item.title.removePrefix("Running ").substringBefore(" ")
