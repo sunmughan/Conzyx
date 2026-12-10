@@ -103,13 +103,15 @@ class McpRegistryRemoveTest {
 
     @Test
     fun installFromTemplateRejectsSecretNamesInEnvOverrides() {
+        // brave-search carries a required secret but is not seeded, so
+        // absence after the refusal still proves nothing was installed.
         try {
-            registry.installFromTemplate("github", mapOf("GITHUB_PERSONAL_ACCESS_TOKEN" to "shhh"))
+            registry.installFromTemplate("brave-search", mapOf("BRAVE_API_KEY" to "shhh"))
             fail("expected IllegalArgumentException")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message!!.contains("GITHUB_PERSONAL_ACCESS_TOKEN"))
+            assertTrue(e.message!!.contains("BRAVE_API_KEY"))
         }
-        assertNull(registry.getServer("github"))
+        assertNull(registry.getServer("brave-search"))
     }
 
     @Test
