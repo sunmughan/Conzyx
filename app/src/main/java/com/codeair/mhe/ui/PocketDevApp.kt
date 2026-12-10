@@ -3009,14 +3009,10 @@ private fun RootScreenHost(
                     currentScreen = screen,
                     onNavigate = { destination ->
                         when (destination) {
-                            // Gap fix (drawer 2.5): Home is the active
-                            // project's chat; with no project yet it falls
-                            // back to the projects list.
-                            RootScreen.HOME -> {
-                                val project = state.activeProject
-                                if (project != null) viewModel.openProject(project)
-                                else onSelectScreen(RootScreen.HOME)
-                            }
+                            // Home always shows the Home screen, even with
+                            // an active project; the project stays reachable
+                            // from Recents and the Projects tab.
+                            RootScreen.HOME -> onSelectScreen(RootScreen.HOME)
                             else -> onSelectScreen(destination)
                         }
                     },
@@ -3102,8 +3098,9 @@ private fun RootScreenHost(
             Box(Modifier.weight(1f).fillMaxWidth()) {
             when (screen) {
                 // Home is a real screen now (HTML §1): the empty state with
-                // "+ New project", chips and the composer. With an active
-                // project the drawer opens that project's chat instead.
+                // "+ New project", chips and the composer. It is the launch
+                // screen and the drawer Home destination, even with an
+                // active project.
                 RootScreen.HOME -> HomeScreen(
                     executionMode = state.executionMode,
                     projectName = state.activeProject?.name,

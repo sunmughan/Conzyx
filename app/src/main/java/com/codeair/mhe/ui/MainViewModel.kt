@@ -1000,7 +1000,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .getOrDefault(com.codeair.mhe.ui.theme.AppThemeMode.DARK),
             projects = initialProjects,
             activeProject = initialActiveProject,
-            workspaceVisible = isWarmReady && initialActiveProject != null,
+            // Launch always lands on Home: the last project stays set (so
+            // Home shows it and Recents/Projects can reopen it) but the
+            // workspace only opens when the user taps a project.
+            workspaceVisible = false,
             projectChats = initialChats,
             activeChatId = initialActiveChatId,
             messages = initialMessages,
