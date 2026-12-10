@@ -368,6 +368,7 @@ private enum class WorkspaceTab(val label: String, val icon: ImageVector) {
     PREVIEW("Browser", Icons.Default.Language),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PocketDevApp(
     viewModel: MainViewModel = viewModel(),
