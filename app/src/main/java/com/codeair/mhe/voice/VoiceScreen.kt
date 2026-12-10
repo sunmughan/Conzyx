@@ -54,7 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 import kotlinx.coroutines.delay
 
 /** The six built-in commands, exactly as the design lists them. */
@@ -89,8 +89,11 @@ data class VoiceRunState(
 )
 
 /**
- * Voice commands list + ShowStatus, as the design shows them. The six
- * built-in commands are always the list: there is no custom-command store,
+ * Voice commands list + Show Status, as the design shows them. Entry
+ * screen: Voice Commands (the six built-in commands). Sub-screen: Show
+ * Status (already ShowStatusScreen; back returns to Voice Commands).
+ *
+ * The six built-in commands are always the list: there is no custom-command store,
  * so an empty custom list never shows as an empty screen.
  *
  * Actions return a one-line status shown under the list; [onOpenGitHub]
@@ -158,16 +161,24 @@ fun VoiceScreen(
             modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Green mic action (the top bar lives in PocketDevApp, outside
-            // this file): opens ShowStatus, which starts listening.
+            // Orange mic action (the top bar lives in PocketDevApp, outside
+            // this file): opens Show Status, which starts listening.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 IconButton(
                     onClick = { showStatus = true },
-                    modifier = Modifier.background(PocketGreen, CircleShape).size(40.dp),
+                    modifier = Modifier.background(PocketOrange, CircleShape).size(40.dp),
                 ) {
                     Icon(Icons.Default.Mic, contentDescription = "Listen", tint = Color.Black)
                 }
             }
+            Text(
+                "Voice commands",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 "Say the wake phrase, then one of these. Commands work in chat, terminal and agent runs.",
                 fontSize = 13.sp,
@@ -194,7 +205,7 @@ fun VoiceScreen(
     }
 }
 
-/** The ShowStatus phone: listening state, spoken status, run card. */
+/** The Show Status sub-screen: listening state, spoken status, run card. Back returns to Voice Commands. */
 @Composable
 private fun ShowStatusScreen(
     runState: VoiceRunState,
@@ -288,7 +299,7 @@ private fun ShowStatusScreen(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("ShowStatus", fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, softWrap = false)
+            Text("Show status", fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, softWrap = false)
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -319,8 +330,8 @@ private fun ShowStatusScreen(
             Button(
                 onClick = { startListening() },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PocketGreen,
-                    contentColor = Color(0xFF061400),
+                    containerColor = PocketOrange,
+                    contentColor = Color(0xFF241107),
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),

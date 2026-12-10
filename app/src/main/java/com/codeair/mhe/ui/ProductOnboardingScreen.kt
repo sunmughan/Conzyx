@@ -271,7 +271,7 @@ fun ProductOnboardingScreen(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = PocketGreen, contentColor = Color.Black,
+                                containerColor = PocketOrange, contentColor = Color.Black,
                             ),
                         ) {
                             Text("Get started", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
@@ -291,7 +291,7 @@ fun ProductOnboardingScreen(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = PocketGreen, contentColor = Color.Black,
+                                containerColor = PocketOrange, contentColor = Color.Black,
                             ),
                         ) {
                             Text("Continue", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
@@ -311,7 +311,7 @@ fun ProductOnboardingScreen(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = PocketGreen, contentColor = Color.Black,
+                                containerColor = PocketOrange, contentColor = Color.Black,
                             ),
                         ) {
                             Text("Create my first project", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
@@ -456,7 +456,7 @@ private fun OnboardingPermissionRow(
             } else {
                 Button(
                     onClick = onAction,
-                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 ) {
                     Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)

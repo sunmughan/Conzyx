@@ -1,8 +1,10 @@
 package com.codeair.mhe.git.ui
 
+import com.codeair.mhe.ui.AnimatedDropdownMenu
 import com.codeair.mhe.ui.ConzyxHeader
 import com.codeair.mhe.ui.HeaderMenuItem
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
@@ -26,23 +28,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.RocketLaunch
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,25 +51,21 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,7 +73,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -106,39 +99,30 @@ import com.codeair.mhe.network.PullRequestMergeMethod
 import com.codeair.mhe.ui.GitHubAuthStatus
 import com.codeair.mhe.ui.coordinators.github.RepoImportPreview
 import com.codeair.mhe.ui.relativeTimeFromGithubIso
+import com.codeair.mhe.ui.theme.AstryxRadiusContainer
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import com.codeair.mhe.workspace.WorkspaceCheckpoint
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 
-/** Top-level Studio tabs (§6.2): exactly the HTML's four. The old
- * staging/branches/history tabs live under Repos, where they belong. */
-private enum class GitStudioTab(val title: String, val icon: ImageVector) {
-    REPOS("Repos", Icons.Default.Code),
-    WORKFLOWS("Workflows", Icons.Default.PlayArrow),
-    PULL_REQUESTS("Pull requests", Icons.Default.CallMerge),
-    ISSUES("Issues", Icons.Default.Error)
-}
+/**
+ * GitHub hub: one purpose per screen. HUB is the entry (connected repo,
+ * account and status only, plus one row per job). AUTONOMOUS is reached
+ * from an issue, so it goes back to ISSUES; every other screen goes
+ * back to HUB. Nothing is hidden: every section of the old two-level
+ * tab screen lives on exactly one of these.
+ */
+internal enum class GitHubSubScreen { HUB, REPOSITORIES, STAGING, BRANCHES, COMMITS, CHECKPOINTS, RELEASES, WORKFLOWS, PULL_REQUESTS, ISSUES, AUTONOMOUS }
 
-/** Sub-tabs of the Repos top tab: the repo list plus the local git work. */
-private enum class ReposSubTab(val title: String) {
-    REPOSITORIES("Repositories"),
-    STAGING("Staging"),
-    BRANCHES("Branches"),
-    CHECKPOINTS("Checkpoints"),
-    COMMITS("Commits"),
-    RELEASES("Releases")
-}
-
-/** Sub-tabs of the Issues top tab. */
-private enum class IssuesSubTab(val title: String) {
-    ISSUES("Issues"),
-    AUTONOMOUS("Autonomous")
+/** Back goes to the screen the user came from; HUB is the entry. Pure. */
+internal fun githubSubScreenParent(sub: GitHubSubScreen): GitHubSubScreen? = when (sub) {
+    GitHubSubScreen.HUB -> null
+    GitHubSubScreen.AUTONOMOUS -> GitHubSubScreen.ISSUES
+    else -> GitHubSubScreen.HUB
 }
 
 /** "48 MB, 1,248 files" style size for the import preview (§6.6). */
@@ -206,10 +190,20 @@ fun GitHubStudioScreen(
     prStats: Map<Int, GitHubPrStats> = emptyMap(),
     onOpenUrl: (String) -> Unit = {},
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var subScreen by rememberSaveable { mutableStateOf(GitHubSubScreen.HUB) }
     var viewingDiff by rememberSaveable { mutableStateOf(false) }
     var showImport by rememberSaveable { mutableStateOf(false) }
     var importRepo by remember { mutableStateOf<GitHubRepository?>(null) }
+    // System back closes the overlay first (diff, then import), else
+    // walks the hub chain. The refresh stays the coordinator's single
+    // onRefresh; sub-screens only render their slice of the same data.
+    BackHandler(enabled = viewingDiff || showImport || subScreen != GitHubSubScreen.HUB) {
+        when {
+            viewingDiff -> viewingDiff = false
+            showImport -> showImport = false
+            else -> subScreen = githubSubScreenParent(subScreen) ?: GitHubSubScreen.HUB
+        }
+    }
 
     if (viewingDiff) {
         val fileDiffs = remember(rawDiffOutput) { GitDiffParser.parse(rawDiffOutput) }
@@ -276,123 +270,228 @@ fun GitHubStudioScreen(
                     Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = { showImport = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Import a repo", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             } else {
-            // G1: the Studio home screen shows the latest runs above the
-            // tab row (the full list stays under the Workflows tab).
-            if (GitStudioTab.entries[selectedTab] == GitStudioTab.REPOS && workflowRuns.isNotEmpty()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Latest workflow runs", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false)
-                    workflowRuns.take(3).forEach { run -> WorkflowRunRow(run) }
-                }
-            }
-
-            PrimaryScrollableTabRow(
-                selectedTabIndex = selectedTab,
-                edgePadding = 12.dp
-            ) {
-                GitStudioTab.entries.forEachIndexed { index, tab ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(tab.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (tab == GitStudioTab.PULL_REQUESTS) {
-                                    // G9: the real open-PR count on the tab.
-                                    val openCount = pullRequests.count { it.state == "open" }
-                                    Spacer(Modifier.width(4.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
-                                        Text(
-                                            "$openCount open",
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.title, modifier = Modifier.size(16.dp)) }
+                when (subScreen) {
+                    GitHubSubScreen.HUB -> GitHubHub(
+                        connectedRepo = connectedRepo,
+                        githubLogin = githubLogin,
+                        githubAuthStatus = githubAuthStatus,
+                        statusInfo = statusInfo,
+                        openIssueCount = issues.count { it.state == "open" },
+                        openPrCount = pullRequests.count { it.state == "open" },
+                        workflowRunCount = workflowRuns.size,
+                        onOpen = { subScreen = it },
                     )
-                }
-            }
-
-            when (GitStudioTab.entries[selectedTab]) {
-                GitStudioTab.REPOS -> ReposTopTab(
-                    repo = connectedRepo,
-                    repositories = repositories,
-                    repositoriesLoading = repositoriesLoading,
-                    repositoriesMessage = repositoriesMessage,
-                    onRefreshRepositories = onRefreshRepositories,
-                    onImportRepo = { repo -> importRepo = repo; showImport = true },
-                    onShowImport = { importRepo = null; showImport = true },
-                    statusInfo = statusInfo,
-                    branches = branches,
-                    commits = commits,
-                    checkpoints = checkpoints,
-                    releases = releases,
-                    onStageFile = onStageFile,
-                    onStageAll = onStageAll,
-                    onUnstageFile = onUnstageFile,
-                    onUnstageAll = onUnstageAll,
-                    onDiscardFile = onDiscardFile,
-                    onDiscardAll = onDiscardAll,
-                    onCommit = onCommit,
-                    onViewDiff = { viewingDiff = true },
-                    onCreateBranch = onCreateBranch,
-                    onCheckoutBranch = onCheckoutBranch,
-                    onDeleteBranch = onDeleteBranch,
-                    onMergeBranch = onMergeBranch,
-                    onRebaseBranch = onRebaseBranch,
-                    onPush = onPush,
-                    allowGitPush = allowGitPush,
-                    onPull = onPull,
-                    onResetToCommit = onResetToCommit,
-                    onRestoreCheckpoint = onRestoreCheckpoint,
-                    onCreateCheckpoint = onCreateCheckpoint,
-                )
-                GitStudioTab.WORKFLOWS -> ActionsSection(workflowRuns)
-                GitStudioTab.PULL_REQUESTS -> {
-                    if (connectedRepo == null) {
-                        NoLinkedRepo(onImport = { showImport = true })
-                    } else {
-                        PullRequestsSection(
-                            pullRequests,
-                            prStats,
-                            onMergePullRequest,
-                            onOpenUrl,
+                    GitHubSubScreen.REPOSITORIES -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Repositories") { subScreen = GitHubSubScreen.HUB }
+                        ReposSection(
+                            repo = connectedRepo,
+                            repositories = repositories,
+                            repositoriesLoading = repositoriesLoading,
+                            repositoriesMessage = repositoriesMessage,
+                            onRefreshRepositories = onRefreshRepositories,
+                            onImportRepo = { repo -> importRepo = repo; showImport = true },
+                            onShowImport = { importRepo = null; showImport = true },
                         )
                     }
-                }
-                GitStudioTab.ISSUES -> {
-                    if (connectedRepo == null) {
-                        NoLinkedRepo(onImport = { showImport = true })
-                    } else {
-                        IssuesTopTab(
+                    GitHubSubScreen.STAGING -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Staging") { subScreen = GitHubSubScreen.HUB }
+                        StagingTab(
+                            statusInfo = statusInfo,
+                            onStageFile = onStageFile,
+                            onStageAll = onStageAll,
+                            onUnstageFile = onUnstageFile,
+                            onUnstageAll = onUnstageAll,
+                            onDiscardFile = onDiscardFile,
+                            onDiscardAll = onDiscardAll,
+                            onCommit = onCommit,
+                            onViewDiff = { viewingDiff = true },
+                        )
+                    }
+                    GitHubSubScreen.BRANCHES -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Branches") { subScreen = GitHubSubScreen.HUB }
+                        BranchesTab(
+                            branches = branches,
+                            currentBranch = statusInfo.currentBranch,
+                            onCreateBranch = onCreateBranch,
+                            onCheckoutBranch = onCheckoutBranch,
+                            onDeleteBranch = onDeleteBranch,
+                            onMergeBranch = onMergeBranch,
+                            onRebaseBranch = onRebaseBranch,
+                            onPush = onPush,
+                            allowGitPush = allowGitPush,
+                            onPull = onPull,
+                        )
+                    }
+                    GitHubSubScreen.COMMITS -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Commits") { subScreen = GitHubSubScreen.HUB }
+                        CommitsTab(commits = commits, onResetToCommit = onResetToCommit)
+                    }
+                    GitHubSubScreen.CHECKPOINTS -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Checkpoints") { subScreen = GitHubSubScreen.HUB }
+                        CheckpointsTab(
+                            checkpoints = checkpoints,
+                            onRestoreCheckpoint = onRestoreCheckpoint,
+                            onCreateCheckpoint = onCreateCheckpoint,
+                        )
+                    }
+                    GitHubSubScreen.RELEASES -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Releases") { subScreen = GitHubSubScreen.HUB }
+                        ReleasesSection(releases)
+                    }
+                    GitHubSubScreen.WORKFLOWS -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Workflows") { subScreen = GitHubSubScreen.HUB }
+                        ActionsSection(workflowRuns)
+                    }
+                    GitHubSubScreen.PULL_REQUESTS -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Pull requests") { subScreen = GitHubSubScreen.HUB }
+                        if (connectedRepo == null) {
+                            NoLinkedRepo(onImport = { showImport = true })
+                        } else {
+                            PullRequestsSection(pullRequests, prStats, onMergePullRequest, onOpenUrl)
+                        }
+                    }
+                    GitHubSubScreen.ISSUES -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Issues") { subScreen = GitHubSubScreen.HUB }
+                        if (connectedRepo == null) {
+                            NoLinkedRepo(onImport = { showImport = true })
+                        } else {
+                            IssuesSection(
+                                issues = issues,
+                                onCreateIssue = onCreateIssue,
+                                onOpenAutonomous = { subScreen = GitHubSubScreen.AUTONOMOUS },
+                            )
+                        }
+                    }
+                    GitHubSubScreen.AUTONOMOUS -> Column(Modifier.fillMaxSize()) {
+                        GitHubSubScreenBar("Autonomous") { subScreen = GitHubSubScreen.ISSUES }
+                        AutonomousWorkflowTab(
                             issues = issues,
                             workflowState = workflowState,
-                            onCreateIssue = onCreateIssue,
                             onStartWorkflow = onStartAutonomousWorkflow,
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Back bar for a GitHub sub-screen: one back arrow and a short title. */
+@Composable
+private fun GitHubSubScreenBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** One row that opens a GitHub sub-screen. Short label, chevron, nothing else. */
+@Composable
+private fun GitHubNavRow(title: String, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(AstryxRadiusContainer),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * GitHub Hub: connected repo, account and status summary only, then one
+ * row per job in the old top-tab / sub-tab order. No refresh of its own:
+ * it renders the same slices the coordinator already refreshed.
+ */
+@Composable
+private fun GitHubHub(
+    connectedRepo: String?,
+    githubLogin: String?,
+    githubAuthStatus: GitHubAuthStatus,
+    statusInfo: GitStatusInfo,
+    openIssueCount: Int,
+    openPrCount: Int,
+    workflowRunCount: Int,
+    onOpen: (GitHubSubScreen) -> Unit,
+) {
+    val authLabel = when (githubAuthStatus) {
+        GitHubAuthStatus.CONNECTED -> "Connected"
+        GitHubAuthStatus.STARTING, GitHubAuthStatus.AWAITING_USER -> "Connecting…"
+        GitHubAuthStatus.ERROR -> "Error"
+        GitHubAuthStatus.DISCONNECTED -> "Not connected"
+    }
+    val changeCount = statusInfo.stagedFiles.size + statusInfo.unstagedFiles.size + statusInfo.untrackedFiles.size
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(connectedRepo ?: "No repo linked", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Account: ${githubLogin ?: "Not connected"}", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("GitHub: $authLabel", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text("Branch: ${statusInfo.currentBranch.ifBlank { "No branch" }}", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$changeCount changed files", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text("$openIssueCount open issues · $openPrCount open PRs · $workflowRunCount workflow runs", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
         }
+        // Old top-tab / sub-tab order: Repos, Staging, Branches,
+        // Checkpoints, Commits, Releases, Workflows, Pull requests, Issues.
+        item { GitHubNavRow("Repositories") { onOpen(GitHubSubScreen.REPOSITORIES) } }
+        item { GitHubNavRow("Staging") { onOpen(GitHubSubScreen.STAGING) } }
+        item { GitHubNavRow("Branches") { onOpen(GitHubSubScreen.BRANCHES) } }
+        item { GitHubNavRow("Checkpoints") { onOpen(GitHubSubScreen.CHECKPOINTS) } }
+        item { GitHubNavRow("Commits") { onOpen(GitHubSubScreen.COMMITS) } }
+        item { GitHubNavRow("Releases") { onOpen(GitHubSubScreen.RELEASES) } }
+        item { GitHubNavRow("Workflows") { onOpen(GitHubSubScreen.WORKFLOWS) } }
+        item { GitHubNavRow("Pull requests") { onOpen(GitHubSubScreen.PULL_REQUESTS) } }
+        item { GitHubNavRow("Issues") { onOpen(GitHubSubScreen.ISSUES) } }
     }
 }
 
@@ -415,131 +514,6 @@ private fun NoLinkedRepo(onImport: () -> Unit) {
         )
         Spacer(Modifier.height(16.dp))
         DirectGitHubImportCard(onImport = onImport)
-    }
-}
-
-/** Repos top tab (§6.2): the repo list plus the local git work underneath it. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ReposTopTab(
-    repo: String?,
-    repositories: List<GitHubRepository>,
-    repositoriesLoading: Boolean,
-    repositoriesMessage: String?,
-    onRefreshRepositories: () -> Unit,
-    onImportRepo: (GitHubRepository) -> Unit,
-    onShowImport: () -> Unit,
-    statusInfo: GitStatusInfo,
-    branches: List<GitBranchInfo>,
-    commits: List<GitCommitInfo>,
-    checkpoints: List<WorkspaceCheckpoint>,
-    releases: List<GitHubRelease>,
-    onStageFile: (String) -> Unit,
-    onStageAll: () -> Unit,
-    onUnstageFile: (String) -> Unit,
-    onUnstageAll: () -> Unit,
-    onDiscardFile: (String) -> Unit,
-    onDiscardAll: () -> Unit,
-    onCommit: (String, Boolean, Boolean) -> Unit,
-    onViewDiff: () -> Unit,
-    onCreateBranch: (String) -> Unit,
-    onCheckoutBranch: (String) -> Unit,
-    onDeleteBranch: (String) -> Unit,
-    onMergeBranch: (String) -> Unit,
-    onRebaseBranch: (String) -> Unit,
-    onPush: () -> Unit,
-    allowGitPush: Boolean,
-    onPull: () -> Unit,
-    onResetToCommit: (String, GitResetMode) -> Unit,
-    onRestoreCheckpoint: (String) -> Unit,
-    onCreateCheckpoint: (String) -> Unit,
-) {
-    var subTab by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        PrimaryScrollableTabRow(selectedTabIndex = subTab, edgePadding = 12.dp) {
-            ReposSubTab.entries.forEachIndexed { idx, tab ->
-                Tab(
-                    selected = subTab == idx,
-                    onClick = { subTab = idx },
-                    text = { Text(tab.title, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                )
-            }
-        }
-        when (ReposSubTab.entries[subTab]) {
-            ReposSubTab.REPOSITORIES -> ReposSection(
-                repo = repo,
-                repositories = repositories,
-                repositoriesLoading = repositoriesLoading,
-                repositoriesMessage = repositoriesMessage,
-                onRefreshRepositories = onRefreshRepositories,
-                onImportRepo = onImportRepo,
-                onShowImport = onShowImport,
-            )
-            ReposSubTab.STAGING -> StagingTab(
-                statusInfo = statusInfo,
-                onStageFile = onStageFile,
-                onStageAll = onStageAll,
-                onUnstageFile = onUnstageFile,
-                onUnstageAll = onUnstageAll,
-                onDiscardFile = onDiscardFile,
-                onDiscardAll = onDiscardAll,
-                onCommit = onCommit,
-                onViewDiff = onViewDiff
-            )
-            ReposSubTab.BRANCHES -> BranchesTab(
-                branches = branches,
-                currentBranch = statusInfo.currentBranch,
-                onCreateBranch = onCreateBranch,
-                onCheckoutBranch = onCheckoutBranch,
-                onDeleteBranch = onDeleteBranch,
-                onMergeBranch = onMergeBranch,
-                onRebaseBranch = onRebaseBranch,
-                onPush = onPush,
-                allowGitPush = allowGitPush,
-                onPull = onPull
-            )
-            ReposSubTab.CHECKPOINTS -> CheckpointsTab(
-                checkpoints = checkpoints,
-                onRestoreCheckpoint = onRestoreCheckpoint,
-                onCreateCheckpoint = onCreateCheckpoint,
-            )
-            ReposSubTab.COMMITS -> CommitsTab(
-                commits = commits,
-                onResetToCommit = onResetToCommit
-            )
-            ReposSubTab.RELEASES -> ReleasesSection(releases)
-        }
-    }
-}
-
-/** Issues top tab (§6.2): the issue list plus the autonomous issue-to-PR engine. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun IssuesTopTab(
-    issues: List<GitHubIssue>,
-    workflowState: WorkflowExecutionState,
-    onCreateIssue: (String, String) -> Unit,
-    onStartWorkflow: (GitHubIssue) -> Unit,
-) {
-    var subTab by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        PrimaryScrollableTabRow(selectedTabIndex = subTab, edgePadding = 12.dp) {
-            IssuesSubTab.entries.forEachIndexed { idx, tab ->
-                Tab(
-                    selected = subTab == idx,
-                    onClick = { subTab = idx },
-                    text = { Text(tab.title, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                )
-            }
-        }
-        when (IssuesSubTab.entries[subTab]) {
-            IssuesSubTab.ISSUES -> IssuesSection(issues, onCreateIssue)
-            IssuesSubTab.AUTONOMOUS -> AutonomousWorkflowTab(
-                issues = issues,
-                workflowState = workflowState,
-                onStartWorkflow = onStartWorkflow
-            )
-        }
     }
 }
 
@@ -614,7 +588,7 @@ private fun StagingTab(
                                 }
                             },
                             enabled = commitMessage.isNotBlank() || amend,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Commit", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -766,7 +740,6 @@ private fun BranchesTab(
     var newBranchName by rememberSaveable { mutableStateOf("") }
     var showNewBranch by rememberSaveable { mutableStateOf(false) }
     var branchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedBranchForAction by remember { mutableStateOf<GitBranchInfo?>(null) }
     var showPushConfirm by remember { mutableStateOf(false) }
     val filteredBranches = branches.filter { it.name.contains(branchQuery, ignoreCase = true) }
 
@@ -1072,7 +1045,7 @@ private fun DirectGitHubImportCard(onImport: () -> Unit) {
             )
             Button(
                 onClick = onImport,
-                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Import a repo", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1255,7 +1228,7 @@ private fun CheckpointsTab(
                     )
                     Button(
                         onClick = { onCreateCheckpoint("Manual checkpoint") },
-                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("New checkpoint", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1296,7 +1269,7 @@ private fun CheckpointsTab(
                         Button(
                             onClick = { restoringId = checkpoint.id },
                             enabled = restoringId == null,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                         ) {
                             Text("Restore", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -1319,7 +1292,7 @@ private fun CheckpointsTab(
                         restoringId = null
                         onRestoreCheckpoint(target.id)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                 ) { Text("Restore", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             },
             dismissButton = {
@@ -1496,7 +1469,7 @@ private fun DirectGitHubImportScreen(
                                 ) {
                                     Text(selectedBranch.ifBlank { "Select a branch" }, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 }
-                                DropdownMenu(expanded = branchMenuOpen, onDismissRequest = { branchMenuOpen = false }) {
+                                AnimatedDropdownMenu(expanded = branchMenuOpen, onDismissRequest = { branchMenuOpen = false }) {
                                     branches.forEach { branch ->
                                         DropdownMenuItem(
                                             text = { Text(branch, fontSize = 12.sp) },
@@ -1577,7 +1550,7 @@ private fun DirectGitHubImportScreen(
                     Button(
                         onClick = { onImport(repo, selectedBranch, linkPushes) },
                         enabled = preview != null && selectedBranch.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Import from GitHub", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1596,60 +1569,25 @@ private fun DirectGitHubImportScreen(
 }
 
 @Composable
-private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, String) -> Unit) {
-    var showCreateDialog by remember { mutableStateOf(false) }
+private fun IssuesSection(
+    issues: List<GitHubIssue>,
+    onCreateIssue: (String, String) -> Unit,
+    onOpenAutonomous: () -> Unit = {},
+) {
     var newTitle by remember { mutableStateOf("") }
-    var newBody by remember { mutableStateOf("") }
-
-    if (showCreateDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            title = { Text("Open New GitHub Issue") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newTitle,
-                        onValueChange = { newTitle = it },
-                        label = { Text("Title") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = newBody,
-                        onValueChange = { newBody = it },
-                        label = { Text("Description") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (newTitle.isNotBlank()) {
-                            onCreateIssue(newTitle, newBody)
-                            showCreateDialog = false
-                            newTitle = ""
-                            newBody = ""
-                        }
-                    }
-                ) {
-                    Text("Submit Issue", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) { Text("Cancel", maxLines = 1) }
-            }
-        )
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // G10: creation is inline on the sheet — a title field plus a
-        // green "Create issue" button that posts directly. The dialog
-        // below is now unreachable (nothing opens it any more); it is
-        // left in place, unused, per the fix brief.
+        item {
+            OutlinedButton(onClick = onOpenAutonomous, modifier = Modifier.fillMaxWidth()) {
+                Text("Autonomous workflow", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        // Creation is inline: a title field plus a "Create issue" button
+        // that posts directly.
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -1668,7 +1606,7 @@ private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, Str
                         }
                     },
                     enabled = newTitle.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Create issue", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1856,7 +1794,7 @@ private fun PullRequestsSection(
                             // G9: small filled "Open PR" button, not outlined.
                             Button(
                                 onClick = { onOpenUrl(pr.htmlUrl) },
-                                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -1867,7 +1805,7 @@ private fun PullRequestsSection(
                             Button(
                                 onClick = { onMergePullRequest(pr.number, PullRequestMergeMethod.SQUASH) },
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black)
+                                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black)
                             ) {
                                 Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -2065,7 +2003,7 @@ private fun AutonomousWorkflowTab(
                         Button(
                             onClick = { selectedIssue?.let { onStartWorkflow(it) } },
                             enabled = selectedIssue != null,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)

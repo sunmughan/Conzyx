@@ -75,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -309,21 +310,26 @@ internal val weekDayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
 
 internal val weekDayNames = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
-/** Streak celebration as a full screen, matching the design: orange
- * gradient card, big streak number, weekday chips with day names and a
- * ✓ under done days, real progress toward Trick Master, green Continue. */
+/** Trick Streak screen: the streak celebration as a named screen, not a
+ * magic overlay state. Back returns to My Tricks. Orange gradient card,
+ * big streak number, weekday chips with day names and a ✓ under done
+ * days, real progress toward Trick Master, orange Continue. */
 @Composable
-private fun StreakCelebrationScreen(
+private fun TrickStreakScreen(
     streak: Int,
     tricksBuilt: Int,
     runDays: Set<Long>,
     onContinue: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val days = weekDays()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        TextButton(onClick = onBack, modifier = Modifier.align(Alignment.Start)) {
+            Text("‹ Back to tricks", maxLines = 1, softWrap = false)
+        }
         Box(
             modifier = Modifier.fillMaxWidth()
                 .background(
@@ -378,7 +384,7 @@ private fun StreakCelebrationScreen(
             onClick = onContinue,
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(vertical = 12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
         ) {
             Text("Continue", maxLines = 1, softWrap = false)
         }
@@ -500,13 +506,19 @@ fun TricksScreen(onOpenDrawer: () -> Unit = {}) {
         )
     }
 
-    // Streak celebration is a full screen, replacing the list while shown.
+    // Trick Streak is a named screen, replacing the list while shown;
+    // Back (system or the on-screen button) returns to My Tricks.
+    // Screens, by route: "list" My Tricks (entry), "detail" Trick Detail
+    // (back -> My Tricks), "edit" Build Trick in edit mode (back -> Detail),
+    // "build" Build Trick (back -> My Tricks). TricksStore load/save and
+    // streak-day math stay hoisted here, not in each screen.
     if (celebrationStreak != null) {
-        StreakCelebrationScreen(
+        TrickStreakScreen(
             streak = celebrationStreak!!,
             tricksBuilt = tricks.size,
             runDays = runDays,
             onContinue = { celebrationStreak = null },
+            onBack = { celebrationStreak = null },
         )
     } else when (route) {
         "detail" -> {
@@ -818,7 +830,7 @@ private fun TricksListScreen(
                     onClick = onBuild,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                 ) {
                     Text("Build a new trick", maxLines = 1, softWrap = false)
                 }
@@ -1114,7 +1126,7 @@ private fun TrickDetailScreen(
                         onClick = onRun,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(vertical = 12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                     ) {
                         Text("Run this trick", maxLines = 1, softWrap = false)
                     }
@@ -1454,7 +1466,7 @@ private fun BuildTrickScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                 ) {
                     Text(submitLabel, maxLines = 1, softWrap = false)
                 }

@@ -62,6 +62,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 import com.codeair.mhe.runtime.MetaQuestionKind
 
 /**
@@ -249,7 +250,7 @@ fun MetaAutomationDialog(
                                 Button(
                                     onClick = { viewModel.answer(draft) },
                                     enabled = !state.busy,
-                                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                                     modifier = Modifier.weight(1f),
                                 ) { Text(if (state.isLastQuestion) "Finish setup" else "Next", maxLines = 1, softWrap = false) }
                             }
@@ -305,7 +306,7 @@ fun MetaAutomationDialog(
                         Button(
                             onClick = { viewModel.runGoLive() },
                             enabled = !state.busy && !state.goLiveRunning,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(if (state.goLiveRunning) "Going live…" else "Run go live", maxLines = 1, softWrap = false) }
                         Spacer(Modifier.height(8.dp))
@@ -336,14 +337,14 @@ fun MetaAutomationDialog(
                         Button(
                             onClick = { state.loginUrl?.let(onOpenLoginPage) },
                             enabled = state.loginUrl != null,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Open login page", maxLines = 1, softWrap = false) }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { viewModel.continueAfterLogin() },
                             enabled = !state.busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("I logged in, Continue", maxLines = 1, softWrap = false) }
                     }
@@ -409,7 +410,7 @@ fun MetaAutomationDialog(
                         Spacer(Modifier.height(16.dp))
                         Button(
                             onClick = { viewModel.tryAgain() },
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Try again", maxLines = 1, softWrap = false) }
                     }
@@ -446,7 +447,7 @@ private fun BridgeControlsRow(
             Button(
                 onClick = { viewModel.start() },
                 enabled = state.phase == MetaAutomationPhase.READY && !state.busy,
-                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                 modifier = Modifier.weight(1f),
             ) { Text("Start", maxLines = 1, softWrap = false) }
             Button(

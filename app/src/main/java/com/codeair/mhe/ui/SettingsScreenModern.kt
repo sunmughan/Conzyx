@@ -147,7 +147,7 @@ import com.codeair.mhe.runtime.EnvironmentUpdateManager
 import com.codeair.mhe.runtime.RuntimeInstallProgress
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
-import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.AstryxRadiusContainer
 import com.codeair.mhe.ui.theme.PocketOrange
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -171,7 +171,7 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, INTEGRATIONS }
+private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, INTEGRATIONS, APP_UPDATE, LEGAL }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -236,6 +236,7 @@ fun SettingsScreen(
         runCatching { runtimeInstaller.installedEnvironmentVersions() }.getOrDefault(emptyMap())
     }
     var expanded by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    BackHandler(enabled = expanded != null) { expanded = null }
     var terminalCleared by remember { mutableStateOf(false) }
     var showReliabilityHelp by rememberSaveable { mutableStateOf(false) }
     var stackPendingRemoval by remember { mutableStateOf<DevStack?>(null) }
@@ -301,9 +302,6 @@ fun SettingsScreen(
         }
     }
 
-    fun toggle(section: SettingsSection) {
-        expanded = if (expanded == section) null else section
-    }
 
     Scaffold(
         topBar = {
@@ -328,6 +326,9 @@ fun SettingsScreen(
                 onBack = { showAbout = false },
                 onOpenLicenses = { showLicenses = true },
                 onOpenDrawer = onOpenDrawer,
+                onOpenPrivacyPolicy = onOpenPrivacyPolicy,
+                onOpenTermsOfUse = onOpenTermsOfUse,
+                onOpenDiagnostics = onOpenDiagnostics,
             )
         } else if (showSmartNotifications) {
             // No run data is passed in from Settings: the screen shows its
@@ -349,1577 +350,1385 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-
-            // Settings header (10.1): avatar initial + real name + real
-            // trick count and streak, one block. Opens Tricks.
-            item {
-                val headerTricksStore = remember { TricksStore(context) }
-                val headerTricks = remember { headerTricksStore.loadTricks() }
-                val headerRunDays = remember { headerTricksStore.loadRunDays() }
-                val headerStreak = currentStreak(headerRunDays)
-                val headerUser = authViewModel?.authState?.collectAsStateWithLifecycle()?.value?.let { auth ->
-                    when (auth) {
-                        is AuthState.Authenticated -> auth.user
-                        is AuthState.EmailVerificationRequired -> auth.user
-                        else -> null
-                    }
-                }
-                val headerName = headerUser?.displayName?.takeIf { it.isNotBlank() } ?: "sunmughan swamy"
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
-                ) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .background(PocketOrange.copy(alpha = 0.15f), shape = CircleShape)
-                                .border(1.dp, PocketOrange.copy(alpha = 0.4f), shape = CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                headerName.take(1).uppercase(),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = PocketOrange,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                headerName,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "${headerTricks.size} tricks built, $headerStreak day trick streak",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-            item {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
-                ) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(9.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Your tricks",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                            Text(
-                                "Build automations that run for you",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-            item {
-                SettingsGroupLabel("App")
-            }
-
-            item {
-                var autoCheckpoints by remember { mutableStateOf(appPrefs.autoCheckpointsEnabled) }
-                var editorFontSize by remember { mutableStateOf(appPrefs.editorFontSize) }
-                var terminalShell by remember { mutableStateOf(appPrefs.terminalShell) }
-                var appLanguage by remember { mutableStateOf(appPrefs.appLanguage) }
-                var picker by rememberSaveable { mutableStateOf<GeneralPicker?>(null) }
-                // Shells really present in the installed rootfs; only these are offered.
-                val shells = remember {
-                    runCatching { availableTerminalShells(runtimeInstaller.installedRuntimeOrNull()?.rootfs) }
-                        .getOrDefault(listOf("bash"))
-                }
-                SettingsAccordion(
-                    title = "General",
-                    subtitle = "Mode, checkpoints, editor & terminal",
-                    icon = Icons.Default.Tune,
-                    expanded = expanded == SettingsSection.GENERAL,
-                    onClick = { toggle(SettingsSection.GENERAL) },
-                ) {
-                    GeneralPickerRow(
-                        label = "Default mode",
-                        subtitle = "New chats open in ${state.executionMode.title} mode",
-                        value = state.executionMode.title,
-                        onClick = { picker = GeneralPicker.MODE },
-                        valueAsBadge = true,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Auto checkpoints", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                            Text("Before every agent edit", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = autoCheckpoints,
-                            onCheckedChange = {
-                                appPrefs.autoCheckpointsEnabled = it
-                                autoCheckpoints = it
-                            },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Confirm before push", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                            Text("Ask before pushing to main", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = !state.allowGitPush,
-                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.GIT_PUSH, !it) },
-                        )
-                    }
-                    GeneralPickerRow(
-                        label = "Editor font size",
-                        subtitle = editorFontSize,
-                        value = null,
-                        onClick = { picker = GeneralPicker.FONT },
-                    )
-                    GeneralPickerRow(
-                        label = "Terminal shell",
-                        subtitle = "Default project shell",
-                        value = terminalShellLabel(terminalShell),
-                        onClick = { picker = GeneralPicker.SHELL },
-                    )
-                    GeneralPickerRow(
-                        label = "Language",
-                        subtitle = "English",
-                        value = null,
-                        onClick = { picker = GeneralPicker.LANGUAGE },
-                    )
-                    when (picker) {
-                        GeneralPicker.MODE -> GeneralPickerDialog(
-                            title = "Default mode",
-                            options = listOf(ExecutionMode.CODE, ExecutionMode.PLAN, ExecutionMode.BUILD, ExecutionMode.UNIFIED).map { it.title },
-                            selected = state.executionMode.title,
-                            onDismiss = { picker = null },
-                            onSelect = { title ->
-                                ExecutionMode.entries.firstOrNull { it.title == title }?.let(onSetExecutionMode)
-                                picker = null
-                            },
-                        )
-                        GeneralPicker.FONT -> GeneralPickerDialog(
-                            title = "Editor font size",
-                            options = EDITOR_FONT_SIZE_OPTIONS,
-                            selected = editorFontSize,
-                            onDismiss = { picker = null },
-                            onSelect = {
-                                appPrefs.editorFontSize = it
-                                editorFontSize = it
-                                picker = null
-                            },
-                        )
-                        GeneralPicker.SHELL -> GeneralPickerDialog(
-                            title = "Terminal shell",
-                            options = shells.map(::terminalShellLabel),
-                            selected = terminalShellLabel(terminalShell),
-                            onDismiss = { picker = null },
-                            onSelect = { label ->
-                                shells.firstOrNull { terminalShellLabel(it) == label }?.let {
-                                    appPrefs.terminalShell = it
-                                    terminalShell = it
-                                }
-                                picker = null
-                            },
-                        )
-                        GeneralPicker.LANGUAGE -> GeneralPickerDialog(
-                            title = "Language",
-                            options = listOf("English"),
-                            selected = "English",
-                            note = "Only English is available in this version.",
-                            onDismiss = { picker = null },
-                            onSelect = {
-                                appPrefs.appLanguage = "en"
-                                appLanguage = "en"
-                                picker = null
-                            },
-                        )
-                        null -> Unit
-                    }
-                }
-            }
-            item {
-                SettingsAccordion(
-                    title = "Notifications",
-                    subtitle = if (quietHoursEnabled) "Quiet hours on · 10pm-7am" else "Quiet hours off",
-                    icon = Icons.Default.Notifications,
-                    expanded = expanded == SettingsSection.NOTIFICATIONS,
-                    onClick = { toggle(SettingsSection.NOTIFICATIONS) },
-                ) {
-                    // Per-event toggles (10.23-10.27). Each one is persisted
-                    // in AppPreferences and really gates its sender; the two
-                    // events with no sender yet (Workflow result, Team
-                    // updates) are stored and labelled honestly below.
-                    var runFinishedOn by remember { mutableStateOf(appPrefs.notificationRunFinishedEnabled) }
-                    var runNeedsInputOn by remember { mutableStateOf(appPrefs.notificationRunNeedsInputEnabled) }
-                    var workflowResultOn by remember { mutableStateOf(appPrefs.notificationWorkflowResultEnabled) }
-                    var streakReminderOn by remember { mutableStateOf(appPrefs.notificationTrickStreakReminderEnabled) }
-                    var teamUpdatesOn by remember { mutableStateOf(appPrefs.notificationTeamUpdatesEnabled) }
-                    NotificationToggleRow(
-                        title = "Run finished",
-                        subtitle = "When an agent run ends",
-                        checked = runFinishedOn,
-                        onCheckedChange = { appPrefs.notificationRunFinishedEnabled = it; runFinishedOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Run needs input",
-                        subtitle = "Agent is waiting on you",
-                        checked = runNeedsInputOn,
-                        onCheckedChange = { appPrefs.notificationRunNeedsInputEnabled = it; runNeedsInputOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Workflow result",
-                        subtitle = "Pass or fail from GitHub",
-                        checked = workflowResultOn,
-                        onCheckedChange = { appPrefs.notificationWorkflowResultEnabled = it; workflowResultOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Trick streak reminder",
-                        subtitle = "Evening nudge if no trick yet",
-                        checked = streakReminderOn,
-                        onCheckedChange = { appPrefs.notificationTrickStreakReminderEnabled = it; streakReminderOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Team updates",
-                        subtitle = "Each agent step change",
-                        checked = teamUpdatesOn,
-                        onCheckedChange = { appPrefs.notificationTeamUpdatesEnabled = it; teamUpdatesOn = it },
-                    )
-                    Text(
-                        "Workflow result and Team updates have no notification sender in the app yet, so those two toggles are saved for when one exists. The other three control real notifications.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "Smart notifications group small updates into one summary instead of buzzing for every step.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { showSmartNotifications = true }.padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Smart notifications", fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Grouped run summaries instead of every step", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Quiet hours", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                            Text("Task results arrive silently 10pm-7am. Failures and approval requests still alert.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = quietHoursEnabled,
-                            onCheckedChange = {
-                                appPrefs.notificationQuietHoursEnabled = it
-                                quietHoursEnabled = it
-                            },
-                        )
-                    }
-                }
-            }
-            item {
-                val currentAuth = authViewModel?.authState?.collectAsStateWithLifecycle()?.value ?: AuthState.Unauthenticated
-                val user = when (currentAuth) {
-                    is AuthState.Authenticated -> currentAuth.user
-                    is AuthState.EmailVerificationRequired -> currentAuth.user
-                    else -> null
-                }
-                SettingsAccordion(
-                    title = "Account",
-                    subtitle = user?.displayName?.ifBlank { null } ?: user?.email ?: if (user != null) "Signed in" else "Guest mode · Local only",
-                    icon = Icons.Default.Person,
-                    expanded = expanded == SettingsSection.ACCOUNT,
-                    onClick = { toggle(SettingsSection.ACCOUNT) },
-                ) {
-                    if (authViewModel != null) {
-                        AccountSectionContent(
-                            viewModel = authViewModel,
-                            authState = currentAuth,
-                            onNavigateToAuth = onNavigateToAuth,
-                            githubAuthStatus = state.githubAuthStatus,
-                            githubLogin = state.githubLogin,
-                            onConnectGitHub = onConnectGitHub,
-                            onOpenGitHub = onOpenGitHub,
-                        )
-                    } else {
-                        Text(
-                            "Authentication service not initialized.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            item {
-                SettingsGroupLabel("Your tricks")
-            }
-
-            item {
-                val tricksStore = remember { TricksStore(context) }
-                val tricks = remember { tricksStore.loadTricks() }
-                val runDays = remember { tricksStore.loadRunDays() }
-                val sessions = state.sessionHistory
-                val nowMillis = System.currentTimeMillis()
-                val todaySummary = todayRunSummary(sessions, nowMillis)
-                val activeByProject = activeTimeByProject(sessions, nowMillis)
-                val activeTotalMillis = activeByProject.sumOf { it.second }
-                val longest = longestSession(sessions)
-                val weekStripDays = weekDays()
-                val todayEpochDay = nowMillis / 86_400_000L
-                SettingsAccordion(
-                    title = "Usage",
-                    subtitle = "Run history and trick streak",
-                    icon = Icons.Default.Bolt,
-                    expanded = expanded == SettingsSection.USAGE,
-                    onClick = { toggle(SettingsSection.USAGE) },
-                ) {
-                    // Tricks built (SE-10): the count is a badge, not plain text.
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Tricks built", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {
-                            Text(
-                                "${tricks.size} tricks",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+            if (expanded == null) {
+                item {
+                    val headerTricksStore = remember { TricksStore(context) }
+                    val headerTricks = remember { headerTricksStore.loadTricks() }
+                    val headerRunDays = remember { headerTricksStore.loadRunDays() }
+                    val headerStreak = currentStreak(headerRunDays)
+                    val headerUser = authViewModel?.authState?.collectAsStateWithLifecycle()?.value?.let { auth ->
+                        when (auth) {
+                            is AuthState.Authenticated -> auth.user
+                            is AuthState.EmailVerificationRequired -> auth.user
+                            else -> null
                         }
                     }
-                    Text(
-                        "Across all your projects",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    // Today (10.18): real counts from today's sessions only.
-                    // "Today" is its own label (SE-11); "Agent runs" is a
-                    // standalone row below it.
-                    Text("Today", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Agent runs", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
-                        Text(
-                            "${todaySummary.total} runs, ${todaySummary.passed} passed, ${todaySummary.stopped} stopped, ${todaySummary.failed} failed",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    // Active time (10.19): real per-project breakdown.
-                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Active time", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                if (activeByProject.isEmpty()) "No runs today"
-                                else "${formatDurationMs(activeTotalMillis)} across ${activeByProject.size} project${if (activeByProject.size == 1) "" else "s"}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        activeByProject.forEach { (project, millis) ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(project, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                                Text(formatDurationMs(millis), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                            }
-                        }
-                    }
-                    // Trick streak this week (10.20): real done days.
-                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Trick streak this week", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            weekStripDays.forEachIndexed { index, day ->
-                                val ran = day in runDays
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(34.dp)
-                                        .background(
-                                            color = if (ran) PocketOrange else MaterialTheme.colorScheme.surface,
-                                            shape = RoundedCornerShape(9.dp),
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (day == todayEpochDay && !ran) PocketOrange else MaterialTheme.colorScheme.outline,
-                                            shape = RoundedCornerShape(9.dp),
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        weekDayLetters[index],
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (ran) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    // Longest run (10.21): the real longest recorded session.
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Longest run", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
-                        Text(
-                            if (longest == null) "No runs yet"
-                            else "${sessionDisplayName(longest)}, ${formatDurationMs((longest.updatedAt - longest.startedAt).coerceAtLeast(0L))}, ${formatWeekdayShort(longest.startedAt)}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        "Build or run a trick each day to keep your trick streak going.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            item {
-                // "My Tricks" row (SE-2): real built count, opens Tricks.
-                val myTricksStore = remember { TricksStore(context) }
-                val myTricks = remember { myTricksStore.loadTricks() }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
-                ) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(9.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "My Tricks",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                            Text(
-                                "${myTricks.size} built, badges and streak",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-
-            item {
-                SettingsGroupLabel("Connected")
-            }
-
-            item {
-                // Integrations (10.8, 10.29-10.33): one row per connection
-                // with its REAL live status. Meta status is read from the
-                // guest worker when this accordion opens (a status exec, not
-                // a guess); while it loads the row says so.
-                val integrationsScope = rememberCoroutineScope()
-                var metaLiveState by remember { mutableStateOf<String?>(null) }
-                val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                LaunchedEffect(expanded == SettingsSection.INTEGRATIONS) {
-                    if (expanded == SettingsSection.INTEGRATIONS && metaLiveState == null) {
-                        metaLiveState = "Checking…"
-                        integrationsScope.launch {
-                            val status = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    MetaAutomationRunner(RuntimeInstaller(context)).status()
-                                }
-                            }.getOrNull()
-                            metaLiveState = when {
-                                status == null -> "Not installed"
-                                status.socialRunning || status.jobRunning -> "Live"
-                                else -> "Stopped"
-                            }
-                        }
-                    }
-                }
-                SettingsAccordion(
-                    title = "Integrations",
-                    subtitle = "GitHub and Meta bridge",
-                    icon = Icons.Default.Code,
-                    expanded = expanded == SettingsSection.INTEGRATIONS,
-                    onClick = { toggle(SettingsSection.INTEGRATIONS) },
-                ) {
-                    IntegrationRow(
-                        title = "GitHub",
-                        subtitle = "Repos, workflows, PRs, issues",
-                        status = when (state.githubAuthStatus) {
-                            GitHubAuthStatus.CONNECTED -> "Live"
-                            GitHubAuthStatus.STARTING, GitHubAuthStatus.AWAITING_USER -> "Connecting…"
-                            GitHubAuthStatus.ERROR -> "Error"
-                            else -> "Not connected"
-                        },
-                        statusDetail = state.githubLogin?.let { "@$it" },
-                        onClick = {
-                            if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) onOpenGitHub()
-                            else onConnectGitHub()
-                        },
-                    )
-                    IntegrationRow(
-                        title = "Meta bridge",
-                        subtitle = "Facebook and LinkedIn checks",
-                        status = metaLiveState ?: "Checking…",
-                        onClick = onOpenMeta,
-                    )
-                    IntegrationRow(
-                        title = "MCP servers",
-                        subtitle = "$mcpRunningCount of $mcpTotalCount servers running",
-                        status = "$mcpRunningCount live",
-                        onClick = onOpenMcp,
-                    )
-                    IntegrationRow(
-                        title = "Voice",
-                        subtitle = "Mic commands on this device",
-                        status = if (micGranted) "On" else "Off",
-                        onClick = onOpenVoice,
-                    )
-                    Button(
-                        onClick = {
-                            // Manage connections: the first thing that needs
-                            // managing wins — GitHub sign-in when disconnected,
-                            // otherwise the Meta bridge dialog.
-                            if (state.githubAuthStatus != GitHubAuthStatus.CONNECTED) onConnectGitHub()
-                            else onOpenMeta()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Manage connections", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-            item {
-                SettingsGroupLabel("Legal")
-            }
-
-            item {
-                // Legal group (SE-23): Privacy Policy + About with the real version.
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SettingsLegalRow(
-                            title = "Privacy Policy",
-                            subtitle = "How local data and AI provider requests are handled",
-                            onClick = onOpenPrivacyPolicy,
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        SettingsLegalRow(
-                            title = "About",
-                            subtitle = "Version ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}",
-                            onClick = { showAbout = true },
-                        )
-                    }
-                }
-            }
-
-            item {
-                SettingsAccordion(
-                    title = "Appearance",
-                    subtitle = when (state.themeMode) { AppThemeMode.DARK -> "Dark theme"; AppThemeMode.LIGHT -> "Light theme"; AppThemeMode.SYSTEM -> "Follow system" },
-                    icon = Icons.Default.DarkMode,
-                    expanded = expanded == SettingsSection.APPEARANCE,
-                    onClick = { toggle(SettingsSection.APPEARANCE) },
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ModernThemeChoice("Dark", Icons.Default.DarkMode, state.themeMode == AppThemeMode.DARK, { onSetThemeMode(AppThemeMode.DARK) }, Modifier.weight(1f))
-                        ModernThemeChoice("Light", Icons.Default.LightMode, state.themeMode == AppThemeMode.LIGHT, { onSetThemeMode(AppThemeMode.LIGHT) }, Modifier.weight(1f))
-                        ModernThemeChoice("System", Icons.Default.PhoneAndroid, state.themeMode == AppThemeMode.SYSTEM, { onSetThemeMode(AppThemeMode.SYSTEM) }, Modifier.weight(1f))
-                    }
-                }
-            }
-            // Deleted 2026-12-10: a second "Integrations" accordion lived
-            // here with the same expanded state as the real one above; the
-            // Voice row already exists inside that accordion.
-
-            item {
-                val installedCount = state.installedDevStacks.count { it != DevStack.WEB }
-                SettingsAccordion(
-                    title = "Developer tools",
-                    subtitle = "Core tools + $installedCount optional toolchain${if (installedCount == 1) "" else "s"}",
-                    icon = Icons.Default.Code,
-                    expanded = expanded == SettingsSection.TOOLS,
-                    onClick = { toggle(SettingsSection.TOOLS) },
-                ) {
-                    // Top Overview Card matching EnvironmentUpdateCenter
+                    val headerName = headerUser?.displayName?.takeIf { it.isNotBlank() } ?: "sunmughan swamy"
                     Surface(
-                        shape = RoundedCornerShape(13.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
                     ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text("Runtime resources", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Core Linux tooling is included. Optional development stacks are isolated in PRoot userspace.",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            listOf(
-                                "Ubuntu 20.04 ARM64" to "Included",
-                                "Node.js + npm" to "Included",
-                                "Git + OpenSSL + curl" to "Included",
-                                "Claude Code Engine" to "Included",
-                            ).forEach { (label, detail) ->
-                                RuntimeInfoRow(label, detail)
-                            }
-                        }
-                    }
-
-                    // Auto-update Card matching EnvironmentUpdateCenter card style
-                    Surface(
-                        shape = RoundedCornerShape(13.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .background(PocketOrange.copy(alpha = 0.15f), shape = CircleShape)
+                                    .border(1.dp, PocketOrange.copy(alpha = 0.4f), shape = CircleShape),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text("Auto-update tools & skills", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text(
-                                        state.toolsAutoUpdateMessage ?: "Automatically keep installed toolchains, tools, and skills up to date",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = state.autoUpdateToolsAndSkills,
-                                    onCheckedChange = onToggleAutoUpdateToolsAndSkills,
-                                    enabled = !state.autoUpdatingToolsOrSkills,
-                                )
-                            }
-                            if (state.autoUpdatingToolsOrSkills) {
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                                    color = PocketOrange,
-                                )
-                            }
-                        }
-                    }
-
-                    // Linear-style list rows with dividers: one line per toolchain.
-                    // Tap a row to expand install / update / remove actions.
-                    val devStacks = DevStack.entries
-                    devStacks.forEachIndexed { index, stack ->
-                        val installed = stack in state.installedDevStacks
-                        val installing = state.devStackInstalling == stack
-                        val removing = installing && state.devStackRemoving
-                        var expanded by remember(stack) { mutableStateOf(false) }
-
-                        val versionBadge = if (installed) {
-                            when (stack) {
-                                DevStack.WEB -> "v24"
-                                // Lookup miss = unknown, never an invented version.
-                                DevStack.PYTHON -> installedEnvVersions["python"]?.substringBefore(" (pip")?.let { "v$it" } ?: "Unknown version"
-                                DevStack.ANDROID -> installedEnvVersions["android"]?.let { "v$it" } ?: "Unknown version"
-                                DevStack.CPP -> installedEnvVersions["cpp"]?.let { "v$it" } ?: "Unknown version"
-                                DevStack.PHP -> installedEnvVersions["php"]?.let { "v$it" } ?: "Unknown version"
-                                DevStack.BROWSER -> installedEnvVersions["browser"]?.let { "v$it" } ?: "Unknown version"
-                            }
-                        } else null
-
-                        val statusLabel = when {
-                            removing -> "REMOVING"
-                            installing -> "INSTALLING"
-                            installed && stack == DevStack.WEB -> "INCLUDED"
-                            installed -> "INSTALLED"
-                            else -> "AVAILABLE"
-                        }
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .padding(horizontal = 4.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(stack.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text(
-                                        when {
-                                            !installed -> "Not installed"
-                                            versionBadge != null -> "$versionBadge · Ready in PRoot"
-                                            stack == DevStack.WEB -> "Included in base rootfs"
-                                            else -> "Installed & ready in PRoot"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
                                 Text(
-                                    statusLabel,
-                                    fontSize = 11.sp,
-                                    color = if (installed) MaterialTheme.colorScheme.onSurface else PocketOrange,
+                                    headerName.take(1).uppercase(),
                                     fontWeight = FontWeight.Bold,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                    contentDescription = if (expanded) "Collapse" else "Expand",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    fontSize = 17.sp,
+                                    color = PocketOrange,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
-                            AnimatedVisibility(visible = expanded) {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        stack.installsSummary,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    headerName,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "${headerTricks.size} tricks built, $headerStreak day trick streak",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+                item {
+                    SettingsGroupLabel("App")
+                }
+                item {
+                    SettingsRow(
+                        title = "General",
+                        subtitle = "Mode, checkpoints, editor & terminal",
+                        icon = Icons.Default.Tune,
+                        onClick = { expanded = SettingsSection.GENERAL },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Notifications",
+                        subtitle = if (quietHoursEnabled) "Quiet hours on · 10pm-7am" else "Quiet hours off",
+                        icon = Icons.Default.Notifications,
+                        onClick = { expanded = SettingsSection.NOTIFICATIONS },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Account",
+                        subtitle = user?.displayName?.ifBlank { null } ?: user?.email ?: if (user != null) "Signed in" else "Guest mode · Local only",
+                        icon = Icons.Default.Person,
+                        onClick = { expanded = SettingsSection.ACCOUNT },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Usage",
+                        subtitle = "Run history and trick streak",
+                        icon = Icons.Default.Bolt,
+                        onClick = { expanded = SettingsSection.USAGE },
+                    )
+                }
+                item {
+                    SettingsGroupLabel("Connected")
+                }
+                item {
+                    SettingsRow(
+                        title = "Integrations",
+                        subtitle = "GitHub and Meta bridge",
+                        icon = Icons.Default.Code,
+                        onClick = { expanded = SettingsSection.INTEGRATIONS },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Appearance",
+                        subtitle = when (state.themeMode) { AppThemeMode.DARK -> "Dark theme"; AppThemeMode.LIGHT -> "Light theme"; AppThemeMode.SYSTEM -> "Follow system" },
+                        icon = Icons.Default.DarkMode,
+                        onClick = { expanded = SettingsSection.APPEARANCE },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Developer tools",
+                        subtitle = "Core tools + $installedCount optional toolchain${if (installedCount == 1) "" else "s"}",
+                        icon = Icons.Default.Code,
+                        onClick = { expanded = SettingsSection.TOOLS },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Linux runtime",
+                        subtitle = "Ubuntu 20.04 PRoot · ARM64",
+                        icon = Icons.Default.Terminal,
+                        onClick = { expanded = SettingsSection.RUNTIME },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Environment updates",
+                        subtitle = "Core, Python, Android & AI agent runtimes",
+                        icon = Icons.Default.Refresh,
+                        onClick = { expanded = SettingsSection.ENVIRONMENT },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "App update",
+                        subtitle = "Update channel and manifest",
+                        icon = Icons.Default.Download,
+                        onClick = { expanded = SettingsSection.APP_UPDATE },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Permissions & Safety",
+                        subtitle = "Granular execution boundaries & audit trails",
+                        icon = Icons.Default.Lock,
+                        onClick = { expanded = SettingsSection.PERMISSIONS },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Permissions checks",
+                        subtitle = "System & agent permissions",
+                        icon = Icons.Default.Lock,
+                        onClick = { expanded = SettingsSection.PERMISSION_CHECKS },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Contributors",
+                        subtitle = "People building Conzyx",
+                        icon = Icons.Default.Person,
+                        onClick = { expanded = SettingsSection.CONTRIBUTORS },
+                    )
+                }
+                item {
+                    SettingsGroupLabel("Legal")
+                }
+                item {
+                    SettingsRow(
+                        title = "Legal",
+                        subtitle = "Privacy Policy and About",
+                        icon = Icons.Default.PrivacyTip,
+                        onClick = { expanded = SettingsSection.LEGAL },
+                    )
+                }
+            } else {
+                item {
+                    SettingsBackBar(
+                        title = when (expanded) {
+                            SettingsSection.GENERAL -> "General"
+                            SettingsSection.NOTIFICATIONS -> "Notifications"
+                            SettingsSection.ACCOUNT -> "Account"
+                            SettingsSection.USAGE -> "Usage"
+                            SettingsSection.INTEGRATIONS -> "Integrations"
+                            SettingsSection.APPEARANCE -> "Appearance"
+                            SettingsSection.TOOLS -> "Developer tools"
+                            SettingsSection.RUNTIME -> "Linux runtime"
+                            SettingsSection.ENVIRONMENT -> "Environment updates"
+                            SettingsSection.APP_UPDATE -> "App update"
+                            SettingsSection.PERMISSIONS -> "Permissions & Safety"
+                            SettingsSection.PERMISSION_CHECKS -> "Permissions checks"
+                            SettingsSection.CONTRIBUTORS -> "Contributors"
+                            SettingsSection.LEGAL -> "Legal"
+                            null -> "Settings"
+                        },
+                        onBack = { expanded = null },
+                    )
+                }
+                when (expanded) {
+                    SettingsSection.GENERAL -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                var autoCheckpoints by remember { mutableStateOf(appPrefs.autoCheckpointsEnabled) }
+                                var editorFontSize by remember { mutableStateOf(appPrefs.editorFontSize) }
+                                var terminalShell by remember { mutableStateOf(appPrefs.terminalShell) }
+                                var appLanguage by remember { mutableStateOf(appPrefs.appLanguage) }
+                                var picker by rememberSaveable { mutableStateOf<GeneralPicker?>(null) }
+                                // Shells really present in the installed rootfs; only these are offered.
+                                val shells = remember {
+                                    runCatching { availableTerminalShells(runtimeInstaller.installedRuntimeOrNull()?.rootfs) }
+                                        .getOrDefault(listOf("bash"))
+                                }
+                                    GeneralPickerRow(
+                                        label = "Default mode",
+                                        subtitle = "New chats open in ${state.executionMode.title} mode",
+                                        value = state.executionMode.title,
+                                        onClick = { picker = GeneralPicker.MODE },
+                                        valueAsBadge = true,
                                     )
-                                    Text(
-                                        "Target environment: PRoot Debian/Ubuntu userspace",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    when {
-                                        removing -> {
-                                            Text("Removing toolchain…", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Auto checkpoints", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Before every agent edit", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        installing -> {
-                                            Text("${(state.devStackProgress * 100).toInt()}%", color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                            LinearProgressIndicator(
-                                                progress = { state.devStackProgress.coerceIn(0f, 1f) },
-                                                modifier = Modifier.fillMaxWidth().height(7.dp),
-                                                color = PocketOrange,
-                                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            )
-                                            state.devStackBytes?.let { (downloaded, total) ->
-                                                Surface(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                                ) {
-                                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                            Text(
-                                                                "${formatTransferMb(downloaded)} of ${formatTransferMb(total)}",
-                                                                fontSize = 12.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                fontFamily = FontFamily.Monospace,
-                                                            )
-                                                            state.devStackBytesPerSecond?.takeIf { it > 0L }?.let { speed ->
-                                                                Text(
-                                                                    "${formatTransferSpeed(speed)} · ${formatTransferEta(downloaded, total, speed)} left",
-                                                                    fontSize = 11.sp,
-                                                                    color = PocketOrange,
-                                                                    fontFamily = FontFamily.Monospace,
-                                                                )
-                                                            }
-                                                        }
-                                                        Text(
-                                                            state.devStackMessage ?: "Downloading…",
-                                                            fontSize = 11.sp,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        )
-                                                    }
+                                        Switch(
+                                            checked = autoCheckpoints,
+                                            onCheckedChange = {
+                                                appPrefs.autoCheckpointsEnabled = it
+                                                autoCheckpoints = it
+                                            },
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Confirm before push", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Ask before pushing to main", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = !state.allowGitPush,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.GIT_PUSH, !it) },
+                                        )
+                                    }
+                                    GeneralPickerRow(
+                                        label = "Editor font size",
+                                        subtitle = editorFontSize,
+                                        value = null,
+                                        onClick = { picker = GeneralPicker.FONT },
+                                    )
+                                    GeneralPickerRow(
+                                        label = "Terminal shell",
+                                        subtitle = "Default project shell",
+                                        value = terminalShellLabel(terminalShell),
+                                        onClick = { picker = GeneralPicker.SHELL },
+                                    )
+                                    GeneralPickerRow(
+                                        label = "Language",
+                                        subtitle = "English",
+                                        value = null,
+                                        onClick = { picker = GeneralPicker.LANGUAGE },
+                                    )
+                                    when (picker) {
+                                        GeneralPicker.MODE -> GeneralPickerDialog(
+                                            title = "Default mode",
+                                            options = listOf(ExecutionMode.CODE, ExecutionMode.PLAN, ExecutionMode.BUILD, ExecutionMode.UNIFIED).map { it.title },
+                                            selected = state.executionMode.title,
+                                            onDismiss = { picker = null },
+                                            onSelect = { title ->
+                                                ExecutionMode.entries.firstOrNull { it.title == title }?.let(onSetExecutionMode)
+                                                picker = null
+                                            },
+                                        )
+                                        GeneralPicker.FONT -> GeneralPickerDialog(
+                                            title = "Editor font size",
+                                            options = EDITOR_FONT_SIZE_OPTIONS,
+                                            selected = editorFontSize,
+                                            onDismiss = { picker = null },
+                                            onSelect = {
+                                                appPrefs.editorFontSize = it
+                                                editorFontSize = it
+                                                picker = null
+                                            },
+                                        )
+                                        GeneralPicker.SHELL -> GeneralPickerDialog(
+                                            title = "Terminal shell",
+                                            options = shells.map(::terminalShellLabel),
+                                            selected = terminalShellLabel(terminalShell),
+                                            onDismiss = { picker = null },
+                                            onSelect = { label ->
+                                                shells.firstOrNull { terminalShellLabel(it) == label }?.let {
+                                                    appPrefs.terminalShell = it
+                                                    terminalShell = it
                                                 }
-                                            } ?: Text(
-                                                state.devStackMessage ?: "Processing…",
+                                                picker = null
+                                            },
+                                        )
+                                        GeneralPicker.LANGUAGE -> GeneralPickerDialog(
+                                            title = "Language",
+                                            options = listOf("English"),
+                                            selected = "English",
+                                            note = "Only English is available in this version.",
+                                            onDismiss = { picker = null },
+                                            onSelect = {
+                                                appPrefs.appLanguage = "en"
+                                                appLanguage = "en"
+                                                picker = null
+                                            },
+                                        )
+                                        null -> Unit
+                                    }
+                            }
+                        }
+                    }
+                    SettingsSection.NOTIFICATIONS -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                // Per-event toggles (10.23-10.27). Each one is persisted
+                                // in AppPreferences and really gates its sender; the two
+                                // events with no sender yet (Workflow result, Team
+                                // updates) are stored and labelled honestly below.
+                                var runFinishedOn by remember { mutableStateOf(appPrefs.notificationRunFinishedEnabled) }
+                                var runNeedsInputOn by remember { mutableStateOf(appPrefs.notificationRunNeedsInputEnabled) }
+                                var workflowResultOn by remember { mutableStateOf(appPrefs.notificationWorkflowResultEnabled) }
+                                var streakReminderOn by remember { mutableStateOf(appPrefs.notificationTrickStreakReminderEnabled) }
+                                var teamUpdatesOn by remember { mutableStateOf(appPrefs.notificationTeamUpdatesEnabled) }
+                                NotificationToggleRow(
+                                    title = "Run finished",
+                                    subtitle = "When an agent run ends",
+                                    checked = runFinishedOn,
+                                    onCheckedChange = { appPrefs.notificationRunFinishedEnabled = it; runFinishedOn = it },
+                                )
+                                NotificationToggleRow(
+                                    title = "Run needs input",
+                                    subtitle = "Agent is waiting on you",
+                                    checked = runNeedsInputOn,
+                                    onCheckedChange = { appPrefs.notificationRunNeedsInputEnabled = it; runNeedsInputOn = it },
+                                )
+                                NotificationToggleRow(
+                                    title = "Workflow result",
+                                    subtitle = "Pass or fail from GitHub",
+                                    checked = workflowResultOn,
+                                    onCheckedChange = { appPrefs.notificationWorkflowResultEnabled = it; workflowResultOn = it },
+                                )
+                                NotificationToggleRow(
+                                    title = "Trick streak reminder",
+                                    subtitle = "Evening nudge if no trick yet",
+                                    checked = streakReminderOn,
+                                    onCheckedChange = { appPrefs.notificationTrickStreakReminderEnabled = it; streakReminderOn = it },
+                                )
+                                NotificationToggleRow(
+                                    title = "Team updates",
+                                    subtitle = "Each agent step change",
+                                    checked = teamUpdatesOn,
+                                    onCheckedChange = { appPrefs.notificationTeamUpdatesEnabled = it; teamUpdatesOn = it },
+                                )
+                                Text(
+                                    "Workflow result and Team updates have no notification sender in the app yet, so those two toggles are saved for when one exists. The other three control real notifications.",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    "Smart notifications group small updates into one summary instead of buzzing for every step.",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { showSmartNotifications = true }.padding(vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Smart notifications", fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Grouped run summaries instead of every step", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Quiet hours", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                        Text("Task results arrive silently 10pm-7am. Failures and approval requests still alert.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(
+                                        checked = quietHoursEnabled,
+                                        onCheckedChange = {
+                                            appPrefs.notificationQuietHoursEnabled = it
+                                            quietHoursEnabled = it
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    SettingsSection.ACCOUNT -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val currentAuth = authViewModel?.authState?.collectAsStateWithLifecycle()?.value ?: AuthState.Unauthenticated
+                                val user = when (currentAuth) {
+                                    is AuthState.Authenticated -> currentAuth.user
+                                    is AuthState.EmailVerificationRequired -> currentAuth.user
+                                    else -> null
+                                }
+                                    if (authViewModel != null) {
+                                        AccountSectionContent(
+                                            viewModel = authViewModel,
+                                            authState = currentAuth,
+                                            onNavigateToAuth = onNavigateToAuth,
+                                            githubAuthStatus = state.githubAuthStatus,
+                                            githubLogin = state.githubLogin,
+                                            onConnectGitHub = onConnectGitHub,
+                                            onOpenGitHub = onOpenGitHub,
+                                        )
+                                    } else {
+                                        Text(
+                                            "Authentication service not initialized.",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                            }
+                        }
+                    }
+                    SettingsSection.USAGE -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val tricksStore = remember { TricksStore(context) }
+                                val tricks = remember { tricksStore.loadTricks() }
+                                val runDays = remember { tricksStore.loadRunDays() }
+                                val sessions = state.sessionHistory
+                                val nowMillis = System.currentTimeMillis()
+                                val todaySummary = todayRunSummary(sessions, nowMillis)
+                                val activeByProject = activeTimeByProject(sessions, nowMillis)
+                                val activeTotalMillis = activeByProject.sumOf { it.second }
+                                val longest = longestSession(sessions)
+                                val weekStripDays = weekDays()
+                                val todayEpochDay = nowMillis / 86_400_000L
+                                    // Tricks built (SE-10): the count is a badge, not plain text.
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Tricks built", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                        ) {
+                                            Text(
+                                                "${tricks.size} tricks",
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "Across all your projects",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    // Today (10.18): real counts from today's sessions only.
+                                    // "Today" is its own label (SE-11); "Agent runs" is a
+                                    // standalone row below it.
+                                    Text("Today", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Agent runs", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                                        Text(
+                                            "${todaySummary.total} runs, ${todaySummary.passed} passed, ${todaySummary.stopped} stopped, ${todaySummary.failed} failed",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    // Active time (10.19): real per-project breakdown.
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("Active time", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                if (activeByProject.isEmpty()) "No runs today"
+                                                else "${formatDurationMs(activeTotalMillis)} across ${activeByProject.size} project${if (activeByProject.size == 1) "" else "s"}",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        activeByProject.forEach { (project, millis) ->
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(project, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                                                Text(formatDurationMs(millis), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                    // Trick streak this week (10.20): real done days.
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("Trick streak this week", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                            weekStripDays.forEachIndexed { index, day ->
+                                                val ran = day in runDays
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                        .background(
+                                                            color = if (ran) PocketOrange else MaterialTheme.colorScheme.surface,
+                                                            shape = RoundedCornerShape(9.dp),
+                                                        )
+                                                        .border(
+                                                            width = 1.dp,
+                                                            color = if (day == todayEpochDay && !ran) PocketOrange else MaterialTheme.colorScheme.outline,
+                                                            shape = RoundedCornerShape(9.dp),
+                                                        ),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        weekDayLetters[index],
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (ran) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // Longest run (10.21): the real longest recorded session.
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Longest run", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                                        Text(
+                                            if (longest == null) "No runs yet"
+                                            else "${sessionDisplayName(longest)}, ${formatDurationMs((longest.updatedAt - longest.startedAt).coerceAtLeast(0L))}, ${formatWeekdayShort(longest.startedAt)}",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        "Build or run a trick each day to keep your trick streak going.",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                            }
+                        }
+                    }
+                    SettingsSection.INTEGRATIONS -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                // Integrations (10.8, 10.29-10.33): one row per connection
+                                // with its REAL live status. Meta status is read from the
+                                // guest worker when this accordion opens (a status exec, not
+                                // a guess); while it loads the row says so.
+                                val integrationsScope = rememberCoroutineScope()
+                                var metaLiveState by remember { mutableStateOf<String?>(null) }
+                                val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                LaunchedEffect(expanded == SettingsSection.INTEGRATIONS) {
+                                    if (expanded == SettingsSection.INTEGRATIONS && metaLiveState == null) {
+                                        metaLiveState = "Checking…"
+                                        integrationsScope.launch {
+                                            val status = runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    MetaAutomationRunner(RuntimeInstaller(context)).status()
+                                                }
+                                            }.getOrNull()
+                                            metaLiveState = when {
+                                                status == null -> "Not installed"
+                                                status.socialRunning || status.jobRunning -> "Live"
+                                                else -> "Stopped"
+                                            }
+                                        }
+                                    }
+                                }
+                                    IntegrationRow(
+                                        title = "GitHub",
+                                        subtitle = "Repos, workflows, PRs, issues",
+                                        status = when (state.githubAuthStatus) {
+                                            GitHubAuthStatus.CONNECTED -> "Live"
+                                            GitHubAuthStatus.STARTING, GitHubAuthStatus.AWAITING_USER -> "Connecting…"
+                                            GitHubAuthStatus.ERROR -> "Error"
+                                            else -> "Not connected"
+                                        },
+                                        statusDetail = state.githubLogin?.let { "@$it" },
+                                        onClick = {
+                                            if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) onOpenGitHub()
+                                            else onConnectGitHub()
+                                        },
+                                    )
+                                    IntegrationRow(
+                                        title = "Meta bridge",
+                                        subtitle = "Facebook and LinkedIn checks",
+                                        status = metaLiveState ?: "Checking…",
+                                        onClick = onOpenMeta,
+                                    )
+                                    IntegrationRow(
+                                        title = "MCP servers",
+                                        subtitle = "$mcpRunningCount of $mcpTotalCount servers running",
+                                        status = "$mcpRunningCount live",
+                                        onClick = onOpenMcp,
+                                    )
+                                    IntegrationRow(
+                                        title = "Voice",
+                                        subtitle = "Mic commands on this device",
+                                        status = if (micGranted) "On" else "Off",
+                                        onClick = onOpenVoice,
+                                    )
+                                    Button(
+                                        onClick = {
+                                            // Manage connections: the first thing that needs
+                                            // managing wins — GitHub sign-in when disconnected,
+                                            // otherwise the Meta bridge dialog.
+                                            if (state.githubAuthStatus != GitHubAuthStatus.CONNECTED) onConnectGitHub()
+                                            else onOpenMeta()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Manage connections", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                    }
+                            }
+                        }
+                    }
+                    SettingsSection.APPEARANCE -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ModernThemeChoice("Dark", Icons.Default.DarkMode, state.themeMode == AppThemeMode.DARK, { onSetThemeMode(AppThemeMode.DARK) }, Modifier.weight(1f))
+                                    ModernThemeChoice("Light", Icons.Default.LightMode, state.themeMode == AppThemeMode.LIGHT, { onSetThemeMode(AppThemeMode.LIGHT) }, Modifier.weight(1f))
+                                    ModernThemeChoice("System", Icons.Default.PhoneAndroid, state.themeMode == AppThemeMode.SYSTEM, { onSetThemeMode(AppThemeMode.SYSTEM) }, Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    SettingsSection.TOOLS -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val installedCount = state.installedDevStacks.count { it != DevStack.WEB }
+                                    // Top Overview Card matching EnvironmentUpdateCenter
+                                    Surface(
+                                        shape = RoundedCornerShape(13.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    ) {
+                                        Column(
+                                            Modifier.fillMaxWidth().padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text("Runtime resources", fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Core Linux tooling is included. Optional development stacks are isolated in PRoot userspace.",
                                                 fontSize = 11.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
+                                            listOf(
+                                                "Ubuntu 20.04 ARM64" to "Included",
+                                                "Node.js + npm" to "Included",
+                                                "Git + OpenSSL + curl" to "Included",
+                                                "Claude Code Engine" to "Included",
+                                            ).forEach { (label, detail) ->
+                                                RuntimeInfoRow(label, detail)
+                                            }
                                         }
-                                        installed && stack == DevStack.WEB -> {
-                                            Text(
-                                                "Bundled in Core Rootfs",
-                                                fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
-                                        installed -> {
+                                    }
+
+                                    // Auto-update Card matching EnvironmentUpdateCenter card style
+                                    Surface(
+                                        shape = RoundedCornerShape(13.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    ) {
+                                        Column(
+                                            Modifier.fillMaxWidth().padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Button(
-                                                    onClick = { onUpdateDevStack(stack) },
-                                                    enabled = state.devStackInstalling == null,
-                                                    modifier = Modifier.weight(1f),
-                                                ) {
-                                                    Text("Update", fontSize = 12.sp)
+                                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text("Auto-update tools & skills", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                                    Text(
+                                                        state.toolsAutoUpdateMessage ?: "Automatically keep installed toolchains, tools, and skills up to date",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
                                                 }
-                                                OutlinedButton(
-                                                    onClick = { stackPendingRemoval = stack },
-                                                    enabled = state.devStackInstalling == null,
-                                                    modifier = Modifier.weight(1f),
-                                                ) {
-                                                    Text("Remove", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                                                }
+                                                Switch(
+                                                    checked = state.autoUpdateToolsAndSkills,
+                                                    onCheckedChange = onToggleAutoUpdateToolsAndSkills,
+                                                    enabled = !state.autoUpdatingToolsOrSkills,
+                                                )
                                             }
-                                        }
-                                        else -> {
-                                            Button(
-                                                onClick = { onInstallDevStack(stack) },
-                                                enabled = state.devStackInstalling == null,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Text("Install Stack", fontSize = 12.sp)
+                                            if (state.autoUpdatingToolsOrSkills) {
+                                                LinearProgressIndicator(
+                                                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                                                    color = PocketOrange,
+                                                )
                                             }
                                         }
                                     }
-                                }
-                            }
-                        }
-                        if (index < devStacks.size - 1) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        }
-                    }
 
-                    state.devStackMessage?.takeIf { state.devStackInstalling == null && it.isNotBlank() }?.let { statusMsg ->
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
-                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
-                            else
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
-                                        Icons.Default.Info
-                                    else
-                                        Icons.Default.Check,
-                                    null,
-                                    modifier = Modifier.size(15.dp),
-                                    tint = if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
-                                        MaterialTheme.colorScheme.error
-                                    else
-                                        PocketOrange,
-                                )
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    statusMsg,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            item {
-                SettingsAccordion(
-                    title = "Linux runtime",
-                    subtitle = "Ubuntu 20.04 PRoot · ARM64",
-                    icon = Icons.Default.Terminal,
-                    expanded = expanded == SettingsSection.RUNTIME,
-                    onClick = { toggle(SettingsSection.RUNTIME) },
-                ) {
-                    RuntimeInfoRow("Architecture", "ARM64 (aarch64)")
-                    RuntimeInfoRow("Environment", "Ubuntu 20.04 PRoot")
-                    RuntimeInfoRow(
-                        "Active agent",
-                        state.agentKind.title + if (state.installedAgentVersions.containsKey(state.agentKind)) "" else " · Not installed",
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Text(
-                        "Installed agents",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (state.installedAgentVersions.isEmpty()) {
-                        RuntimeInfoRow("Status", "No verified agent installation")
-                    } else {
-                        AgentKind.entries.forEach { agent ->
-                            state.installedAgentVersions[agent]?.let { version ->
-                                RuntimeInfoRow(agent.title, "v$version")
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { onClearTerminal(); terminalCleared = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.DeleteSweep, null, Modifier.size(17.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text(if (terminalCleared) "Terminal history cleared" else "Clear terminal history", maxLines = 1, softWrap = false)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Text(
-                        "Workspace Data Protection & Rollback",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = onBackupWorkspaces,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Upload, null, Modifier.size(17.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text("Backup all projects to storage", maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(
-                        onClick = onRestoreWorkspaces,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Download, null, Modifier.size(17.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text("Restore projects from backup", maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(
-                        onClick = { showReliabilityHelp = !showReliabilityHelp },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Advanced runtime reliability", maxLines = 1, softWrap = false)
-                    }
-                    AnimatedVisibility(showReliabilityHelp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "Ensure tasks never pause when switching to recent apps or locking the phone.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    // Open the real system screen path (app info -> App battery
-                                    // usage -> Unrestricted). The old code launched the
-                                    // REQUEST_IGNORE dialog here, which grants only the Doze
-                                    // whitelist and never touches the Unrestricted radio.
-                                    val intent = BackgroundProtectionHelper.getAppBatteryUsageIntent(context)
-                                    runCatching { context.startActivity(intent.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
-                                        .onFailure {
-                                            runCatching {
-                                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                                            }.onFailure {
-                                                Toast.makeText(context, "Could not open battery settings", Toast.LENGTH_SHORT).show()
+                                    // Linear-style list rows with dividers: one line per toolchain.
+                                    // Tap a row to expand install / update / remove actions.
+                                    val devStacks = DevStack.entries
+                                    devStacks.forEachIndexed { index, stack ->
+                                        val installed = stack in state.installedDevStacks
+                                        val installing = state.devStackInstalling == stack
+                                        val removing = installing && state.devStackRemoving
+                                        var expanded by remember(stack) { mutableStateOf(false) }
+
+                                        val versionBadge = if (installed) {
+                                            when (stack) {
+                                                DevStack.WEB -> "v24"
+                                                // Lookup miss = unknown, never an invented version.
+                                                DevStack.PYTHON -> installedEnvVersions["python"]?.substringBefore(" (pip")?.let { "v$it" } ?: "Unknown version"
+                                                DevStack.ANDROID -> installedEnvVersions["android"]?.let { "v$it" } ?: "Unknown version"
+                                                DevStack.CPP -> installedEnvVersions["cpp"]?.let { "v$it" } ?: "Unknown version"
+                                                DevStack.PHP -> installedEnvVersions["php"]?.let { "v$it" } ?: "Unknown version"
+                                                DevStack.BROWSER -> installedEnvVersions["browser"]?.let { "v$it" } ?: "Unknown version"
+                                            }
+                                        } else null
+
+                                        val statusLabel = when {
+                                            removing -> "REMOVING"
+                                            installing -> "INSTALLING"
+                                            installed && stack == DevStack.WEB -> "INCLUDED"
+                                            installed -> "INSTALLED"
+                                            else -> "AVAILABLE"
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth()
+                                                    .heightIn(min = 56.dp)
+                                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(stack.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                                    Text(
+                                                        when {
+                                                            !installed -> "Not installed"
+                                                            versionBadge != null -> "$versionBadge · Ready in PRoot"
+                                                            stack == DevStack.WEB -> "Included in base rootfs"
+                                                            else -> "Installed & ready in PRoot"
+                                                        },
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                Text(
+                                                    statusLabel,
+                                                    fontSize = 11.sp,
+                                                    color = if (installed) MaterialTheme.colorScheme.onSurface else PocketOrange,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Icon(
+                                                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                    contentDescription = if (expanded) "Collapse" else "Expand",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                            AnimatedVisibility(visible = expanded) {
+                                                Column(
+                                                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Text(
+                                                        stack.installsSummary,
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                    Text(
+                                                        "Target environment: PRoot Debian/Ubuntu userspace",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                    when {
+                                                        removing -> {
+                                                            Text("Removing toolchain…", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                        }
+                                                        installing -> {
+                                                            Text("${(state.devStackProgress * 100).toInt()}%", color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                            LinearProgressIndicator(
+                                                                progress = { state.devStackProgress.coerceIn(0f, 1f) },
+                                                                modifier = Modifier.fillMaxWidth().height(7.dp),
+                                                                color = PocketOrange,
+                                                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                            )
+                                                            state.devStackBytes?.let { (downloaded, total) ->
+                                                                Surface(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    shape = RoundedCornerShape(10.dp),
+                                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                                                ) {
+                                                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                                            Text(
+                                                                                "${formatTransferMb(downloaded)} of ${formatTransferMb(total)}",
+                                                                                fontSize = 12.sp,
+                                                                                fontWeight = FontWeight.SemiBold,
+                                                                                fontFamily = FontFamily.Monospace,
+                                                                            )
+                                                                            state.devStackBytesPerSecond?.takeIf { it > 0L }?.let { speed ->
+                                                                                Text(
+                                                                                    "${formatTransferSpeed(speed)} · ${formatTransferEta(downloaded, total, speed)} left",
+                                                                                    fontSize = 11.sp,
+                                                                                    color = PocketOrange,
+                                                                                    fontFamily = FontFamily.Monospace,
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                        Text(
+                                                                            state.devStackMessage ?: "Downloading…",
+                                                                            fontSize = 11.sp,
+                                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        )
+                                                                    }
+                                                                }
+                                                            } ?: Text(
+                                                                state.devStackMessage ?: "Processing…",
+                                                                fontSize = 11.sp,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                        installed && stack == DevStack.WEB -> {
+                                                            Text(
+                                                                "Bundled in Core Rootfs",
+                                                                fontSize = 12.sp,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                            )
+                                                        }
+                                                        installed -> {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            ) {
+                                                                Button(
+                                                                    onClick = { onUpdateDevStack(stack) },
+                                                                    enabled = state.devStackInstalling == null,
+                                                                    modifier = Modifier.weight(1f),
+                                                                ) {
+                                                                    Text("Update", fontSize = 12.sp)
+                                                                }
+                                                                OutlinedButton(
+                                                                    onClick = { stackPendingRemoval = stack },
+                                                                    enabled = state.devStackInstalling == null,
+                                                                    modifier = Modifier.weight(1f),
+                                                                ) {
+                                                                    Text("Remove", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                                                }
+                                                            }
+                                                        }
+                                                        else -> {
+                                                            Button(
+                                                                onClick = { onInstallDevStack(stack) },
+                                                                enabled = state.devStackInstalling == null,
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                            ) {
+                                                                Text("Install Stack", fontSize = 12.sp)
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Default.BatterySaver, null, Modifier.size(17.dp))
-                                Spacer(Modifier.width(7.dp))
-                                Text("Battery optimization (Unrestricted)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        if (index < devStacks.size - 1) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        }
+                                    }
+
+                                    state.devStackMessage?.takeIf { state.devStackInstalling == null && it.isNotBlank() }?.let { statusMsg ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
+                                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+                                            else
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
+                                                        Icons.Default.Info
+                                                    else
+                                                        Icons.Default.Check,
+                                                    null,
+                                                    modifier = Modifier.size(15.dp),
+                                                    tint = if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
+                                                        MaterialTheme.colorScheme.error
+                                                    else
+                                                        PocketOrange,
+                                                )
+                                                Spacer(Modifier.width(7.dp))
+                                                Text(
+                                                    statusMsg,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (statusMsg.contains("could not", ignoreCase = true) || statusMsg.contains("failed", ignoreCase = true))
+                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                    else
+                                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
                             }
-                            if (BackgroundProtectionHelper.isOemDeviceWithAggressiveKiller()) {
+                        }
+                    }
+                    SettingsSection.RUNTIME -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                RuntimeInfoRow("Architecture", "ARM64 (aarch64)")
+                                RuntimeInfoRow("Environment", "Ubuntu 20.04 PRoot")
+                                RuntimeInfoRow(
+                                    "Active agent",
+                                    state.agentKind.title + if (state.installedAgentVersions.containsKey(state.agentKind)) "" else " · Not installed",
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Text(
+                                    "Installed agents",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (state.installedAgentVersions.isEmpty()) {
+                                    RuntimeInfoRow("Status", "No verified agent installation")
+                                } else {
+                                    AgentKind.entries.forEach { agent ->
+                                        state.installedAgentVersions[agent]?.let { version ->
+                                            RuntimeInfoRow(agent.title, "v$version")
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
                                 OutlinedButton(
-                                    onClick = { BackgroundProtectionHelper.openOemBackgroundSettings(context) },
+                                    onClick = { onClearTerminal(); terminalCleared = true },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Icon(Icons.Default.Settings, null, Modifier.size(17.dp))
+                                    Icon(Icons.Default.DeleteSweep, null, Modifier.size(17.dp))
                                     Spacer(Modifier.width(7.dp))
-                                    Text("Configure ${BackgroundProtectionHelper.getOemName()} Autostart", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    Text(if (terminalCleared) "Terminal history cleared" else "Clear terminal history", maxLines = 1, softWrap = false)
                                 }
-                            }
-                            Text(
-                                "If large builds stop unexpectedly, Android Developer options may provide a child-process restriction toggle.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(
-                                onClick = {
-                                    runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
-                                        .onFailure { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Open Developer options", maxLines = 1, softWrap = false) }
-                        }
-                    }
-                }
-            }
-            item {
-                SettingsAccordion(
-                    title = "Environment updates",
-                    subtitle = "Core, Python, Android & AI agent runtimes",
-                    icon = Icons.Default.Refresh,
-                    expanded = expanded == SettingsSection.ENVIRONMENT,
-                    onClick = { toggle(SettingsSection.ENVIRONMENT) },
-                ) {
-                    EnvironmentUpdateCenter()
-                }
-            }
-            item {
-                AppUpdateChannelSection(
-                    initialUrl = initialUpdateManifestUrl.ifBlank { initialDebugUpdateManifestUrl },
-                    initialToken = initialUpdateAuthToken,
-                    onSave = { url, token ->
-                        onSetUpdateManifestUrl(url)
-                        onSetUpdateAuthToken(token)
-                    },
-                    onClear = {
-                        onClearUpdateManifestUrl()
-                        onSetUpdateAuthToken("")
-                        onClearDebugUpdateManifestUrl()
-                    },
-                    onCheckNow = onCheckForUpdate,
-                    onInstallAppUpdate = onInstallAppUpdate,
-                    appUpdate = state.appUpdate,
-                    appUpdateStatus = state.appUpdateStatus,
-                    lastCheckMillis = appPrefs.lastAppUpdateCheckMillis,
-                )
-            }
-            item {
-                SettingsAccordion(
-                    title = "Permissions & Safety",
-                    subtitle = "Granular execution boundaries & audit trails",
-                    icon = Icons.Default.Lock,
-                    expanded = expanded == SettingsSection.PERMISSIONS,
-                    onClick = { toggle(SettingsSection.PERMISSIONS) },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            "These toggles are enforced for Claude Code only. Antigravity and DeepSeek run headless with their CLI defaults (full access, no per-action prompts). The emergency kill switch below blocks new sessions for all agents.",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Shell execution", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Allow agent to execute terminal commands", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = state.allowShellExec,
-                                onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.SHELL_EXEC, it) },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Network access", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Allow agent outbound HTTP and curl requests", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = state.allowNetworkAccess,
-                                onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.NETWORK, it) },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Auto-delete files", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Require explicit user prompt before deleting files", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = state.allowFileDeletion,
-                                onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.FILE_DELETE, it) },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Git push", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Require prompt before pushing commits to remote", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = state.allowGitPush,
-                                onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.GIT_PUSH, it) },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Install device APKs", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Allow background APK installations without prompt", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = state.allowApkInstall,
-                                onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.INSTALL_APK, it) },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("External services", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Allow calls to external APIs without prompt", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = state.allowExternalServices,
-                                onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.EXTERNAL_SERVICES, it) },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Access environment variables", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Allow reading environment variables without prompt", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = state.allowAccessEnv,
-                                onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.ACCESS_ENV, it) },
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Let agents drive the browser tab", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                Text("Agents can control the visible browser tab with pocket-browser attach. You watch live and can take over anytime.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = agentBrowserDriveEnabled,
-                                onCheckedChange = {
-                                    appPrefs.agentBrowserDriveEnabled = it
-                                    agentBrowserDriveEnabled = it
-                                    if (it) {
-                                        runCatching { android.webkit.WebView.setWebContentsDebuggingEnabled(true) }
-                                    } else {
-                                        runCatching {
-                                            runtimeInstaller.installedRuntime().rootfs
-                                        }.getOrNull()?.let { rootfs ->
-                                            val tmp = java.io.File(rootfs, "tmp")
-                                            tmp.listFiles { f ->
-                                                f.name == "pocket-browser-attach.json" ||
-                                                    (f.name.startsWith("pocket-browser-attach-") && f.name.endsWith(".json"))
-                                            }?.forEach { it.delete() }
-                                        }
-                                    }
-                                },
-                            )
-                        }
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Text(
-                            "Scope: per-tool approval above is enforced for Claude Code. Other agents run with their CLI defaults. The emergency kill switch blocks new agent sessions and MCP calls.",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Button(
-                            onClick = { showAuditLogSheet = true },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("View Security Audit Log", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-            item {
-                // Read live on every composition (no remember): the user may
-                // grant a permission in system settings and come straight back.
-                val notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
-                val batteryUnrestricted = BackgroundProtectionHelper.isBatteryOptimizationIgnored(context)
-                SettingsAccordion(
-                    title = "Permissions checks",
-                    subtitle = "System & agent permissions",
-                    icon = Icons.Default.Lock,
-                    expanded = expanded == SettingsSection.PERMISSION_CHECKS,
-                    onClick = { toggle(SettingsSection.PERMISSION_CHECKS) },
-                ) {
-                    // Lead (SE-24): checks happen when a feature needs the
-                    // permission, not only at setup.
-                    Text(
-                        "Conzyx checks each permission at the moment a feature needs it, not only at setup.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    PermissionCheckRow("Notifications", "Task results and approvals", if (notificationsOn) "Allowed" else "Ask")
-                    // Microphone (10.38): real runtime permission state.
-                    val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    PermissionCheckRow("Microphone", "Needed for voice commands", if (micGranted) "Allowed" else "Ask")
-                    // Files (10.38): imports and exports go through the
-                    // system picker, so access is asked for on every pick —
-                    // "Ask" is the honest state, never "Allowed".
-                    PermissionCheckRow("Files", "Needed for imports and exports", "Ask")
-                    PermissionCheckRow("Battery optimization", "Background work while locked", if (batteryUnrestricted) "Allowed" else "Limited")
-                    // Background runs (SE-24): same battery-optimization
-                    // state as the row above, under the design's label.
-                    PermissionCheckRow("Background runs", "Some phones stop long jobs when the app is closed", if (batteryUnrestricted) "Allowed" else "Limited")
-                    PermissionCheckRow("Shell execution", "Agent terminal commands", if (state.allowShellExec) "Allowed" else "Ask")
-                    PermissionCheckRow("Network access", "Outbound HTTP and curl", if (state.allowNetworkAccess) "Allowed" else "Ask")
-                    PermissionCheckRow("Delete files", "Deleting files without a prompt", if (state.allowFileDeletion) "Allowed" else "Ask")
-                    PermissionCheckRow("Git push", "Pushing commits to remote", if (state.allowGitPush) "Allowed" else "Ask")
-                    PermissionCheckRow("Install device APKs", "Background APK installs", if (state.allowApkInstall) "Allowed" else "Ask")
-                    PermissionCheckRow("External services", "Calls to external APIs", if (state.allowExternalServices) "Allowed" else "Ask")
-                    PermissionCheckRow("Environment variables", "Reading env vars", if (state.allowAccessEnv) "Allowed" else "Ask")
-                    // Open system settings (SE-25): dark filled button.
-                    Button(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                                        .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Text(
+                                    "Workspace Data Protection & Rollback",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            }.onFailure {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                                }.onFailure {
-                                    Toast.makeText(context, "Could not open system settings", Toast.LENGTH_SHORT).show()
+                                OutlinedButton(
+                                    onClick = onBackupWorkspaces,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Default.Upload, null, Modifier.size(17.dp))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Backup all projects to storage", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = onRestoreWorkspaces,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Default.Download, null, Modifier.size(17.dp))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Restore projects from backup", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = { showReliabilityHelp = !showReliabilityHelp },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Advanced runtime reliability", maxLines = 1, softWrap = false)
+                                }
+                                AnimatedVisibility(showReliabilityHelp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "Ensure tasks never pause when switching to recent apps or locking the phone.",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                // Open the real system screen path (app info -> App battery
+                                                // usage -> Unrestricted). The old code launched the
+                                                // REQUEST_IGNORE dialog here, which grants only the Doze
+                                                // whitelist and never touches the Unrestricted radio.
+                                                val intent = BackgroundProtectionHelper.getAppBatteryUsageIntent(context)
+                                                runCatching { context.startActivity(intent.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+                                                    .onFailure {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                                                        }.onFailure {
+                                                            Toast.makeText(context, "Could not open battery settings", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Default.BatterySaver, null, Modifier.size(17.dp))
+                                            Spacer(Modifier.width(7.dp))
+                                            Text("Battery optimization (Unrestricted)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (BackgroundProtectionHelper.isOemDeviceWithAggressiveKiller()) {
+                                            OutlinedButton(
+                                                onClick = { BackgroundProtectionHelper.openOemBackgroundSettings(context) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Icon(Icons.Default.Settings, null, Modifier.size(17.dp))
+                                                Spacer(Modifier.width(7.dp))
+                                                Text("Configure ${BackgroundProtectionHelper.getOemName()} Autostart", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        Text(
+                                            "If large builds stop unexpectedly, Android Developer options may provide a child-process restriction toggle.",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Button(
+                                            onClick = {
+                                                runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                                                    .onFailure { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) { Text("Open Developer options", maxLines = 1, softWrap = false) }
+                                    }
                                 }
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Open system settings", maxLines = 1, softWrap = false)
-                    }
-                    Text(
-                        "If a check fails, the feature shows why and what to tap, instead of failing silently.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            item {
-                SettingsAccordion(
-                    title = "Contributors",
-                    subtitle = "People building Conzyx",
-                    icon = Icons.Default.Person,
-                    expanded = expanded == SettingsSection.CONTRIBUTORS,
-                    onClick = { toggle(SettingsSection.CONTRIBUTORS) },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CONTRIBUTORS.forEach { contributor ->
-                            ContributorCard(contributor)
                         }
                     }
-                }
-            }
-            item {
-                Surface(
-                    color = Color.Transparent,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Settings, null, Modifier.size(20.dp), tint = PocketOrange)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Conzyx", fontWeight = FontWeight.SemiBold)
-                            Text("Local AI coding workspace", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text("v${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenPrivacyPolicy() }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Default.PrivacyTip,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Privacy policy", fontWeight = FontWeight.Medium)
-                        Text(
-                            "How local data and AI provider requests are handled",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "View privacy policy",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenTermsOfUse() }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Default.Description,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Terms of use", fontWeight = FontWeight.Medium)
-                        Text(
-                            "What you can do with Conzyx, and what it does not promise",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "View terms of use",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                // About (10.10): the REAL version stays 3.5.25 (BuildConfig).
-                // The design's "Version 4.3.0, build 430" is not the app
-                // version and is never shown. Release notes, Support and
-                // Licenses open their real destinations.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sunmughan/Conzyx/releases")))
-                            }.onFailure {
-                                Toast.makeText(context, "Could not open release notes", Toast.LENGTH_SHORT).show()
+                    SettingsSection.ENVIRONMENT -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                EnvironmentUpdateCenter()
                             }
                         }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Release notes", fontWeight = FontWeight.Medium)
-                        Text("What changed in each Conzyx release", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "View release notes", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sunmughan/Conzyx/issues")))
-                            }.onFailure {
-                                Toast.makeText(context, "Could not open support", Toast.LENGTH_SHORT).show()
+                    SettingsSection.APP_UPDATE -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AppUpdateChannelSection(
+                                    initialUrl = initialUpdateManifestUrl.ifBlank { initialDebugUpdateManifestUrl },
+                                    initialToken = initialUpdateAuthToken,
+                                    onSave = { url, token ->
+                                        onSetUpdateManifestUrl(url)
+                                        onSetUpdateAuthToken(token)
+                                    },
+                                    onClear = {
+                                        onClearUpdateManifestUrl()
+                                        onSetUpdateAuthToken("")
+                                        onClearDebugUpdateManifestUrl()
+                                    },
+                                    onCheckNow = onCheckForUpdate,
+                                    onInstallAppUpdate = onInstallAppUpdate,
+                                    appUpdate = state.appUpdate,
+                                    appUpdateStatus = state.appUpdateStatus,
+                                    lastCheckMillis = appPrefs.lastAppUpdateCheckMillis,
+                                )
                             }
                         }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Support", fontWeight = FontWeight.Medium)
-                        Text("Report a problem or ask for help", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open support", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showLicenses = true }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Licenses", fontWeight = FontWeight.Medium)
-                        Text("Open source notices", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsSection.PERMISSIONS -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        "These toggles are enforced for Claude Code only. Antigravity and DeepSeek run headless with their CLI defaults (full access, no per-action prompts). The emergency kill switch below blocks new sessions for all agents.",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Shell execution", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Allow agent to execute terminal commands", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = state.allowShellExec,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.SHELL_EXEC, it) },
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Network access", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Allow agent outbound HTTP and curl requests", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = state.allowNetworkAccess,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.NETWORK, it) },
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Auto-delete files", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Require explicit user prompt before deleting files", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = state.allowFileDeletion,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.FILE_DELETE, it) },
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Git push", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Require prompt before pushing commits to remote", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = state.allowGitPush,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.GIT_PUSH, it) },
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Install device APKs", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Allow background APK installations without prompt", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = state.allowApkInstall,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.INSTALL_APK, it) },
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("External services", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Allow calls to external APIs without prompt", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = state.allowExternalServices,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.EXTERNAL_SERVICES, it) },
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Access environment variables", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Allow reading environment variables without prompt", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = state.allowAccessEnv,
+                                            onCheckedChange = { onTogglePermissionPolicy(com.codeair.mhe.security.PermissionCategory.ACCESS_ENV, it) },
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Let agents drive the browser tab", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                            Text("Agents can control the visible browser tab with pocket-browser attach. You watch live and can take over anytime.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = agentBrowserDriveEnabled,
+                                            onCheckedChange = {
+                                                appPrefs.agentBrowserDriveEnabled = it
+                                                agentBrowserDriveEnabled = it
+                                                if (it) {
+                                                    runCatching { android.webkit.WebView.setWebContentsDebuggingEnabled(true) }
+                                                } else {
+                                                    runCatching {
+                                                        runtimeInstaller.installedRuntime().rootfs
+                                                    }.getOrNull()?.let { rootfs ->
+                                                        val tmp = java.io.File(rootfs, "tmp")
+                                                        tmp.listFiles { f ->
+                                                            f.name == "pocket-browser-attach.json" ||
+                                                                (f.name.startsWith("pocket-browser-attach-") && f.name.endsWith(".json"))
+                                                        }?.forEach { it.delete() }
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+
+                                    Spacer(Modifier.height(4.dp))
+
+                                    Text(
+                                        "Scope: per-tool approval above is enforced for Claude Code. Other agents run with their CLI defaults. The emergency kill switch blocks new agent sessions and MCP calls.",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+
+                                    Spacer(Modifier.height(4.dp))
+
+                                    Button(
+                                        onClick = { showAuditLogSheet = true },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("View Security Audit Log", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "View licenses", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenDiagnostics() }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Default.BugReport,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Diagnostics", fontWeight = FontWeight.Medium)
-                        Text(
-                            "Live app and sandbox error logs, copy or share",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    SettingsSection.PERMISSION_CHECKS -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                // Read live on every composition (no remember): the user may
+                                // grant a permission in system settings and come straight back.
+                                val notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                                val batteryUnrestricted = BackgroundProtectionHelper.isBatteryOptimizationIgnored(context)
+                                    // Lead (SE-24): checks happen when a feature needs the
+                                    // permission, not only at setup.
+                                    Text(
+                                        "Conzyx checks each permission at the moment a feature needs it, not only at setup.",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    PermissionCheckRow("Notifications", "Task results and approvals", if (notificationsOn) "Allowed" else "Ask")
+                                    // Microphone (10.38): real runtime permission state.
+                                    val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    PermissionCheckRow("Microphone", "Needed for voice commands", if (micGranted) "Allowed" else "Ask")
+                                    // Files (10.38): imports and exports go through the
+                                    // system picker, so access is asked for on every pick —
+                                    // "Ask" is the honest state, never "Allowed".
+                                    PermissionCheckRow("Files", "Needed for imports and exports", "Ask")
+                                    PermissionCheckRow("Battery optimization", "Background work while locked", if (batteryUnrestricted) "Allowed" else "Limited")
+                                    // Background runs (SE-24): same battery-optimization
+                                    // state as the row above, under the design's label.
+                                    PermissionCheckRow("Background runs", "Some phones stop long jobs when the app is closed", if (batteryUnrestricted) "Allowed" else "Limited")
+                                    PermissionCheckRow("Shell execution", "Agent terminal commands", if (state.allowShellExec) "Allowed" else "Ask")
+                                    PermissionCheckRow("Network access", "Outbound HTTP and curl", if (state.allowNetworkAccess) "Allowed" else "Ask")
+                                    PermissionCheckRow("Delete files", "Deleting files without a prompt", if (state.allowFileDeletion) "Allowed" else "Ask")
+                                    PermissionCheckRow("Git push", "Pushing commits to remote", if (state.allowGitPush) "Allowed" else "Ask")
+                                    PermissionCheckRow("Install device APKs", "Background APK installs", if (state.allowApkInstall) "Allowed" else "Ask")
+                                    PermissionCheckRow("External services", "Calls to external APIs", if (state.allowExternalServices) "Allowed" else "Ask")
+                                    PermissionCheckRow("Environment variables", "Reading env vars", if (state.allowAccessEnv) "Allowed" else "Ask")
+                                    // Open system settings (SE-25): dark filled button.
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                                        .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+                                                )
+                                            }.onFailure {
+                                                runCatching {
+                                                    context.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                                                }.onFailure {
+                                                    Toast.makeText(context, "Could not open system settings", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Open system settings", maxLines = 1, softWrap = false)
+                                    }
+                                    Text(
+                                        "If a check fails, the feature shows why and what to tap, instead of failing silently.",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                            }
+                        }
                     }
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Open diagnostics",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    SettingsSection.CONTRIBUTORS -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    CONTRIBUTORS.forEach { contributor ->
+                                        ContributorCard(contributor)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SettingsSection.LEGAL -> {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SettingsLegalRow(
+                                    title = "Privacy Policy",
+                                    subtitle = "How local data and AI provider requests are handled",
+                                    onClick = onOpenPrivacyPolicy,
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                SettingsLegalRow(
+                                    title = "About",
+                                    subtitle = "Version ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}",
+                                    onClick = { showAbout = true },
+                                )
+                            }
+                        }
+                    }
+                    null -> {}
                 }
-                Spacer(Modifier.height(18.dp))
             }
         }
         }
@@ -2436,6 +2245,60 @@ private fun SettingsGroupLabel(label: String) {
     )
 }
 
+/**
+ * One row in the Settings entry list: icon tile + short title + subtitle +
+ * chevron. Tapping opens that section as its own sub-screen; nothing
+ * expands inline anymore.
+ */
+@Composable
+private fun SettingsRow(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(AstryxRadiusContainer),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), modifier = Modifier.size(40.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface) }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Back bar for a Settings sub-screen: one back arrow and a short title. */
+@Composable
+private fun SettingsBackBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 private fun SettingsLegalRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
@@ -2466,6 +2329,9 @@ private fun AboutScreen(
     onBack: () -> Unit,
     onOpenLicenses: () -> Unit,
     onOpenDrawer: () -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {},
+    onOpenTermsOfUse: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     val context = LocalContext.current
     BackHandler(onBack = onBack)
@@ -2546,6 +2412,24 @@ private fun AboutScreen(
                 title = "Licenses",
                 subtitle = "Open source notices",
                 onClick = onOpenLicenses,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SettingsLegalRow(
+                title = "Privacy Policy",
+                subtitle = "How local data and AI provider requests are handled",
+                onClick = onOpenPrivacyPolicy,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SettingsLegalRow(
+                title = "Terms of Use",
+                subtitle = "What you can do with Conzyx, and what it does not promise",
+                onClick = onOpenTermsOfUse,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SettingsLegalRow(
+                title = "Diagnostics",
+                subtitle = "Live app and sandbox error logs, copy or share",
+                onClick = onOpenDiagnostics,
             )
         }
     }
@@ -3036,7 +2920,7 @@ private fun AppUpdateChannelSection(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = onInstallAppUpdate,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("Update now", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
@@ -3553,7 +3437,7 @@ private fun AccountSectionContent(
             Button(
                 onClick = onNavigateToAuth,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
             ) {
                 Text("Sign In / Create Account", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }

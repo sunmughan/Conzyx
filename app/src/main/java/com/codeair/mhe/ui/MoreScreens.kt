@@ -67,7 +67,7 @@ import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.model.Project
 import com.codeair.mhe.model.ProjectChat
 import com.codeair.mhe.runtime.SkillInfo
-import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 import com.codeair.mhe.workspace.GlobalSearchEngine
 import com.codeair.mhe.workspace.SearchResult
 import kotlinx.coroutines.Dispatchers
@@ -179,10 +179,10 @@ fun MoreHubScreen(
                 MoreRow("Offline CI bundle", "Pack the app so checks run with no network", Icons.Default.Terminal) { onOpen(MoreDestination.OFFLINE_CI) }
             }
             item {
-                MoreRow("Smart notifications", "Grouped run alerts, and alerts when you are needed", Icons.Default.Notifications) { onOpen(MoreDestination.NOTIFICATIONS) }
+                MoreRow("Smart notifications", "Run alerts in your inbox, and alerts when you are needed", Icons.Default.Notifications) { onOpen(MoreDestination.NOTIFICATIONS) }
             }
             item {
-                MoreRow("Security check", "Every agent tool call passes one security check", Icons.Default.Security) { onOpen(MoreDestination.SECURITY) }
+                MoreRow("Security Gate", "Every agent tool call passes the security gate", Icons.Default.Security) { onOpen(MoreDestination.SECURITY) }
             }
         }
     }
@@ -449,7 +449,7 @@ fun OfflineCiBundleScreen(
                     onClick = onRunChecks,
                     enabled = canRunChecks,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                 ) {
                     Text("Run offline checks", maxLines = 1, softWrap = false)
                 }
@@ -569,7 +569,7 @@ fun SmartNotificationsScreen(
                                 Button(
                                     onClick = onOpenRun,
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                                 ) {
                                     Text("Open run", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
@@ -602,7 +602,7 @@ fun SmartNotificationsScreen(
 
 @Composable
 fun SecurityGatewayScreen(rows: List<GatewayCheckRow>, blockedCount: Int, onBack: () -> Unit, onOpenDrawer: () -> Unit = {}) {
-    MoreScaffold(title = "Security check", subtitle = "Security gateway", onBack = onBack, onOpenDrawer = onOpenDrawer) { padding ->
+    MoreScaffold(title = "Security Gate", onBack = onBack, onOpenDrawer = onOpenDrawer) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -630,7 +630,7 @@ fun SecurityGatewayScreen(rows: List<GatewayCheckRow>, blockedCount: Int, onBack
                         softWrap = false,
                     )
                     Text(
-                        "Every agent tool call passes one security check before it runs.",
+                        "Every agent tool call passes the security gate before it runs.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

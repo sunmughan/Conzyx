@@ -1,5 +1,6 @@
 package com.codeair.mhe.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,7 +55,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -96,8 +95,38 @@ import androidx.compose.ui.unit.sp
 import com.codeair.mhe.BuildConfig
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
+import com.codeair.mhe.ui.theme.AstryxRadiusElement
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
+
+/**
+ * Terminal is one purpose per screen: TERMINAL is the console, input and
+ * actions; SESSIONS is the session list; QUICK_COMMANDS is the quick
+ * command list; KEYS is the keyboard map; LOG is the timestamped output
+ * log. Every section of the old single screen lives on exactly one of
+ * these; back always returns to TERMINAL.
+ */
+internal enum class TerminalSubScreen { TERMINAL, SESSIONS, QUICK_COMMANDS, KEYS, LOG }
+
+/** Back bar shared by the Terminal sub-screens; back returns to TERMINAL. */
+@Composable
+private fun TerminalSubScreenBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,9 +168,11 @@ fun TerminalScreen(
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var showKeysMap by rememberSaveable { mutableStateOf(false) }
+    var subScreen by rememberSaveable { mutableStateOf(TerminalSubScreen.TERMINAL) }
     var showStopDialog by rememberSaveable { mutableStateOf(false) }
-    var showLog by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = subScreen != TerminalSubScreen.TERMINAL) {
+        subScreen = TerminalSubScreen.TERMINAL
+    }
     var stopElapsedSeconds by remember { mutableStateOf(0L) }
     var commandInput by remember { mutableStateOf(TextFieldValue()) }
     var undoStack by remember { mutableStateOf(emptyList<TextFieldValue>()) }
@@ -237,75 +268,50 @@ fun TerminalScreen(
                 // mode, so the keyboard covered the input line there.
                 .imePadding(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            when (subScreen) {
+                TerminalSubScreen.TERMINAL -> {
+            // Sessions live on their own screen; Terminal shows only
+            // which session is active. Hidden when there are no sessions
+            // (the standalone terminal has none), so no dead entry.
+            if (sessions.isNotEmpty()) {
+                val activeSession = sessions.firstOrNull { it.id == activeSessionId } ?: sessions.first()
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .fillMaxWidth()
+                        .clickable { subScreen = TerminalSubScreen.SESSIONS }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    sessions.forEach { session ->
-                        val isSelected = session.id == activeSessionId
-                        Surface(
-                            onClick = { onSelectSession(session.id) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
-                            border = if (isSelected) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                            modifier = Modifier.height(30.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (session.isRunning) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .background(MaterialTheme.colorScheme.primary, CircleShape),
-                                    )
-                                }
-                                Text(
-                                    text = session.title,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (sessions.size > 1) {
-                                    IconButton(
-                                        onClick = { onCloseSession(session.id) },
-                                        modifier = Modifier.size(18.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Close session",
-                                            modifier = Modifier.size(11.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Always shown: a fresh terminal with zero sessions
-                    // still needs a way to create one.
-                    IconButton(
-                        onClick = onNewSession,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = "New terminal session",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
+                    if (activeSession.isRunning) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(MaterialTheme.colorScheme.primary, CircleShape),
                         )
                     }
+                    Text(
+                        text = activeSession.title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${sessions.size} session${if (sessions.size == 1) "" else "s"}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open sessions",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             // Labeled actions (HTML §5.3–5.5, 5.8–5.10): Stop opens the
@@ -345,7 +351,7 @@ fun TerminalScreen(
                     Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
                 Button(
-                    onClick = { showKeysMap = true },
+                    onClick = { subScreen = TerminalSubScreen.KEYS },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -359,7 +365,7 @@ fun TerminalScreen(
                 // Deliberate extra, not in the HTML: the only path to the
                 // timestamped Output log phone.
                 OutlinedButton(
-                    onClick = { showLog = true },
+                    onClick = { subScreen = TerminalSubScreen.LOG },
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(10.dp),
@@ -432,97 +438,6 @@ fun TerminalScreen(
                     },
                 )
             }
-            if (showLog) {
-                TerminalLogDialog(
-                    lines = lines,
-                    currentCommand = if (isRunning) currentCommand else null,
-                    liveOutput = liveOutput,
-                    onDismiss = { showLog = false },
-                    onShareLogToChat = onShareLogToChat,
-                )
-            }
-            // HTML §5.7 keyboard command map. Every row runs its real
-            // action on the command line above (or on the running job).
-            // Commands run once through bash -c, not in an interactive
-            // shell, so the keys act on the draft line and the job.
-            if (showKeysMap) {
-                AlertDialog(
-                    onDismissRequest = { showKeysMap = false },
-                    title = { Text("Keyboard map", maxLines = 1, softWrap = false) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                "Keys the on screen keyboard sends to the terminal.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TerminalKeyMapRow("Ctrl+C", "Stop a running job") {
-                                if (isRunning) onInterrupt?.invoke() else commandInput = TextFieldValue()
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Ctrl+D", "End input") {
-                                if (isRunning) {
-                                    onInput("\u0004")
-                                } else {
-                                    val (text, cursor) = deleteCharAtCursor(commandInput.text, commandInput.selection.start)
-                                    commandInput = TextFieldValue(text, TextRange(cursor))
-                                }
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Ctrl+Z", "Undo in shell line") {
-                                val previous = undoStack.lastOrNull()
-                                if (previous != null) {
-                                    undoStack = undoStack.dropLast(1)
-                                    commandInput = previous
-                                }
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Ctrl+L", "Clear screen") {
-                                onClear()
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Ctrl+R", "Search history") {
-                                reverseHistorySearch(commandHistory, commandInput.text, historyIndex)?.let { found ->
-                                    historyIndex = found
-                                    commandInput = TextFieldValue(commandHistory[found], TextRange(commandHistory[found].length))
-                                }
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Ctrl+A", "Move to line start") {
-                                commandInput = commandInput.copy(selection = TextRange(0))
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Ctrl+E", "Move to line end") {
-                                commandInput = commandInput.copy(selection = TextRange(commandInput.text.length))
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Tab", "Autocomplete") {
-                                completeCommand(commandInput.text, commandInput.selection.start, commandHistory, quickCommands)?.let { completed ->
-                                    commandInput = TextFieldValue(completed, TextRange(completed.length))
-                                }
-                                showKeysMap = false
-                            }
-                            TerminalKeyMapRow("Up", "Previous command") {
-                                commandHistory.getOrNull(if (historyIndex < 0) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0))?.let {
-                                    historyIndex = if (historyIndex < 0) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0)
-                                    commandInput = TextFieldValue(it, TextRange(it.length))
-                                }
-                                showKeysMap = false
-                            }
-                            // No Down row (HTML §5.7): the ↓ key still moves
-                            // to the next command from the helper row below.
-                            Text(
-                                "Keys edit the command line above or stop the running job. Commands run once, not in an interactive shell.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showKeysMap = false }) { Text("Close", maxLines = 1, softWrap = false) }
-                    },
-                )
-            }
             if (searchOpen) {
                 Surface(
                     modifier = Modifier
@@ -576,28 +491,40 @@ fun TerminalScreen(
                     }
                 }
             }
+            // Quick commands live on their own screen; Terminal keeps one
+            // entry row. Same gating as the old chips: standalone only,
+            // hidden while the keyboard is up.
             if (showQuickCommands && !keyboardVisible) {
-                // Quick command chips are useful in the standalone terminal, but
-                // project terminal space is reserved for the actual project session.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .clickable { subScreen = TerminalSubScreen.QUICK_COMMANDS }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    quickCommands.forEach { cmd ->
-                        AssistChip(
-                            onClick = { if (isRunning) onInput(cmd) else onRun(cmd) },
-                            label = {
-                                Text(
-                                    cmd,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                )
-                            },
-                        )
-                    }
+                    Text(
+                        text = "Quick commands",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${quickCommands.size} commands",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open quick commands",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
             }
@@ -826,6 +753,195 @@ fun TerminalScreen(
                     maxLines = 2,
                 )
             }
+                }
+                TerminalSubScreen.SESSIONS -> {
+                    Column(Modifier.fillMaxSize()) {
+                        TerminalSubScreenBar("Sessions") { subScreen = TerminalSubScreen.TERMINAL }
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            sessions.forEach { session ->
+                                val isSelected = session.id == activeSessionId
+                                Surface(
+                                    onClick = {
+                                        onSelectSession(session.id)
+                                        subScreen = TerminalSubScreen.TERMINAL
+                                    },
+                                    shape = RoundedCornerShape(AstryxRadiusElement),
+                                    color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                                    border = if (isSelected) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (session.isRunning) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                            )
+                                        }
+                                        Text(
+                                            text = session.title,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (sessions.size > 1) {
+                                            IconButton(
+                                                onClick = { onCloseSession(session.id) },
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Close session",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onNewSession()
+                                    subScreen = TerminalSubScreen.TERMINAL
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(AstryxRadiusElement),
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("New session", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                TerminalSubScreen.QUICK_COMMANDS -> {
+                    Column(Modifier.fillMaxSize()) {
+                        TerminalSubScreenBar("Quick commands") { subScreen = TerminalSubScreen.TERMINAL }
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            quickCommands.forEach { cmd ->
+                                // Description empty: the chip is the command,
+                                // "Run" is the action.
+                                TerminalKeyMapRow(cmd, "") {
+                                    if (isRunning) onInput(cmd) else onRun(cmd)
+                                    subScreen = TerminalSubScreen.TERMINAL
+                                }
+                            }
+                        }
+                    }
+                }
+                TerminalSubScreen.KEYS -> {
+                    Column(Modifier.fillMaxSize()) {
+                        TerminalSubScreenBar("Keyboard map") { subScreen = TerminalSubScreen.TERMINAL }
+                        // HTML §5.7 keyboard command map. Every row runs its
+                        // real action on the command line (or on the running
+                        // job), then returns to Terminal. Commands run once
+                        // through bash -c, not in an interactive shell, so
+                        // the keys act on the draft line and the job.
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "Keys the on screen keyboard sends to the terminal.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TerminalKeyMapRow("Ctrl+C", "Stop a running job") {
+                                if (isRunning) onInterrupt?.invoke() else commandInput = TextFieldValue()
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Ctrl+D", "End input") {
+                                if (isRunning) {
+                                    onInput("\u0004")
+                                } else {
+                                    val (text, cursor) = deleteCharAtCursor(commandInput.text, commandInput.selection.start)
+                                    commandInput = TextFieldValue(text, TextRange(cursor))
+                                }
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Ctrl+Z", "Undo in shell line") {
+                                val previous = undoStack.lastOrNull()
+                                if (previous != null) {
+                                    undoStack = undoStack.dropLast(1)
+                                    commandInput = previous
+                                }
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Ctrl+L", "Clear screen") {
+                                onClear()
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Ctrl+R", "Search history") {
+                                reverseHistorySearch(commandHistory, commandInput.text, historyIndex)?.let { found ->
+                                    historyIndex = found
+                                    commandInput = TextFieldValue(commandHistory[found], TextRange(commandHistory[found].length))
+                                }
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Ctrl+A", "Move to line start") {
+                                commandInput = commandInput.copy(selection = TextRange(0))
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Ctrl+E", "Move to line end") {
+                                commandInput = commandInput.copy(selection = TextRange(commandInput.text.length))
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Tab", "Autocomplete") {
+                                completeCommand(commandInput.text, commandInput.selection.start, commandHistory, quickCommands)?.let { completed ->
+                                    commandInput = TextFieldValue(completed, TextRange(completed.length))
+                                }
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            TerminalKeyMapRow("Up", "Previous command") {
+                                commandHistory.getOrNull(if (historyIndex < 0) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0))?.let {
+                                    historyIndex = if (historyIndex < 0) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0)
+                                    commandInput = TextFieldValue(it, TextRange(it.length))
+                                }
+                                subScreen = TerminalSubScreen.TERMINAL
+                            }
+                            // No Down row (HTML §5.7): the ↓ key still moves
+                            // to the next command from the helper row.
+                            Text(
+                                "Keys edit the command line above or stop the running job. Commands run once, not in an interactive shell.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                TerminalSubScreen.LOG -> {
+                    TerminalLogScreen(
+                        lines = lines,
+                        currentCommand = if (isRunning) currentCommand else null,
+                        liveOutput = liveOutput,
+                        onShareLogToChat = onShareLogToChat,
+                        onBack = { subScreen = TerminalSubScreen.TERMINAL },
+                    )
+                }
+            }
         }
     }
 }
@@ -916,25 +1032,28 @@ internal fun formatTerminalLog(lines: List<TerminalOutputLine>): String = buildS
 /**
  * HTML §5.8–5.10: timestamped terminal output log, with Copy log
  * (real clipboard) and Share to chat (posts the log into the chat).
+ * A Terminal sub-screen, not a dialog.
  */
 @Composable
-private fun TerminalLogDialog(
+private fun TerminalLogScreen(
     lines: List<TerminalOutputLine>,
     currentCommand: String?,
     liveOutput: String,
-    onDismiss: () -> Unit,
     onShareLogToChat: ((String) -> Unit)?,
+    onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     val logText = remember(lines) { formatTerminalLog(lines) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Output log", maxLines = 1, softWrap = false) },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            ) {
+    Column(Modifier.fillMaxSize()) {
+        TerminalSubScreenBar("Output log", onBack)
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
                 if (lines.isEmpty() && currentCommand == null) {
                     Text(
                         "No terminal output yet.",
@@ -1003,37 +1122,40 @@ private fun TerminalLogDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Button(
                 onClick = {
                     clipboard.setText(AnnotatedString(logText))
-                    onDismiss()
+                    onBack()
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                shape = RoundedCornerShape(AstryxRadiusElement),
             ) { Text("Copy log", maxLines = 1, softWrap = false) }
-        },
-        dismissButton = {
-            Row {
-                if (onShareLogToChat != null) {
-                    Button(
-                        onClick = {
-                            onShareLogToChat("Terminal log\n$logText")
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PocketGreen,
-                            contentColor = Color(0xFF0D0D0D),
-                        ),
-                    ) { Text("Share to chat", maxLines = 1, softWrap = false) }
-                }
-                TextButton(onClick = onDismiss) { Text("Close", maxLines = 1, softWrap = false) }
+            if (onShareLogToChat != null) {
+                Button(
+                    onClick = {
+                        onShareLogToChat("Terminal log\n$logText")
+                        onBack()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PocketOrange,
+                        contentColor = Color(0xFF0D0D0D),
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                    shape = RoundedCornerShape(AstryxRadiusElement),
+                ) { Text("Share to chat", maxLines = 1, softWrap = false) }
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

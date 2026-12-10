@@ -2,6 +2,7 @@ package com.codeair.mhe.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -41,6 +42,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -135,6 +138,7 @@ import com.codeair.mhe.network.ModelDiscoveryResult
 import com.codeair.mhe.runtime.AntigravityAuthStatus
 import com.codeair.mhe.session.AgentSessionStatus
 import com.codeair.mhe.session.PersistedAgentSession
+import com.codeair.mhe.ui.theme.AstryxRadiusContainer
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
@@ -220,13 +224,25 @@ internal fun recentRunSubtitle(session: PersistedAgentSession): String {
 }
 
 /**
- * Dedicated Agent + AI connection hub.
- *
- * Replaces the old dashboard Terminal tab. Terminal is now a FAB
- * on the project/workspace screen; this screen owns:
- *  1. Status hero (active agent + model + connectivity)
- *  2. Coding agent picker + installs + updates
- *  3. AI connection (Antigravity OAuth OR provider + model + API keys)
+ * Agents is one purpose per screen (HTML §4 already draws them apart):
+ * LIST is the agents list, DETAIL is one agent with its engine and run
+ * controls, RUN is the live run, TEAM is team execution, SETUP is the
+ * engine, provider, model and update setup. Nothing is hidden: every
+ * section of the old single screen lives on exactly one of these.
+ */
+internal enum class AgentSubScreen { LIST, DETAIL, RUN, TEAM, SETUP }
+
+/** Back goes to the screen the user came from; LIST is the entry. Pure. */
+internal fun agentSubScreenParent(sub: AgentSubScreen): AgentSubScreen? = when (sub) {
+    AgentSubScreen.LIST -> null
+    AgentSubScreen.DETAIL -> AgentSubScreen.LIST
+    AgentSubScreen.RUN, AgentSubScreen.TEAM, AgentSubScreen.SETUP -> AgentSubScreen.DETAIL
+}
+
+/**
+ * Agents hub: one focused screen at a time (see [AgentSubScreen]).
+ * The hub owns all state; each sub-screen only renders its own job.
+ * Model pickers stay bottom sheets, opened only when choosing a model.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -320,8 +336,20 @@ fun AgentScreen(
     var viewedRoleId by rememberSaveable { mutableStateOf("builder") }
     var roleSearch by rememberSaveable { mutableStateOf("") }
     var showAddRole by rememberSaveable { mutableStateOf(false) }
+    var subScreen by rememberSaveable { mutableStateOf(AgentSubScreen.LIST) }
+    BackHandler(enabled = subScreen != AgentSubScreen.LIST) {
+        subScreen = agentSubScreenParent(subScreen) ?: AgentSubScreen.LIST
+    }
     val allRoles = remember(state.customRoleAgents) { builtinRoleAgents() + state.customRoleAgents }
     val viewedRole = allRoles.firstOrNull { it.id == viewedRoleId } ?: allRoles.first()
+    // Model text for the viewed role, shared by the detail section and the
+    // Engine setup row, so both stay in sync.
+    val detailModelText = when {
+        (viewedRole.provider ?: state.agentKind) == AgentKind.ANTIGRAVITY ->
+            formatAntigravityModelName(state.antigravityModel.ifBlank { "Select model" })
+        (viewedRole.provider ?: state.agentKind) == AgentKind.CUSTOM -> "Your API"
+        else -> model.ifBlank { selectedKind.title }
+    }
 
     val orderedAgents = remember(state.primaryAgentKind) {
         val primary = state.primaryAgentKind
@@ -848,676 +876,779 @@ fun AgentScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // ── 1. Role agents list (HTML §4): the role list leads the
-            // screen, as in the design; the provider selector below picks
-            // the engine the roles run on. One row per role preset with a
-            // Ready / Idle badge, a search field, and a "+" that adds a
-            // custom role preset.
-            item {
-                AgentListSection(
-                    state = state,
-                    roles = filterRoleAgents(allRoles, roleSearch),
-                    searchQuery = roleSearch,
-                    onSearch = { roleSearch = it },
-                    onAddRole = { showAddRole = true },
-                    onView = { role -> viewedRoleId = role.id },
-                    onRunRole = onRunRole,
-                    onRemoveRole = onRemoveRole,
-                    viewedRole = viewedRole,
-                    activeRoleId = viewedRoleId,
-                )
-            }
-            if (showAddRole) {
-                item {
-                    AddRoleDialog(
-                        onDismiss = { showAddRole = false },
-                        onAdd = { name, description, provider, instructions ->
-                            onAddRole(name, description, provider, instructions)
-                            showAddRole = false
-                        },
-                    )
+            when (subScreen) {
+                AgentSubScreen.LIST -> {
+                    // ── 1. Role agents list (HTML §4): the role list leads the
+                    // screen, as in the design; the provider selector below picks
+                    // the engine the roles run on. One row per role preset with a
+                    // Ready / Idle badge, a search field, and a "+" that adds a
+                    // custom role preset.
+                    item {
+                        AgentListSection(
+                            state = state,
+                            roles = filterRoleAgents(allRoles, roleSearch),
+                            searchQuery = roleSearch,
+                            onSearch = { roleSearch = it },
+                            onAddRole = { showAddRole = true },
+                            onView = { role -> viewedRoleId = role.id; subScreen = AgentSubScreen.DETAIL },
+                            onRunRole = onRunRole,
+                            onRemoveRole = onRemoveRole,
+                            viewedRole = viewedRole,
+                            activeRoleId = viewedRoleId,
+                        )
+                    }
+                    if (showAddRole) {
+                        item {
+                            AddRoleDialog(
+                                onDismiss = { showAddRole = false },
+                                onAdd = { name, description, provider, instructions ->
+                                    onAddRole(name, description, provider, instructions)
+                                    showAddRole = false
+                                },
+                            )
+                        }
+                    }
                 }
-            }
-
-            // ── 1b. Compact 3-Way Segmented Engine Selector ──
-            item {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        // Square icon tabs, equal spacing: one 56.dp square
-                        // tile per agent with its official brand icon (Custom
-                        // keeps its word). The selected tab gets a white tile
-                        // behind its icon; unselected tabs are transparent.
-                        Row(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            orderedAgents.forEach { agent ->
-                                val isSelected = viewedAgent == agent
-                                // Custom is bring-your-own-API: always available, no install needed.
-                                val isInstalled = agent == AgentKind.CUSTOM ||
-                                    agent == state.agentKind || state.installedAgentVersions.containsKey(agent)
-                                val updateAvailable = state.agentUpdates.containsKey(agent)
-                                val isHeroTab = agent == AgentKind.CUSTOM
-                                val tabIconRes = when (agent) {
-                                    AgentKind.ANTIGRAVITY -> R.drawable.ic_agent_antigravity
-                                    AgentKind.CLAUDE_CODE -> R.drawable.ic_agent_claude
-                                    AgentKind.CODEX -> R.drawable.ic_agent_codex
-                                    AgentKind.DEEPSEEK_HARNESS -> R.drawable.ic_agent_deepseek
-                                    AgentKind.CUSTOM -> null
+                AgentSubScreen.DETAIL -> {
+                    item {
+                        AgentSubScreenBar(
+                            title = viewedRole.name,
+                            onBack = { subScreen = AgentSubScreen.LIST },
+                        )
+                    }
+                    // ── 1b. Compact 3-Way Segmented Engine Selector ──
+                    item {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                // Square icon tabs, equal spacing: one 56.dp square
+                                // tile per agent with its official brand icon (Custom
+                                // keeps its word). The selected tab gets a white tile
+                                // behind its icon; unselected tabs are transparent.
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    orderedAgents.forEach { agent ->
+                                        val isSelected = viewedAgent == agent
+                                        // Custom is bring-your-own-API: always available, no install needed.
+                                        val isInstalled = agent == AgentKind.CUSTOM ||
+                                            agent == state.agentKind || state.installedAgentVersions.containsKey(agent)
+                                        val updateAvailable = state.agentUpdates.containsKey(agent)
+                                        val isHeroTab = agent == AgentKind.CUSTOM
+                                        val tabIconRes = when (agent) {
+                                            AgentKind.ANTIGRAVITY -> R.drawable.ic_agent_antigravity
+                                            AgentKind.CLAUDE_CODE -> R.drawable.ic_agent_claude
+                                            AgentKind.CODEX -> R.drawable.ic_agent_codex
+                                            AgentKind.DEEPSEEK_HARNESS -> R.drawable.ic_agent_deepseek
+                                            AgentKind.CUSTOM -> null
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            // Dark tile, not white: the brand icons are
+                                            // all bright, so they stay readable on the
+                                            // near-black card, and the tile matches it.
+                                            color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                                            border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                            else if (isHeroTab && !isSelected) BorderStroke(1.dp, PocketOrange.copy(alpha = 0.6f)) else null,
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .alpha(if (state.agentInstalling == null) 1f else 0.4f)
+                                                .clickable(enabled = state.agentInstalling == null) {
+                                                    viewedAgent = agent
+                                                    if (isInstalled) onSelectAgent(agent)
+                                                },
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (tabIconRes != null) {
+                                                    Image(
+                                                        painter = painterResource(tabIconRes),
+                                                        contentDescription = agent.title,
+                                                        modifier = Modifier.size(32.dp),
+                                                    )
+                                                } else {
+                                                    // Custom keeps its word, first in tab order.
+                                                    // The hero word is orange; on the dark
+                                                    // selected tile it stays readable in
+                                                    // either theme.
+                                                    Text(
+                                                        "Your API",
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        fontSize = 11.sp,
+                                                        color = if (isHeroTab) PocketOrange else if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                                if (updateAvailable) {
+                                                    Box(
+                                                        Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(top = 4.dp, end = 4.dp)
+                                                            .size(6.dp)
+                                                            .background(PocketOrange, CircleShape)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
+                            }
+
+                            // Medium: progress used to render only when the
+                            // installing agent was also the viewed tab, so it
+                            // vanished whenever the viewed tab differed.
+                            if (state.agentInstalling != null) {
+                                Spacer(Modifier.height(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    // Dark tile, not white: the brand icons are
-                                    // all bright, so they stay readable on the
-                                    // near-black card, and the tile matches it.
-                                    color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
-                                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                    else if (isHeroTab && !isSelected) BorderStroke(1.dp, PocketOrange.copy(alpha = 0.6f)) else null,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .alpha(if (state.agentInstalling == null) 1f else 0.4f)
-                                        .clickable(enabled = state.agentInstalling == null) {
-                                            viewedAgent = agent
-                                            if (isInstalled) onSelectAgent(agent)
-                                        },
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (tabIconRes != null) {
-                                            Image(
-                                                painter = painterResource(tabIconRes),
-                                                contentDescription = agent.title,
-                                                modifier = Modifier.size(32.dp),
-                                            )
-                                        } else {
-                                            // Custom keeps its word, first in tab order.
-                                            // The hero word is orange; on the dark
-                                            // selected tile it stays readable in
-                                            // either theme.
+                                    Column(Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp)
+                                            Spacer(Modifier.width(8.dp))
                                             Text(
-                                                "Your API",
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                state.agentMessage ?: "Installing ${state.agentInstalling?.title} binary…",
                                                 fontSize = 11.sp,
-                                                color = if (isHeroTab) PocketOrange else if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                             )
                                         }
-                                        if (updateAvailable) {
-                                            Box(
-                                                Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(top = 4.dp, end = 4.dp)
-                                                    .size(6.dp)
-                                                    .background(PocketOrange, CircleShape)
+                                        Spacer(Modifier.height(6.dp))
+                                        LinearProgressIndicator(
+                                            progress = { state.agentProgress.coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        val downloaded = state.agentDownloadedBytes
+                                        val total = state.agentTotalBytes
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(Modifier.fillMaxWidth()) {
+                                            Text(
+                                                if (downloaded != null || total != null) {
+                                                    buildString {
+                                                        append(formatAgentBytes(downloaded ?: 0L))
+                                                        total?.let { append(" / ${formatAgentBytes(it)}") }
+                                                    }
+                                                } else {
+                                                    "Processing files"
+                                                },
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f),
                                             )
+                                            Text(
+                                                buildString {
+                                                    append("${(state.agentProgress * 100).toInt()}%")
+                                                    state.agentBytesPerSecond?.takeIf { it > 0L }?.let {
+                                                        append(" · ${formatAgentBytes(it)}/s")
+                                                    }
+                                                },
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            TextButton(onClick = onCancelAgentInstall) {
+                                                Text("Cancel install", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, maxLines = 1)
+                                            }
                                         }
                                     }
+                                }
+                            } else if (!viewedAgentInstalled) {
+                                Spacer(Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(16.dp)) {
+                                        Text(
+                                            "${viewedAgent.title} is not installed",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            "Install its ${viewedAgent.downloadNote} agent package to use it with your existing projects.",
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        Button(
+                                            onClick = { onInstallAgent(viewedAgent) },
+                                            enabled = state.agentInstalling == null,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = PocketOrange,
+                                                contentColor = Color(0xFF0D0D0D),
+                                            ),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) {
+                                            Text("Install ${viewedAgent.title}", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Run: offered only for an installed agent (the
+                                // install card above covers the rest). The callback
+                                // selects the agent and opens chat; this screen
+                                // never navigates itself. States are Idle /
+                                // Installing / Running / Needs input / Blocked /
+                                // Done, each visibly distinct; only Idle and Done
+                                // fire, Blocked offers the fix in project settings.
+                                Spacer(Modifier.height(8.dp))
+                                val runState = agentRunButtonState(
+                                    installing = state.agentInstalling == viewedAgent,
+                                    running = state.isRunning && viewedAgent == state.agentKind,
+                                    needsInput = state.pendingApproval != null && state.isRunning &&
+                                        viewedAgent == state.agentKind,
+                                    lastRunFinished = state.taskFinishedAtMillis != null && !state.isRunning &&
+                                        viewedAgent == state.agentKind,
+                                    blocked = state.terminalAccessBlocked,
+                                )
+                                when (runState) {
+                                    AgentRunButtonState.IDLE -> Button(
+                                        onClick = { onRunAgent(viewedAgent) },
+                                        enabled = state.agentInstalling == null,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PocketOrange,
+                                            contentColor = Color(0xFF0D0D0D),
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Text(
+                                            "Run agent",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    AgentRunButtonState.DONE -> Button(
+                                        onClick = { onRunAgent(viewedAgent) },
+                                        enabled = state.agentInstalling == null,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "Run again",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    AgentRunButtonState.INSTALLING -> OutlinedButton(
+                                        onClick = {},
+                                        enabled = false,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.8.dp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Installing…", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    AgentRunButtonState.RUNNING -> OutlinedButton(
+                                        onClick = {},
+                                        enabled = false,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.8.dp, color = PocketOrange)
+                                        Spacer(Modifier.width(8.dp))
+                                        val elapsed = state.taskStartedAtMillis?.let {
+                                            formatRunElapsed(it, System.currentTimeMillis())
+                                        }
+                                        Text(
+                                            if (elapsed != null) "Working... $elapsed" else "Working...",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    AgentRunButtonState.NEEDS_INPUT -> Button(
+                                        onClick = onOpenProjectChat,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Text(
+                                            "Answer to continue",
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    AgentRunButtonState.BLOCKED -> Button(
+                                        onClick = onOpenProjectSettings,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Text(
+                                            "Fix permissions",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (runState == AgentRunButtonState.RUNNING) {
+                                    Spacer(Modifier.height(8.dp))
+                                    val runSteps = state.liveProcess
+                                    if (runSteps.isEmpty()) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { runSteps.count { it.isComplete }.toFloat() / runSteps.size },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                                if (runState == AgentRunButtonState.NEEDS_INPUT) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "The agent is waiting for a branch choice before it edits files.",
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (runState == AgentRunButtonState.BLOCKED) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Terminal access is off for this project. Turn it on in project settings.",
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
                     }
-
-                    // Medium: progress used to render only when the
-                    // installing agent was also the viewed tab, so it
-                    // vanished whenever the viewed tab differed.
-                    if (state.agentInstalling != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        state.agentMessage ?: "Installing ${state.agentInstalling?.title} binary…",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                LinearProgressIndicator(
-                                    progress = { state.agentProgress.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                val downloaded = state.agentDownloadedBytes
-                                val total = state.agentTotalBytes
-                                Spacer(Modifier.height(6.dp))
-                                Row(Modifier.fillMaxWidth()) {
-                                    Text(
-                                        if (downloaded != null || total != null) {
-                                            buildString {
-                                                append(formatAgentBytes(downloaded ?: 0L))
-                                                total?.let { append(" / ${formatAgentBytes(it)}") }
-                                            }
-                                        } else {
-                                            "Processing files"
-                                        },
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        buildString {
-                                            append("${(state.agentProgress * 100).toInt()}%")
-                                            state.agentBytesPerSecond?.takeIf { it > 0L }?.let {
-                                                append(" · ${formatAgentBytes(it)}/s")
-                                            }
-                                        },
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = onCancelAgentInstall) {
-                                        Text("Cancel install", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                    } else if (!viewedAgentInstalled) {
-                        Spacer(Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(
-                                    "${viewedAgent.title} is not installed",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "Install its ${viewedAgent.downloadNote} agent package to use it with your existing projects.",
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Button(
-                                    onClick = { onInstallAgent(viewedAgent) },
-                                    enabled = state.agentInstalling == null,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = PocketGreen,
-                                        contentColor = Color(0xFF0D0D0D),
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Text("Install ${viewedAgent.title}", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    } else {
-                        // Run: offered only for an installed agent (the
-                        // install card above covers the rest). The callback
-                        // selects the agent and opens chat; this screen
-                        // never navigates itself. States are Idle /
-                        // Installing / Running / Needs input / Blocked /
-                        // Done, each visibly distinct; only Idle and Done
-                        // fire, Blocked offers the fix in project settings.
-                        Spacer(Modifier.height(8.dp))
-                        val runState = agentRunButtonState(
-                            installing = state.agentInstalling == viewedAgent,
-                            running = state.isRunning && viewedAgent == state.agentKind,
-                            needsInput = state.pendingApproval != null && state.isRunning &&
-                                viewedAgent == state.agentKind,
-                            lastRunFinished = state.taskFinishedAtMillis != null && !state.isRunning &&
-                                viewedAgent == state.agentKind,
-                            blocked = state.terminalAccessBlocked,
+                    // ── 1c. Role detail (HTML §4): the viewed role's description,
+                    // real provider, real tool list, guardrails, and real recent
+                    // runs recorded under this role.
+                    item {
+                        AgentDetailSection(
+                            state = state,
+                            viewedRole = viewedRole,
+                            modelText = detailModelText,
+                            onRunRole = onRunRole,
                         )
-                        when (runState) {
-                            AgentRunButtonState.IDLE -> Button(
-                                onClick = { onRunAgent(viewedAgent) },
-                                enabled = state.agentInstalling == null,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PocketGreen,
-                                    contentColor = Color(0xFF0D0D0D),
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(
-                                    "Run agent",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            AgentRunButtonState.DONE -> Button(
-                                onClick = { onRunAgent(viewedAgent) },
-                                enabled = state.agentInstalling == null,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "Run again",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            AgentRunButtonState.INSTALLING -> OutlinedButton(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.8.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Installing…", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                            AgentRunButtonState.RUNNING -> OutlinedButton(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.8.dp, color = PocketOrange)
-                                Spacer(Modifier.width(8.dp))
-                                val elapsed = state.taskStartedAtMillis?.let {
-                                    formatRunElapsed(it, System.currentTimeMillis())
-                                }
-                                Text(
-                                    if (elapsed != null) "Working... $elapsed" else "Working...",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            AgentRunButtonState.NEEDS_INPUT -> Button(
-                                onClick = onOpenProjectChat,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(
-                                    "Answer to continue",
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            AgentRunButtonState.BLOCKED -> Button(
-                                onClick = onOpenProjectSettings,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.onError,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text(
-                                    "Fix permissions",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        if (runState == AgentRunButtonState.RUNNING) {
-                            Spacer(Modifier.height(8.dp))
-                            val runSteps = state.liveProcess
-                            if (runSteps.isEmpty()) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            } else {
-                                LinearProgressIndicator(
-                                    progress = { runSteps.count { it.isComplete }.toFloat() / runSteps.size },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                        if (runState == AgentRunButtonState.NEEDS_INPUT) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "The agent is waiting for a branch choice before it edits files.",
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (runState == AgentRunButtonState.BLOCKED) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Terminal access is off for this project. Turn it on in project settings.",
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    }
+                    item {
+                        AgentNavRow(
+                            title = "Agent run",
+                            onClick = { subScreen = AgentSubScreen.RUN },
+                        )
+                    }
+                    item {
+                        AgentNavRow(
+                            title = "Team",
+                            onClick = { subScreen = AgentSubScreen.TEAM },
+                        )
+                    }
+                    item {
+                        AgentNavRow(
+                            title = "Engine setup",
+                            onClick = { subScreen = AgentSubScreen.SETUP },
+                        )
                     }
                 }
-            }
-
-            // ── 1c. Role detail (HTML §4): the viewed role's description,
-            // real provider, real tool list, guardrails, and real recent
-            // runs recorded under this role.
-            item {
-                AgentDetailSection(
-                    state = state,
-                    viewedRole = viewedRole,
-                    modelText = when {
-                        (viewedRole.provider ?: state.agentKind) == AgentKind.ANTIGRAVITY ->
-                            formatAntigravityModelName(state.antigravityModel.ifBlank { "Select model" })
-                        (viewedRole.provider ?: state.agentKind) == AgentKind.CUSTOM -> "Your API"
-                        else -> model.ifBlank { selectedKind.title }
-                    },
-                    onRunRole = onRunRole,
-                )
-            }
-
-            // ── 1d. Agent run (HTML §4): live steps for the real
-            // current run, with Stop run and Run in background.
-            item {
-                AgentRunSection(
-                    state = state,
-                    onRunAgent = onRunAgent,
-                    onStopRun = onStopRun,
-                    onRunInBackground = { onRunAgentInBackground(state.agentKind) },
-                )
-            }
-
-            // ── 1e. Team execution / status (HTML §4): Builder →
-            // Tester → Reviewer in order through the real orchestrator,
-            // with shared context, a timestamped team log, team chat,
-            // and Stop team.
-            item {
-                TeamStatusSection(
-                    state = state,
-                    onStartTeam = onStartTeam,
-                    onStopTeam = onStopTeam,
-                    onOpenTeamChat = onOpenTeamChat,
-                )
-            }
-
-            // ── 2. Primary Configuration Card (Antigravity OR Custom OR Provider) ──
-            item {
-                // Cards are keyed on the VIEWED tab, not the active agent. The old
-                // gating (viewedAgent == state.agentKind) hid the Antigravity
-                // multi-account card whenever another agent was active, which
-                // looked like the feature had been removed. It was never removed.
-                if (viewedAgent == AgentKind.ANTIGRAVITY && viewedAgentInstalled) {
-                    AgentAntigravityCard(
-                        state = state,
-                        code = antigravityCode,
-                        onCode = { antigravityCode = it },
-                        onStartLogin = onStartAntigravityLogin,
-                        onSubmitCode = { onSubmitAntigravityCode(antigravityCode); antigravityCode = "" },
-                        onLogout = onLogoutAntigravity,
-                        onRefreshModels = onRefreshAntigravityModels,
-                        onOpenModelSheet = { showAntigravityModelSheet = true },
-                        onSetEffort = onSetAntigravityEffort,
-                        onTest = onPing,
-                        onStartAddAccount = onStartAntigravityAddAccount,
-                        onSwitchAccount = onSwitchAntigravityAccount,
-                        onRemoveAccount = onRemoveAntigravityAccount,
-                        onToggleAutoRoundRobin = onToggleAntigravityAutoRoundRobin,
-                        onToggleGeminiApiMode = onToggleGeminiApiMode,
-                        onSaveGeminiApiKey = onSaveGeminiApiKey,
-                        onClearGeminiApiKey = onClearGeminiApiKey,
-                        onSetGeminiApiModel = onSetGeminiApiModel,
-                    )
-                } else if (viewedAgent == AgentKind.CODEX && viewedAgentInstalled) {
-                    AgentCodexCard(
-                        state = state,
-                        onSaveProvider = onSaveProvider,
-                        getSavedApiKey = getSavedApiKey,
-                    )
-                } else if (viewedAgent == AgentKind.CUSTOM) {
-                    AgentCustomCard(
-                        state = state,
-                        onSaveProvider = onSaveProvider,
-                        getSavedApiKey = getSavedApiKey,
-                    )
-                } else if (viewedAgent != state.agentKind) {
-                    // Viewing an installed but inactive agent: its provider card
-                    // belongs to the active agent, so offer to make this one
-                    // active instead of showing a blank card. (If it is not
-                    // installed, the install card above already covers it.)
-                    if (viewedAgentInstalled) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(
-                                    "${viewedAgent.title} is installed",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "Make it your active agent to configure it here.",
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Button(
-                                    onClick = { onSelectAgent(viewedAgent) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = PocketGreen,
-                                        contentColor = Color(0xFF0D0D0D),
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Text("Make ${viewedAgent.title} active", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
+                AgentSubScreen.RUN -> {
+                    item {
+                        AgentSubScreenBar(
+                            title = "Agent run",
+                            onBack = { subScreen = AgentSubScreen.DETAIL },
+                        )
                     }
-                } else {
-                    AgentProviderCard(
-                        state = state,
-                        selectedKind = selectedKind,
-                        baseUrl = baseUrl,
-                        model = model,
-                        dshApi = dshApi,
-                        openRouterProviderOrder = openRouterProviderOrder,
-                        openRouterAllowFallbacks = openRouterAllowFallbacks,
-                        apiKey = apiKey,
-                        models = models,
-                        isDiscovering = isDiscovering,
-                        isValidating = isValidating,
-                        status = status,
-                        statusOk = statusOk,
-                        statusProviderMessage = statusProviderMessage,
-                        keyConnectionStatuses = keyConnectionStatuses,
-                        savedKeys = savedKeys,
-                        newKeyName = newKeyName,
-                        newApiKey = newApiKey,
-                        newKeyVisible = newKeyVisible,
-                        onProvider = { kind ->
-                            selectedKind = kind
-                            baseUrl = kind.defaultBaseUrl
-                            model = kind.defaultModel
-                            dshApi = defaultDshApiForProvider(kind)
-                            openRouterProviderOrder = ""
-                            openRouterAllowFallbacks = true
-                            models = emptyList()
-                            modelSearch = ""
-                            showModels = false
-                            newKeyName = ""
-                            newApiKey = ""
-                            status = null
-                            statusProviderMessage = null
-                        },
-                        onBaseUrl = {
-                            baseUrl = it
-                            // v3.5.11: infer the gateway protocol from the
-                            // URL for Custom API on every agent.
-                            if (selectedKind == ProviderKind.CUSTOM) {
-                                dshApi = inferredDshApiForUrl(it)
-                            }
-                            models = emptyList()
-                            status = null
-                            statusProviderMessage = null
-                            keyConnectionStatuses = emptyMap()
-                        },
-                        onModel = { model = it; status = null; statusProviderMessage = null; keyConnectionStatuses = emptyMap() },
-                        onDshApi = { dshApi = it; status = null; statusProviderMessage = null; keyConnectionStatuses = emptyMap() },
-                        onOpenRouterProviderOrder = {
-                            openRouterProviderOrder = it
-                            status = null
-                            statusProviderMessage = null
-                            keyConnectionStatuses = emptyMap()
-                        },
-                        onOpenRouterAllowFallbacks = {
-                            openRouterAllowFallbacks = it
-                            status = null
-                            statusProviderMessage = null
-                            keyConnectionStatuses = emptyMap()
-                        },
-                        onNewKeyName = { newKeyName = it },
-                        onNewApiKey = { newApiKey = it },
-                        onToggleNewKey = { newKeyVisible = !newKeyVisible },
-                        onAddKey = {
-                            savedKeys = onAddApiKey(selectedKind, newKeyName, newApiKey.trim())
-                            newKeyName = ""
-                            newApiKey = ""
-                            apiKey = getSavedApiKey(selectedKind)
-                            status = "API key added for ${selectedKind.title}."
-                            statusOk = true
-                        },
-                        onActivateKey = { keyId ->
-                            savedKeys = onActivateApiKey(selectedKind, keyId)
-                            apiKey = getSavedApiKey(selectedKind)
-                            status = "Active API key changed for ${selectedKind.title}."
-                            statusOk = true
-                        },
-                        onRemoveKey = { keyId ->
-                            savedKeys = onRemoveApiKey(selectedKind, keyId)
-                            apiKey = getSavedApiKey(selectedKind)
-                            keyConnectionStatuses = keyConnectionStatuses - keyId
-                            status = "API key removed from ${selectedKind.title}."
-                            statusOk = true
-                        },
-                        onOpenModelSheet = {
-                            showModels = true
-                        },
-                        onDiscover = ::discoverModels,
-                        onValidate = {
-                            scope.launch {
-                                isValidating = true
-                                val activeKeyId = savedKeys.firstOrNull { it.isActive }?.id
-                                if (activeKeyId != null) {
-                                    keyConnectionStatuses = keyConnectionStatuses +
-                                        (activeKeyId to KeyConnectionStatus("Checking connection…"))
-                                    status = null
-                                } else {
-                                    status = "Checking connection…"
-                                    statusOk = true
-                                }
-                                val kind = selectedKind
-                                val url = if (kind.fixedBaseUrl) kind.defaultBaseUrl else baseUrl.trim()
-                                val profile = ProviderProfile(
-                                    kind,
-                                    url,
-                                    model.trim(),
-                                    dshApi = dshApi,
-                                    openRouterProviderOrder = openRouterProviderOrder,
-                                    openRouterAllowFallbacks = openRouterAllowFallbacks,
-                                )
-                                if (kind == ProviderKind.CLAUDE) {
-                                    onSaveProvider(profile, apiKey.trim())
-                                    status = "Claude subscription token saved securely. Send a message to verify your subscription."
-                                    statusOk = true
-                                    activeKeyId?.let {
-                                        keyConnectionStatuses = keyConnectionStatuses +
-                                            (it to KeyConnectionStatus("Subscription token saved", true, label = "Saved"))
+                    // ── 1d. Agent run (HTML §4): live steps for the real
+                    // current run, with Stop run and Run in background.
+                    item {
+                        AgentRunSection(
+                            state = state,
+                            onRunAgent = onRunAgent,
+                            onStopRun = onStopRun,
+                            onRunInBackground = { onRunAgentInBackground(state.agentKind) },
+                        )
+                    }
+                }
+                AgentSubScreen.TEAM -> {
+                    item {
+                        AgentSubScreenBar(
+                            title = "Team",
+                            onBack = { subScreen = AgentSubScreen.DETAIL },
+                        )
+                    }
+                    // ── 1e. Team execution / status (HTML §4): Builder →
+                    // Tester → Reviewer in order through the real orchestrator,
+                    // with shared context, a timestamped team log, team chat,
+                    // and Stop team.
+                    item {
+                        TeamStatusSection(
+                            state = state,
+                            onStartTeam = onStartTeam,
+                            onStopTeam = onStopTeam,
+                            onOpenTeamChat = onOpenTeamChat,
+                        )
+                    }
+                }
+                AgentSubScreen.SETUP -> {
+                    item {
+                        AgentSubScreenBar(
+                            title = "Engine setup",
+                            onBack = { subScreen = AgentSubScreen.DETAIL },
+                        )
+                    }
+                    // ── 2. Primary Configuration Card (Antigravity OR Custom OR Provider) ──
+                    item {
+                        // Cards are keyed on the VIEWED tab, not the active agent. The old
+                        // gating (viewedAgent == state.agentKind) hid the Antigravity
+                        // multi-account card whenever another agent was active, which
+                        // looked like the feature had been removed. It was never removed.
+                        if (viewedAgent == AgentKind.ANTIGRAVITY && viewedAgentInstalled) {
+                            AgentAntigravityCard(
+                                state = state,
+                                code = antigravityCode,
+                                onCode = { antigravityCode = it },
+                                onStartLogin = onStartAntigravityLogin,
+                                onSubmitCode = { onSubmitAntigravityCode(antigravityCode); antigravityCode = "" },
+                                onLogout = onLogoutAntigravity,
+                                onRefreshModels = onRefreshAntigravityModels,
+                                onOpenModelSheet = { showAntigravityModelSheet = true },
+                                onSetEffort = onSetAntigravityEffort,
+                                onTest = onPing,
+                                onStartAddAccount = onStartAntigravityAddAccount,
+                                onSwitchAccount = onSwitchAntigravityAccount,
+                                onRemoveAccount = onRemoveAntigravityAccount,
+                                onToggleAutoRoundRobin = onToggleAntigravityAutoRoundRobin,
+                                onToggleGeminiApiMode = onToggleGeminiApiMode,
+                                onSaveGeminiApiKey = onSaveGeminiApiKey,
+                                onClearGeminiApiKey = onClearGeminiApiKey,
+                                onSetGeminiApiModel = onSetGeminiApiModel,
+                            )
+                        } else if (viewedAgent == AgentKind.CODEX && viewedAgentInstalled) {
+                            AgentCodexCard(
+                                state = state,
+                                onSaveProvider = onSaveProvider,
+                                getSavedApiKey = getSavedApiKey,
+                            )
+                        } else if (viewedAgent == AgentKind.CUSTOM) {
+                            AgentCustomCard(
+                                state = state,
+                                onSaveProvider = onSaveProvider,
+                                getSavedApiKey = getSavedApiKey,
+                            )
+                        } else if (viewedAgent != state.agentKind) {
+                            // Viewing an installed but inactive agent: its provider card
+                            // belongs to the active agent, so offer to make this one
+                            // active instead of showing a blank card. (If it is not
+                            // installed, the install card above already covers it.)
+                            if (viewedAgentInstalled) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(16.dp)) {
+                                        Text(
+                                            "${viewedAgent.title} is installed",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            "Make it your active agent to configure it here.",
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        Button(
+                                            onClick = { onSelectAgent(viewedAgent) },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = PocketOrange,
+                                                contentColor = Color(0xFF0D0D0D),
+                                            ),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) {
+                                            Text("Make ${viewedAgent.title} active", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
-                                } else when (val result = onValidateProvider(profile, apiKey.trim(), models)) {
-                                    is ConnectionValidation.Success -> {
-                                        onSaveProvider(profile, apiKey.trim())
+                                }
+                            }
+                        } else {
+                            AgentProviderCard(
+                                state = state,
+                                selectedKind = selectedKind,
+                                baseUrl = baseUrl,
+                                model = model,
+                                dshApi = dshApi,
+                                openRouterProviderOrder = openRouterProviderOrder,
+                                openRouterAllowFallbacks = openRouterAllowFallbacks,
+                                apiKey = apiKey,
+                                models = models,
+                                isDiscovering = isDiscovering,
+                                isValidating = isValidating,
+                                status = status,
+                                statusOk = statusOk,
+                                statusProviderMessage = statusProviderMessage,
+                                keyConnectionStatuses = keyConnectionStatuses,
+                                savedKeys = savedKeys,
+                                newKeyName = newKeyName,
+                                newApiKey = newApiKey,
+                                newKeyVisible = newKeyVisible,
+                                onProvider = { kind ->
+                                    selectedKind = kind
+                                    baseUrl = kind.defaultBaseUrl
+                                    model = kind.defaultModel
+                                    dshApi = defaultDshApiForProvider(kind)
+                                    openRouterProviderOrder = ""
+                                    openRouterAllowFallbacks = true
+                                    models = emptyList()
+                                    modelSearch = ""
+                                    showModels = false
+                                    newKeyName = ""
+                                    newApiKey = ""
+                                    status = null
+                                    statusProviderMessage = null
+                                },
+                                onBaseUrl = {
+                                    baseUrl = it
+                                    // v3.5.11: infer the gateway protocol from the
+                                    // URL for Custom API on every agent.
+                                    if (selectedKind == ProviderKind.CUSTOM) {
+                                        dshApi = inferredDshApiForUrl(it)
+                                    }
+                                    models = emptyList()
+                                    status = null
+                                    statusProviderMessage = null
+                                    keyConnectionStatuses = emptyMap()
+                                },
+                                onModel = { model = it; status = null; statusProviderMessage = null; keyConnectionStatuses = emptyMap() },
+                                onDshApi = { dshApi = it; status = null; statusProviderMessage = null; keyConnectionStatuses = emptyMap() },
+                                onOpenRouterProviderOrder = {
+                                    openRouterProviderOrder = it
+                                    status = null
+                                    statusProviderMessage = null
+                                    keyConnectionStatuses = emptyMap()
+                                },
+                                onOpenRouterAllowFallbacks = {
+                                    openRouterAllowFallbacks = it
+                                    status = null
+                                    statusProviderMessage = null
+                                    keyConnectionStatuses = emptyMap()
+                                },
+                                onNewKeyName = { newKeyName = it },
+                                onNewApiKey = { newApiKey = it },
+                                onToggleNewKey = { newKeyVisible = !newKeyVisible },
+                                onAddKey = {
+                                    savedKeys = onAddApiKey(selectedKind, newKeyName, newApiKey.trim())
+                                    newKeyName = ""
+                                    newApiKey = ""
+                                    apiKey = getSavedApiKey(selectedKind)
+                                    status = "API key added for ${selectedKind.title}."
+                                    statusOk = true
+                                },
+                                onActivateKey = { keyId ->
+                                    savedKeys = onActivateApiKey(selectedKind, keyId)
+                                    apiKey = getSavedApiKey(selectedKind)
+                                    status = "Active API key changed for ${selectedKind.title}."
+                                    statusOk = true
+                                },
+                                onRemoveKey = { keyId ->
+                                    savedKeys = onRemoveApiKey(selectedKind, keyId)
+                                    apiKey = getSavedApiKey(selectedKind)
+                                    keyConnectionStatuses = keyConnectionStatuses - keyId
+                                    status = "API key removed from ${selectedKind.title}."
+                                    statusOk = true
+                                },
+                                onOpenModelSheet = {
+                                    showModels = true
+                                },
+                                onDiscover = ::discoverModels,
+                                onValidate = {
+                                    scope.launch {
+                                        isValidating = true
+                                        val activeKeyId = savedKeys.firstOrNull { it.isActive }?.id
                                         if (activeKeyId != null) {
                                             keyConnectionStatuses = keyConnectionStatuses +
-                                                (activeKeyId to KeyConnectionStatus(result.message, true, label = "Verified"))
+                                                (activeKeyId to KeyConnectionStatus("Checking connection…"))
+                                            status = null
                                         } else {
-                                            status = result.message
+                                            status = "Checking connection…"
                                             statusOk = true
                                         }
-                                    }
-                                    is ConnectionValidation.Failure -> {
-                                        if (activeKeyId != null) {
-                                            keyConnectionStatuses = keyConnectionStatuses +
-                                                (activeKeyId to KeyConnectionStatus(result.message, false, result.providerMessage, result.label))
-                                        } else {
-                                            status = result.message
-                                            statusOk = false
-                                            statusProviderMessage = result.providerMessage
+                                        val kind = selectedKind
+                                        val url = if (kind.fixedBaseUrl) kind.defaultBaseUrl else baseUrl.trim()
+                                        val profile = ProviderProfile(
+                                            kind,
+                                            url,
+                                            model.trim(),
+                                            dshApi = dshApi,
+                                            openRouterProviderOrder = openRouterProviderOrder,
+                                            openRouterAllowFallbacks = openRouterAllowFallbacks,
+                                        )
+                                        if (kind == ProviderKind.CLAUDE) {
+                                            onSaveProvider(profile, apiKey.trim())
+                                            status = "Claude subscription token saved securely. Send a message to verify your subscription."
+                                            statusOk = true
+                                            activeKeyId?.let {
+                                                keyConnectionStatuses = keyConnectionStatuses +
+                                                    (it to KeyConnectionStatus("Subscription token saved", true, label = "Saved"))
+                                            }
+                                        } else when (val result = onValidateProvider(profile, apiKey.trim(), models)) {
+                                            is ConnectionValidation.Success -> {
+                                                onSaveProvider(profile, apiKey.trim())
+                                                if (activeKeyId != null) {
+                                                    keyConnectionStatuses = keyConnectionStatuses +
+                                                        (activeKeyId to KeyConnectionStatus(result.message, true, label = "Verified"))
+                                                } else {
+                                                    status = result.message
+                                                    statusOk = true
+                                                }
+                                            }
+                                            is ConnectionValidation.Failure -> {
+                                                if (activeKeyId != null) {
+                                                    keyConnectionStatuses = keyConnectionStatuses +
+                                                        (activeKeyId to KeyConnectionStatus(result.message, false, result.providerMessage, result.label))
+                                                } else {
+                                                    status = result.message
+                                                    statusOk = false
+                                                    statusProviderMessage = result.providerMessage
+                                                }
+                                            }
                                         }
+                                        isValidating = false
                                     }
-                                }
-                                isValidating = false
-                            }
-                        },
-                    )
-                }
-            }
-
-            // ── 3. Runtime Updates Card (per-tab: only the viewed agent's updates) ──
-            item {
-                AgentUpdateBlock(
-                    state = state,
-                    viewedAgent = viewedAgent,
-                    onCheck = onCheckAgentUpdates,
-                    onUpdate = onUpdateAgent,
-                    onCancelUpdate = onCancelAgentUpdate,
-                )
-            }
-
-            // ── 4. Subtle Footer ──
-            item {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp, bottom = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        "API keys encrypted in Android secure storage · Terminal is accessible from any project",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        textAlign = TextAlign.Center,
-                        lineHeight = 16.sp,
-                    )
+                                },
+                            )
+                        }
+                    }
+                    // ── 3. Runtime Updates Card (per-tab: only the viewed agent's updates) ──
+                    item {
+                        AgentUpdateBlock(
+                            state = state,
+                            viewedAgent = viewedAgent,
+                            onCheck = onCheckAgentUpdates,
+                            onUpdate = onUpdateAgent,
+                            onCancelUpdate = onCancelAgentUpdate,
+                        )
+                    }
+                    // ── 4. Subtle Footer ──
+                    item {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                "API keys encrypted in Android secure storage · Terminal is accessible from any project",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                textAlign = TextAlign.Center,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+
+/**
+ * Back bar for an Agents sub-screen: one back arrow and a short title.
+ * Every sub-screen shows this at the top so the way back is always visible.
+ */
+@Composable
+private fun AgentSubScreenBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * One row that opens an Agents sub-screen. Short label, chevron, nothing else.
+ */
+@Composable
+private fun AgentNavRow(title: String, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(AstryxRadiusContainer),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 
 /**
  * HTML §4 Agents list: one row per role agent (a preset over a real
@@ -1541,7 +1672,7 @@ private fun AgentListSection(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(AstryxRadiusContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1627,7 +1758,7 @@ private fun AgentListSection(
                 onClick = { runTarget?.let { onRunRole(it) } },
                 enabled = runTarget != null,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PocketGreen,
+                    containerColor = PocketOrange,
                     contentColor = Color(0xFF0D0D0D),
                 ),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -1691,7 +1822,7 @@ private fun AddRoleDialog(
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = providerExpanded) },
                         modifier = Modifier.fillMaxWidth().menuAnchor(),
                     )
-                    ExposedDropdownMenu(
+                    AnimatedExposedDropdownMenu(
                         expanded = providerExpanded,
                         onDismissRequest = { providerExpanded = false },
                     ) {
@@ -1753,7 +1884,7 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
     val runs = state.sessionHistory.filter { it.roleId == viewedRole.id }.take(3)
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(AstryxRadiusContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1897,7 +2028,7 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
                 onClick = { onRunRole(viewedRole) },
                 enabled = !state.terminalAccessBlocked && state.agentInstalling == null,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PocketGreen,
+                    containerColor = PocketOrange,
                     contentColor = Color(0xFF0D0D0D),
                 ),
                 modifier = Modifier.fillMaxWidth(),
@@ -1954,7 +2085,7 @@ private fun AgentRunSection(
     val doneSteps = steps.count { it.isComplete }
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(AstryxRadiusContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -2079,7 +2210,7 @@ private fun AgentRunSection(
                     Button(
                         onClick = { onRunAgent(state.agentKind) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PocketGreen,
+                            containerColor = PocketOrange,
                             contentColor = Color(0xFF0D0D0D),
                         ),
                         modifier = Modifier.fillMaxWidth(),
@@ -2178,7 +2309,7 @@ private fun AgentRunTraceGroup(kind: RunTraceKind, items: List<com.codeair.mhe.m
                 if (items.isEmpty()) "Pending" else "${items.size}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else PocketGreen,
+                color = if (items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else PocketOrange,
                 maxLines = 1,
             )
         }
@@ -2258,7 +2389,7 @@ private fun TeamStatusSection(
         // arrows between them, shared context, red full-width Stop team.
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(AstryxRadiusContainer),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -2318,7 +2449,7 @@ private fun TeamStatusSection(
                         onClick = { onStartTeam(task) },
                         enabled = !state.isRunning && !state.terminalAccessBlocked,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PocketGreen,
+                            containerColor = PocketOrange,
                             contentColor = Color(0xFF0D0D0D),
                         ),
                         modifier = Modifier.fillMaxWidth(),
@@ -2413,7 +2544,7 @@ private fun TeamStatusSection(
         if (team != null) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(AstryxRadiusContainer),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -2620,7 +2751,7 @@ private fun AgentAntigravityCard(
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(AstryxRadiusContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -3256,7 +3387,7 @@ private fun GeminiApiModeSection(
                         modifier = Modifier.menuAnchor().fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                     )
-                    ExposedDropdownMenu(
+                    AnimatedExposedDropdownMenu(
                         expanded = modelMenuOpen,
                         onDismissRequest = { modelMenuOpen = false },
                     ) {
@@ -3325,7 +3456,7 @@ private fun AgentProviderCard(
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(AstryxRadiusContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth(),
     ) {

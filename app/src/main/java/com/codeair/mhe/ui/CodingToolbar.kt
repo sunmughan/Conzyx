@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,6 +16,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -50,76 +55,98 @@ fun CodingToolbar(
     canSave: Boolean = false,
 ) {
     val scrollState = rememberScrollState()
+    val symbolsScrollState = rememberScrollState()
+    // Brackets + operators live on a second row, hidden until asked for,
+    // so the editing keys stay one short row. No key is deleted.
+    var symbolsExpanded by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         tonalElevation = 2.dp,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(scrollState)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onUndo != null) {
-                ToolbarButton(
-                    label = "Undo",
-                    description = "Undo",
-                    enabled = canUndo,
-                    onClick = onUndo,
-                )
-            }
-            if (onRedo != null) {
-                ToolbarButton(
-                    label = "Redo",
-                    description = "Redo",
-                    enabled = canRedo,
-                    onClick = onRedo,
-                )
-            }
-            if (onFold != null) {
-                ToolbarButton(label = "Fold", description = "Fold block at cursor", onClick = onFold)
-            }
-            if (onFoldAll != null) {
-                ToolbarButton(label = "Fold all", description = "Fold all blocks", onClick = onFoldAll)
-            }
-            if (onFind != null) {
-                ToolbarButton(label = "Find", description = "Find in file", onClick = onFind)
-            }
-            if (onSave != null) {
-                ToolbarButton(label = "Save", description = "Save file", enabled = canSave, onClick = onSave)
-            }
-
-            ToolbarButton(label = "Tab", description = "Indent") {
-                onValueChange(applyEditorSymbol(value, "TAB"))
-            }
-            ToolbarButton(label = "Untab", description = "Unindent") {
-                onValueChange(applyEditorSymbol(value, "UNTAB"))
-            }
-            ToolbarButton(label = "//", description = "Toggle Comment") {
-                onValueChange(applyEditorSymbol(value, "//"))
-            }
-            ToolbarButton(label = "←", description = "Move Left") {
-                onValueChange(applyEditorSymbol(value, "LEFT"))
-            }
-            ToolbarButton(label = "→", description = "Move Right") {
-                onValueChange(applyEditorSymbol(value, "RIGHT"))
-            }
-
-            // Quick brackets and quotes with auto-wrap
-            listOf("{", "}", "(", ")", "[", "]", "<", ">", "\"", "'", "`").forEach { sym ->
-                ToolbarButton(label = sym) {
-                    onValueChange(applyEditorSymbol(value, sym))
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onUndo != null) {
+                    ToolbarButton(
+                        label = "Undo",
+                        description = "Undo",
+                        enabled = canUndo,
+                        onClick = onUndo,
+                    )
                 }
-            }
+                if (onRedo != null) {
+                    ToolbarButton(
+                        label = "Redo",
+                        description = "Redo",
+                        enabled = canRedo,
+                        onClick = onRedo,
+                    )
+                }
+                if (onFold != null) {
+                    ToolbarButton(label = "Fold", description = "Fold block at cursor", onClick = onFold)
+                }
+                if (onFoldAll != null) {
+                    ToolbarButton(label = "Fold all", description = "Fold all blocks", onClick = onFoldAll)
+                }
+                if (onFind != null) {
+                    ToolbarButton(label = "Find", description = "Find in file", onClick = onFind)
+                }
+                if (onSave != null) {
+                    ToolbarButton(label = "Save", description = "Save file", enabled = canSave, onClick = onSave)
+                }
 
-            // Quick operators
-            listOf(";", ":", "=", "->", "=>", "+", "-", "*", "/", "!", "?", "&", "|", ".", ",", "$").forEach { sym ->
-                ToolbarButton(label = sym) {
-                    onValueChange(applyEditorSymbol(value, sym))
+                ToolbarButton(label = "Tab", description = "Indent") {
+                    onValueChange(applyEditorSymbol(value, "TAB"))
+                }
+                ToolbarButton(label = "Untab", description = "Unindent") {
+                    onValueChange(applyEditorSymbol(value, "UNTAB"))
+                }
+                ToolbarButton(label = "//", description = "Toggle Comment") {
+                    onValueChange(applyEditorSymbol(value, "//"))
+                }
+                ToolbarButton(label = "←", description = "Move Left") {
+                    onValueChange(applyEditorSymbol(value, "LEFT"))
+                }
+                ToolbarButton(label = "→", description = "Move Right") {
+                    onValueChange(applyEditorSymbol(value, "RIGHT"))
+                }
+
+                ToolbarButton(
+                    label = if (symbolsExpanded) "Symbols ▾" else "Symbols ▸",
+                    description = if (symbolsExpanded) "Hide symbol keys" else "Show symbol keys",
+                    onClick = { symbolsExpanded = !symbolsExpanded },
+                )
+            }
+            if (symbolsExpanded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(symbolsScrollState)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Quick brackets and quotes with auto-wrap
+                    listOf("{", "}", "(", ")", "[", "]", "<", ">", "\"", "'", "`").forEach { sym ->
+                        ToolbarButton(label = sym) {
+                            onValueChange(applyEditorSymbol(value, sym))
+                        }
+                    }
+
+                    // Quick operators
+                    listOf(";", ":", "=", "->", "=>", "+", "-", "*", "/", "!", "?", "&", "|", ".", ",", "$").forEach { sym ->
+                        ToolbarButton(label = sym) {
+                            onValueChange(applyEditorSymbol(value, sym))
+                        }
+                    }
                 }
             }
         }

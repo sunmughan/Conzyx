@@ -55,7 +55,6 @@ import com.codeair.mhe.runtime.SymbolGraph
 import com.codeair.mhe.runtime.SymbolKind
 import com.codeair.mhe.runtime.SymbolNode
 import com.codeair.mhe.runtime.SymbolReference
-import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -76,7 +75,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -130,6 +128,46 @@ private data class BracketPair(val cursor: Int, val match: Int)
  * small for real projects; 200 still bounds the IO burst on a phone.
  */
 private const val MAX_SYMBOL_SEARCH_FILES = 200
+
+/**
+ * Editor is one purpose per screen (same split as Agents): EDITOR is the
+ * text pane with its tabs strip and editing keys; FIND is find/replace;
+ * SYMBOLS is the outline, go to line and symbol actions; SEARCH is the
+ * project search; DIAGNOSTICS is the diagnostics list; COMMANDS is the
+ * command palette. Nothing is hidden: every job of the old single screen
+ * lives on exactly one of these.
+ */
+internal enum class EditorSubScreen { EDITOR, FIND, SYMBOLS, SEARCH, DIAGNOSTICS, COMMANDS }
+
+/** Back goes to the editor; EDITOR is the entry. Pure. */
+internal fun editorSubScreenParent(sub: EditorSubScreen): EditorSubScreen? = when (sub) {
+    EditorSubScreen.EDITOR -> null
+    else -> EditorSubScreen.EDITOR
+}
+
+/**
+ * Back bar for an editor sub-screen: one back arrow and a short title.
+ * Every sub-screen shows this at the top so the way back is always visible.
+ */
+@Composable
+private fun EditorSubScreenBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -215,12 +253,8 @@ fun CodeEditorScreen(
             )
         }
     }
-    var searchOpen by rememberSaveable(filePath) { mutableStateOf(false) }
+    var subScreen by rememberSaveable { mutableStateOf(EditorSubScreen.EDITOR) }
     var wordWrap by rememberSaveable(filePath) { mutableStateOf(true) }
-    var outlineOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var goToLineOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var globalSearchOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var commandPaletteOpen by rememberSaveable(filePath) { mutableStateOf(false) }
     var find by rememberSaveable(filePath) { mutableStateOf("") }
     var replace by rememberSaveable(filePath) { mutableStateOf("") }
     var lineInput by rememberSaveable(filePath) { mutableStateOf("") }
@@ -337,6 +371,14 @@ fun CodeEditorScreen(
         showDiscardDialog = true
     }
 
+    // Sub-screen back wins over the discard dialog: back from Find,
+    // Symbols, Search, Diagnostics or Commands returns to the editor.
+    // Registered after the discard handler, so it takes precedence.
+    BackHandler(enabled = subScreen != EditorSubScreen.EDITOR) {
+        subScreen = editorSubScreenParent(subScreen) ?: EditorSubScreen.EDITOR
+    }
+
+
     // QA H3: same file in both panes = one shared buffer. Programmatic
     // state sets do not fire EditorPane's onValueChange, so this cannot loop.
     LaunchedEffect(value.text) {
@@ -347,7 +389,6 @@ fun CodeEditorScreen(
     val lines = remember(value.text) { value.text.split('\n') }
     val symbols = remember(value.text, filePath) { extractEditorSymbols(value.text, filePath) }
 
-    var diagnosticsOpen by rememberSaveable(filePath) { mutableStateOf(false) }
     var referencesOpen by rememberSaveable(filePath) { mutableStateOf(false) }
     var activeReferences by remember(filePath) { mutableStateOf(emptyList<SymbolReference>()) }
     var activeFolds by remember(filePath) { mutableStateOf(emptySet<FoldableRange>()) }
@@ -873,162 +914,9 @@ fun CodeEditorScreen(
         )
     }
 
-    if (outlineOpen) {
-        ModalBottomSheet(onDismissRequest = { outlineOpen = false }) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .height(460.dp)
-                    .padding(horizontal = 18.dp),
-            ) {
-                Text("Symbol outline", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    symbols.size.toString() + " declarations in " + filePath,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                if (symbols.isEmpty()) {
-                    Text(
-                        "No common class/function declarations detected.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    androidx.compose.foundation.lazy.LazyColumn(
-                        contentPadding = PaddingValues(bottom = 20.dp),
-                    ) {
-                        items(symbols.size, key = { symbols[it].offset }) { index ->
-                            val symbol = symbols[index]
-                            TextButton(
-                                onClick = {
-                                    goToLine(symbol.line)
-                                    outlineOpen = false
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(symbol.name)
-                                        Text(
-                                            "Line " + symbol.line,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                    ) {
-                                        Text(
-                                            symbol.kind.lowercase(),
-                                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            fontSize = 10.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
-    if (goToLineOpen) {
-        AlertDialog(
-            onDismissRequest = { goToLineOpen = false },
-            title = { Text("Go to line") },
-            text = {
-                OutlinedTextField(
-                    value = lineInput,
-                    onValueChange = { lineInput = it.filter(Char::isDigit).take(7) },
-                    singleLine = true,
-                    label = { Text("Line number") },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        lineInput.toIntOrNull()?.let(::goToLine)
-                        goToLineOpen = false
-                    },
-                    enabled = lineInput.toIntOrNull()?.let { it > 0 } == true,
-                ) { Text("Go") }
-            },
-            dismissButton = { TextButton(onClick = { goToLineOpen = false }) { Text("Cancel") } },
-        )
-    }
 
-    if (commandPaletteOpen) {
-        CommandPalette(
-            workspaceFiles = workspaceFiles,
-            hasActiveEditor = true,
-            onDismiss = { commandPaletteOpen = false },
-            onFileSelected = { path -> onNavigateToFileLine?.invoke(path, 1) },
-            onActionSelected = { actionId ->
-                when (actionId) {
-                    "save_file" -> {
-                        val textToSave = value.text
-                        scope.launch {
-                            saving = true
-                            if (onSave(textToSave)) savedText = textToSave
-                            saving = false
-                        }
-                    }
-                    "find_in_file" -> searchOpen = true
-                    "global_search" -> globalSearchOpen = true
-                    "goto_line" -> goToLineOpen = true
-                    "symbol_outline" -> outlineOpen = true
-                    "toggle_word_wrap" -> wordWrap = !wordWrap
-                    "close_tab" -> onCloseTab(filePath)
-                    "close_other_tabs" -> onCloseOtherTabs(filePath)
-                    "close_all_tabs" -> onCloseAllTabs()
-                    // QA H1: every remaining action now does something real.
-                    "new_file" -> {
-                        newEntryName = ""
-                        newFileDialogOpen = true
-                    }
-                    "new_folder" -> {
-                        newEntryName = ""
-                        newFolderDialogOpen = true
-                    }
-                    "refresh_files" -> onRefreshFiles()
-                    "global_search_workspace" -> globalSearchOpen = true
-                    "nav_chat" -> onPaletteNavigate("chat")
-                    "nav_files" -> onPaletteNavigate("files")
-                    "nav_terminal" -> onPaletteNavigate("terminal")
-                    "nav_changes" -> onPaletteNavigate("changes")
-                    "nav_preview" -> onPaletteNavigate("preview")
-                    "run_build" -> runPaletteCommand(forTests = false)
-                    "run_tests" -> runPaletteCommand(forTests = true)
-                    "check_health" -> healthDialogOpen = true
-                    else -> onShowToast("Action \"$actionId\" is not available.")
-                }
-            },
-        )
-    }
 
-    if (globalSearchOpen && workspaceDir != null) {
-        GlobalSearchDialog(
-            workspaceDir = workspaceDir,
-            initialQuery = find,
-            onDismiss = { globalSearchOpen = false },
-            onNavigateToMatch = { path, line ->
-                globalSearchOpen = false
-                if (path == filePath) {
-                    goToLine(line)
-                } else {
-                    onNavigateToFileLine?.invoke(path, line)
-                }
-            },
-        )
-    }
     if (referencesOpen) {
         ModalBottomSheet(onDismissRequest = { referencesOpen = false }) {
             Column(
@@ -1070,65 +958,6 @@ fun CodeEditorScreen(
         }
     }
 
-    if (diagnosticsOpen) {
-        ModalBottomSheet(onDismissRequest = { diagnosticsOpen = false }) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .height(460.dp)
-                    .padding(horizontal = 18.dp),
-            ) {
-                Text("Code Diagnostics (${diagnostics.size})", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(8.dp))
-                if (diagnostics.isEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(vertical = 16.dp),
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
-                        Text("No syntax errors or warnings detected in file.", color = MaterialTheme.colorScheme.onSurface)
-                    }
-                } else {
-                    androidx.compose.foundation.lazy.LazyColumn {
-                        items(diagnostics.size) { idx ->
-                            val diag = diagnostics[idx]
-                            Surface(
-                                onClick = {
-                                    diagnosticsOpen = false
-                                    goToLine(diag.lineNumber)
-                                },
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (diag.severity == DiagnosticSeverity.ERROR) {
-                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        if (diag.severity == DiagnosticSeverity.ERROR) Icons.Default.Error else Icons.Default.Warning,
-                                        contentDescription = null,
-                                        tint = if (diag.severity == DiagnosticSeverity.ERROR) MaterialTheme.colorScheme.error else PocketOrange,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Column(Modifier.weight(1f)) {
-                                        Text(diag.message, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                        Text("Line ${diag.lineNumber}, Col ${diag.column} · ${diag.ruleId}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     if (implementationsOpen) {
         ModalBottomSheet(onDismissRequest = { implementationsOpen = false }) {
@@ -1253,12 +1082,12 @@ fun CodeEditorScreen(
                             ),
                         )
                     }
-                    add(HeaderMenuItem("Find and replace") { searchOpen = !searchOpen })
+                    add(HeaderMenuItem("Find and replace") { subScreen = EditorSubScreen.FIND })
                     add(HeaderMenuItem(if (splitScreenOpen) "Close split editor" else "Split editor") { splitScreenOpen = !splitScreenOpen })
-                    add(HeaderMenuItem("Command palette") { commandPaletteOpen = true })
-                    add(HeaderMenuItem("Diagnostics (${diagnostics.size})") { diagnosticsOpen = true })
-                    add(HeaderMenuItem("Go to definition") { goToDefinition() })
-                    add(HeaderMenuItem("Find references") { findReferencesForSymbol() })
+                    add(HeaderMenuItem("Command palette") { subScreen = EditorSubScreen.COMMANDS })
+                    add(HeaderMenuItem("Diagnostics (${diagnostics.size})") { subScreen = EditorSubScreen.DIAGNOSTICS })
+                    add(HeaderMenuItem("Go to definition") { subScreen = EditorSubScreen.SYMBOLS })
+                    add(HeaderMenuItem("Find references") { subScreen = EditorSubScreen.SYMBOLS })
                     add(
                         HeaderMenuItem("Undo rename") {
                             scope.launch {
@@ -1268,17 +1097,17 @@ fun CodeEditorScreen(
                             }
                         },
                     )
-                    add(HeaderMenuItem("Find implementations") { findImplementationsForSymbol() })
-                    add(HeaderMenuItem("Call hierarchy") { showCallHierarchyForSymbol() })
+                    add(HeaderMenuItem("Find implementations") { subScreen = EditorSubScreen.SYMBOLS })
+                    add(HeaderMenuItem("Call hierarchy") { subScreen = EditorSubScreen.SYMBOLS })
                     add(HeaderMenuItem("Fold/unfold block") { toggleFoldAtCursor() })
                     add(HeaderMenuItem("Fold all blocks (${foldableRanges.size})") { activeFolds = foldableRanges.toSet() })
                     add(HeaderMenuItem("Unfold all blocks") { activeFolds = emptySet() })
                     if (workspaceDir != null) {
-                        add(HeaderMenuItem("Project search & replace") { globalSearchOpen = true })
+                        add(HeaderMenuItem("Project search & replace") { subScreen = EditorSubScreen.SEARCH })
                     }
                     add(HeaderMenuItem(if (wordWrap) "Word wrap: On" else "Word wrap: Off") { wordWrap = !wordWrap })
-                    add(HeaderMenuItem("Symbol outline") { outlineOpen = true })
-                    add(HeaderMenuItem("Go to line") { goToLineOpen = true })
+                    add(HeaderMenuItem("Symbol outline") { subScreen = EditorSubScreen.SYMBOLS })
+                    add(HeaderMenuItem("Go to line") { subScreen = EditorSubScreen.SYMBOLS })
                     if (openTabs.size > 1) {
                         add(HeaderMenuItem("Close other tabs") { onCloseOtherTabs(filePath) })
                         add(HeaderMenuItem("Close all tabs") { onCloseAllTabs() })
@@ -1301,6 +1130,8 @@ fun CodeEditorScreen(
                 // bottom toolbar while editing.
                 .imePadding(),
         ) {
+            when (subScreen) {
+                EditorSubScreen.EDITOR -> {
             if (openTabs.size > 1) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -1391,194 +1222,6 @@ fun CodeEditorScreen(
                 }
             }
         }
-            if (searchOpen) {
-                // E2: every match offset (case-insensitive, non-overlapping,
-                // inside the searched range when "Sel" is on), so the bar
-                // can show the current position ("4 of 9") and list hits.
-                // Empty query shows no count.
-                val matchOffsets = if (find.isBlank()) emptyList() else buildList {
-                    val range = if (searchInSelection) selectionRangeAtSearch else null
-                    val minIdx = range?.min ?: 0
-                    val maxIdx = range?.max ?: value.text.length
-                    var idx = value.text.indexOf(find, startIndex = minIdx, ignoreCase = true)
-                    while (idx >= 0 && idx + find.length <= maxIdx) {
-                        add(idx)
-                        idx = value.text.indexOf(find, startIndex = idx + find.length, ignoreCase = true)
-                    }
-                }
-                val matchCount = matchOffsets.size
-                // The match at the cursor, else the next one after it, else
-                // the first (find wraps, so the position wraps too).
-                val currentMatchIndex = when {
-                    matchOffsets.isEmpty() -> -1
-                    else -> matchOffsets.indexOfFirst { it == value.selection.start }.takeIf { it >= 0 }
-                        ?: matchOffsets.indexOfFirst { it > value.selection.start }.takeIf { it >= 0 }
-                        ?: 0
-                }
-                val matchCountText = if (find.isBlank()) "" else {
-                    if (matchCount == 0) "No matches" else "$matchCount match${if (matchCount == 1) "" else "es"}"
-                }
-                Surface(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                ) {
-                    Column(
-                        Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = find,
-                                onValueChange = { find = it },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                label = { Text(if (searchInSelection) "Find in selection" else "Find in file") },
-                                // E2: the current position badge, inside the field.
-                                trailingIcon = {
-                                    if (matchOffsets.isNotEmpty()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant
-                                        ) {
-                                            Text(
-                                                "${currentMatchIndex + 1} of ${matchOffsets.size}",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                            )
-                            IconButton(
-                                onClick = {
-                                    searchInSelection = !searchInSelection
-                                    if (searchInSelection) {
-                                        selectionRangeAtSearch = if (value.selection.length > 0) value.selection else null
-                                    } else {
-                                        selectionRangeAtSearch = null
-                                    }
-                                }
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (searchInSelection) PocketOrange.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, if (searchInSelection) PocketOrange else MaterialTheme.colorScheme.outlineVariant),
-                                ) {
-                                    Text(
-                                        "Sel",
-                                        fontSize = 11.sp,
-                                        fontWeight = if (searchInSelection) FontWeight.Bold else FontWeight.Normal,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                        color = if (searchInSelection) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                        // Previous / Next are full text buttons on their own
-                        // row so "Previous" never clips at 360dp.
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedButton(
-                                onClick = ::findPrevious,
-                                enabled = find.isNotBlank(),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Previous", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                            OutlinedButton(
-                                onClick = ::findNext,
-                                enabled = find.isNotBlank(),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Next", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (matchCountText.isNotEmpty()) {
-                                Text(
-                                    matchCountText,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = replace,
-                                onValueChange = { replace = it },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                label = { Text("Replace with") },
-                            )
-                            TextButton(onClick = ::replaceCurrent, enabled = find.isNotBlank() && !readOnly) { Text("Replace") }
-                            // §9.5: the replace-all button carries the real
-                            // match count ("Replace all 9"), not just "All".
-                            TextButton(onClick = ::replaceAll, enabled = find.isNotBlank() && !readOnly) {
-                                Text("Replace all $matchCount", maxLines = 1, softWrap = false)
-                            }
-                        }
-                        // E2: tappable hits list with line numbers; a tap
-                        // jumps the cursor to that match.
-                        if (matchOffsets.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                matchOffsets.take(100).forEachIndexed { index, offset ->
-                                    val lineNumber = value.text.substring(0, offset).count { it == '\n' } + 1
-                                    val lineStart = value.text.lastIndexOf('\n', offset - 1).let { if (it >= 0) it + 1 else 0 }
-                                    val lineEnd = value.text.indexOf('\n', offset).let { if (it >= 0) it else value.text.length }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { selectMatch(offset) }.padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            "line $lineNumber",
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = if (index == currentMatchIndex) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (index == currentMatchIndex) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.width(56.dp),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                        Text(
-                                            value.text.substring(lineStart, lineEnd).trim(),
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                                if (matchOffsets.size > 100) {
-                                    Text(
-                                        "+${matchOffsets.size - 100} more matches — refine the query to see them.",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             if (readOnly && !loading) {
                 Surface(
@@ -1624,17 +1267,17 @@ fun CodeEditorScreen(
                             bracketPair = bracketPair,
                             editorFontSizeSp = editorFontSizeSp,
                             onSaveShortcut = handleSaveShortcut,
-                            onSearchShortcut = { searchOpen = !searchOpen },
-                            onPaletteShortcut = { commandPaletteOpen = true },
+                            onSearchShortcut = { subScreen = EditorSubScreen.FIND },
+                            onPaletteShortcut = { subScreen = EditorSubScreen.COMMANDS },
                             onCloseShortcut = { if (dirty && !readOnly) showDiscardDialog = true else onClose() },
                             onSplitShortcut = { splitScreenOpen = !splitScreenOpen },
                             onUndoShortcut = ::undoEdit,
                             onRedoShortcut = ::redoEdit,
                             onCloseAllTabsShortcut = onCloseAllTabs,
-                            onGoToLineShortcut = { goToLineOpen = true },
-                            onProjectSearchShortcut = { globalSearchOpen = true },
+                            onGoToLineShortcut = { subScreen = EditorSubScreen.SYMBOLS },
+                            onProjectSearchShortcut = { subScreen = EditorSubScreen.SEARCH },
                             onToggleWordWrapShortcut = { wordWrap = !wordWrap },
-                            onToggleOutlineShortcut = { outlineOpen = true },
+                            onToggleOutlineShortcut = { subScreen = EditorSubScreen.SYMBOLS },
                         )
                     }
                 }
@@ -1667,17 +1310,17 @@ fun CodeEditorScreen(
                                 bracketPair = bracketPair,
                                 editorFontSizeSp = editorFontSizeSp,
                                 onSaveShortcut = handleSaveShortcut,
-                                onSearchShortcut = { searchOpen = !searchOpen },
-                                onPaletteShortcut = { commandPaletteOpen = true },
+                                onSearchShortcut = { subScreen = EditorSubScreen.FIND },
+                                onPaletteShortcut = { subScreen = EditorSubScreen.COMMANDS },
                                 onCloseShortcut = { if (dirty && !readOnly) showDiscardDialog = true else onClose() },
                                 onSplitShortcut = { splitScreenOpen = !splitScreenOpen },
                                 onUndoShortcut = ::undoEdit,
                                 onRedoShortcut = ::redoEdit,
                                 onCloseAllTabsShortcut = onCloseAllTabs,
-                                onGoToLineShortcut = { goToLineOpen = true },
-                                onProjectSearchShortcut = { globalSearchOpen = true },
+                                onGoToLineShortcut = { subScreen = EditorSubScreen.SYMBOLS },
+                                onProjectSearchShortcut = { subScreen = EditorSubScreen.SEARCH },
                                 onToggleWordWrapShortcut = { wordWrap = !wordWrap },
-                                onToggleOutlineShortcut = { outlineOpen = true },
+                                onToggleOutlineShortcut = { subScreen = EditorSubScreen.SYMBOLS },
                             )
                         }
                     }
@@ -1751,7 +1394,7 @@ fun CodeEditorScreen(
                                         ) {
                                             Text("Switch tab", fontSize = 11.sp)
                                         }
-                                        DropdownMenu(
+                                        AnimatedDropdownMenu(
                                             expanded = switchMenuOpen,
                                             onDismissRequest = { switchMenuOpen = false },
                                         ) {
@@ -1892,7 +1535,7 @@ fun CodeEditorScreen(
                     onRedo = ::redoEdit,
                     onFold = { toggleFoldAtCursor() },
                     onFoldAll = { activeFolds = foldableRanges.toSet() },
-                    onFind = { searchOpen = true },
+                    onFind = { subScreen = EditorSubScreen.FIND },
                     onSave = { handleSaveShortcut() },
                     canSave = dirty,
                 )
@@ -1921,7 +1564,7 @@ fun CodeEditorScreen(
                     val errorCount = diagnostics.count { it.severity == DiagnosticSeverity.ERROR }
                     val warnCount = diagnostics.count { it.severity == DiagnosticSeverity.WARNING }
                     Surface(
-                        onClick = { diagnosticsOpen = true },
+                        onClick = { subScreen = EditorSubScreen.DIAGNOSTICS },
                         shape = RoundedCornerShape(4.dp),
                         color = if (errorCount > 0) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
                                 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -1945,6 +1588,437 @@ fun CodeEditorScreen(
                             )
                         }
                     }
+                }
+            }
+                }
+                EditorSubScreen.FIND -> {
+                    EditorSubScreenBar("Find and replace") { subScreen = EditorSubScreen.EDITOR }
+                    // E2: every match offset (case-insensitive, non-overlapping,
+                    // inside the searched range when "Sel" is on), so the bar
+                    // can show the current position ("4 of 9") and list hits.
+                    // Empty query shows no count.
+                    val matchOffsets = if (find.isBlank()) emptyList() else buildList {
+                        val range = if (searchInSelection) selectionRangeAtSearch else null
+                        val minIdx = range?.min ?: 0
+                        val maxIdx = range?.max ?: value.text.length
+                        var idx = value.text.indexOf(find, startIndex = minIdx, ignoreCase = true)
+                        while (idx >= 0 && idx + find.length <= maxIdx) {
+                            add(idx)
+                            idx = value.text.indexOf(find, startIndex = idx + find.length, ignoreCase = true)
+                        }
+                    }
+                    val matchCount = matchOffsets.size
+                    // The match at the cursor, else the next one after it, else
+                    // the first (find wraps, so the position wraps too).
+                    val currentMatchIndex = when {
+                        matchOffsets.isEmpty() -> -1
+                        else -> matchOffsets.indexOfFirst { it == value.selection.start }.takeIf { it >= 0 }
+                            ?: matchOffsets.indexOfFirst { it > value.selection.start }.takeIf { it >= 0 }
+                            ?: 0
+                    }
+                    val matchCountText = if (find.isBlank()) "" else {
+                        if (matchCount == 0) "No matches" else "$matchCount match${if (matchCount == 1) "" else "es"}"
+                    }
+                    Surface(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    ) {
+                        Column(
+                            Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = find,
+                                    onValueChange = { find = it },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                    label = { Text(if (searchInSelection) "Find in selection" else "Find in file") },
+                                    // E2: the current position badge, inside the field.
+                                    trailingIcon = {
+                                        if (matchOffsets.isNotEmpty()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant
+                                            ) {
+                                                Text(
+                                                    "${currentMatchIndex + 1} of ${matchOffsets.size}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                                IconButton(
+                                    onClick = {
+                                        searchInSelection = !searchInSelection
+                                        if (searchInSelection) {
+                                            selectionRangeAtSearch = if (value.selection.length > 0) value.selection else null
+                                        } else {
+                                            selectionRangeAtSearch = null
+                                        }
+                                    }
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (searchInSelection) PocketOrange.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, if (searchInSelection) PocketOrange else MaterialTheme.colorScheme.outlineVariant),
+                                    ) {
+                                        Text(
+                                            "Sel",
+                                            fontSize = 11.sp,
+                                            fontWeight = if (searchInSelection) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                            color = if (searchInSelection) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            // Previous / Next are full text buttons on their own
+                            // row so "Previous" never clips at 360dp.
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = ::findPrevious,
+                                    enabled = find.isNotBlank(),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Previous", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = ::findNext,
+                                    enabled = find.isNotBlank(),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Next", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (matchCountText.isNotEmpty()) {
+                                    Text(
+                                        matchCountText,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = replace,
+                                    onValueChange = { replace = it },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                    label = { Text("Replace with") },
+                                )
+                                TextButton(onClick = ::replaceCurrent, enabled = find.isNotBlank() && !readOnly) { Text("Replace") }
+                                // §9.5: the replace-all button carries the real
+                                // match count ("Replace all 9"), not just "All".
+                                TextButton(onClick = ::replaceAll, enabled = find.isNotBlank() && !readOnly) {
+                                    Text("Replace all $matchCount", maxLines = 1, softWrap = false)
+                                }
+                            }
+                            // E2: tappable hits list with line numbers; a tap
+                            // jumps the cursor to that match.
+                            if (matchOffsets.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    matchOffsets.take(100).forEachIndexed { index, offset ->
+                                        val lineNumber = value.text.substring(0, offset).count { it == '\n' } + 1
+                                        val lineStart = value.text.lastIndexOf('\n', offset - 1).let { if (it >= 0) it + 1 else 0 }
+                                        val lineEnd = value.text.indexOf('\n', offset).let { if (it >= 0) it else value.text.length }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().clickable { selectMatch(offset); subScreen = EditorSubScreen.EDITOR }.padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                "line $lineNumber",
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = if (index == currentMatchIndex) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (index == currentMatchIndex) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(56.dp),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                            Text(
+                                                value.text.substring(lineStart, lineEnd).trim(),
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                    if (matchOffsets.size > 100) {
+                                        Text(
+                                            "+${matchOffsets.size - 100} more matches — refine the query to see them.",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                EditorSubScreen.SYMBOLS -> {
+                    EditorSubScreenBar("Symbols") { subScreen = EditorSubScreen.EDITOR }
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text("Go to line", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = lineInput,
+                                onValueChange = { lineInput = it.filter(Char::isDigit).take(7) },
+                                singleLine = true,
+                                label = { Text("Line number") },
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    lineInput.toIntOrNull()?.let(::goToLine)
+                                    subScreen = EditorSubScreen.EDITOR
+                                },
+                                enabled = lineInput.toIntOrNull()?.let { it > 0 } == true,
+                            ) { Text("Go") }
+                        }
+                        Text("Symbol actions", style = MaterialTheme.typography.titleMedium)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(
+                                onClick = {
+                                    subScreen = EditorSubScreen.EDITOR
+                                    goToDefinition()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Go to definition", modifier = Modifier.fillMaxWidth())
+                            }
+                            TextButton(
+                                onClick = { findReferencesForSymbol() },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Find references", modifier = Modifier.fillMaxWidth())
+                            }
+                            TextButton(
+                                onClick = { findImplementationsForSymbol() },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Find implementations", modifier = Modifier.fillMaxWidth())
+                            }
+                            TextButton(
+                                onClick = { showCallHierarchyForSymbol() },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Call hierarchy", modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        Text("Outline", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            symbols.size.toString() + " declarations in " + filePath,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (symbols.isEmpty()) {
+                            Text(
+                                "No common class/function declarations detected.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            symbols.forEach { symbol ->
+                                TextButton(
+                                    onClick = {
+                                        goToLine(symbol.line)
+                                        subScreen = EditorSubScreen.EDITOR
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(symbol.name)
+                                            Text(
+                                                "Line " + symbol.line,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                        ) {
+                                            Text(
+                                                symbol.kind.lowercase(),
+                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                fontSize = 10.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                EditorSubScreen.SEARCH -> {
+                    EditorSubScreenBar("Search files") { subScreen = EditorSubScreen.EDITOR }
+                    if (workspaceDir != null) {
+                    GlobalSearchDialog(
+                        workspaceDir = workspaceDir,
+                        initialQuery = find,
+                        onDismiss = { subScreen = EditorSubScreen.EDITOR },
+                        onNavigateToMatch = { path, line ->
+                            subScreen = EditorSubScreen.EDITOR
+                            if (path == filePath) {
+                                goToLine(line)
+                            } else {
+                                onNavigateToFileLine?.invoke(path, line)
+                            }
+                        },
+                    )
+                    } else {
+                        Text(
+                            "No workspace open.",
+                            modifier = Modifier.padding(18.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                EditorSubScreen.DIAGNOSTICS -> {
+                    EditorSubScreenBar("Code Diagnostics (${diagnostics.size})") { subScreen = EditorSubScreen.EDITOR }
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (diagnostics.isEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(vertical = 16.dp),
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                                Text("No syntax errors or warnings detected in file.", color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        } else {
+                            diagnostics.forEach { diag ->
+                                Surface(
+                                    onClick = {
+                                        subScreen = EditorSubScreen.EDITOR
+                                        goToLine(diag.lineNumber)
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (diag.severity == DiagnosticSeverity.ERROR) {
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            if (diag.severity == DiagnosticSeverity.ERROR) Icons.Default.Error else Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = if (diag.severity == DiagnosticSeverity.ERROR) MaterialTheme.colorScheme.error else PocketOrange,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(diag.message, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                            Text("Line ${diag.lineNumber}, Col ${diag.column} · ${diag.ruleId}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                EditorSubScreen.COMMANDS -> {
+                    EditorSubScreenBar("Commands") { subScreen = EditorSubScreen.EDITOR }
+                    CommandPalette(
+                        workspaceFiles = workspaceFiles,
+                        hasActiveEditor = true,
+                        onDismiss = { subScreen = EditorSubScreen.EDITOR },
+                        onFileSelected = { path -> onNavigateToFileLine?.invoke(path, 1) },
+                        onActionSelected = { actionId ->
+                            when (actionId) {
+                                "save_file" -> {
+                                    val textToSave = value.text
+                                    scope.launch {
+                                        saving = true
+                                        if (onSave(textToSave)) savedText = textToSave
+                                        saving = false
+                                    }
+                                }
+                                "find_in_file" -> subScreen = EditorSubScreen.FIND
+                                "global_search" -> subScreen = EditorSubScreen.SEARCH
+                                "goto_line" -> subScreen = EditorSubScreen.SYMBOLS
+                                "symbol_outline" -> subScreen = EditorSubScreen.SYMBOLS
+                                "toggle_word_wrap" -> wordWrap = !wordWrap
+                                "close_tab" -> onCloseTab(filePath)
+                                "close_other_tabs" -> onCloseOtherTabs(filePath)
+                                "close_all_tabs" -> onCloseAllTabs()
+                                // QA H1: every remaining action now does something real.
+                                "new_file" -> {
+                                    newEntryName = ""
+                                    newFileDialogOpen = true
+                                }
+                                "new_folder" -> {
+                                    newEntryName = ""
+                                    newFolderDialogOpen = true
+                                }
+                                "refresh_files" -> onRefreshFiles()
+                                "global_search_workspace" -> subScreen = EditorSubScreen.SEARCH
+                                "nav_chat" -> onPaletteNavigate("chat")
+                                "nav_files" -> onPaletteNavigate("files")
+                                "nav_terminal" -> onPaletteNavigate("terminal")
+                                "nav_changes" -> onPaletteNavigate("changes")
+                                "nav_preview" -> onPaletteNavigate("preview")
+                                "run_build" -> runPaletteCommand(forTests = false)
+                                "run_tests" -> runPaletteCommand(forTests = true)
+                                "check_health" -> healthDialogOpen = true
+                                else -> onShowToast("Action \"$actionId\" is not available.")
+                            }
+                        },
+                    )
                 }
             }
         }

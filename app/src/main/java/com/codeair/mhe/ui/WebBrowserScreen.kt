@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import com.codeair.mhe.ui.theme.AstryxRadiusContainer
 import com.codeair.mhe.ui.theme.PocketOrange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -268,6 +270,9 @@ private fun AgentDriveBanner(tabLabel: String, onTakeOver: () -> Unit) {
     }
 }
 
+/** Browser sub-screens: one focused screen at a time, back always returns to BROWSER. */
+private enum class BrowserSubScreen { BROWSER, TABS, HISTORY, VIEWPORT, PAGE_TOOLS }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PreviewTab(
@@ -348,17 +353,15 @@ fun PreviewTab(
     var lastLoadedUrl by remember(activeTabId) { mutableStateOf<String?>(null) }
 
     // UI overlays & sheets
+    var subScreen by rememberSaveable { mutableStateOf(BrowserSubScreen.BROWSER) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var showHistorySheet by remember { mutableStateOf(false) }
     var showExtensionsModal by remember { mutableStateOf(false) }
-    var showTabsStrip by rememberSaveable { mutableStateOf(false) }
     var isInspectorActive by rememberSaveable { mutableStateOf(false) }
     var showDevToolsSheet by remember { mutableStateOf(false) }
     var showAiDebuggerDialog by remember { mutableStateOf(false) }
     var showDiffViewerDialog by remember { mutableStateOf(false) }
     var aiDebuggerNotes by remember { mutableStateOf("") }
     var aiDebuggerSnapshot by remember { mutableStateOf<VisualSnapshot?>(null) }
-    var showViewportDropdown by remember { mutableStateOf(false) }
     var toolbarCollapsed by rememberSaveable { mutableStateOf(false) }
 
     val appPrefs = remember { AppPreferences(context) }
@@ -395,7 +398,7 @@ fun PreviewTab(
         activeTabId = newId
         address = normalized.orEmpty()
         addressError = null
-        showTabsStrip = true
+        subScreen = BrowserSubScreen.BROWSER
     }
 
     val closeTab: (String) -> Unit = { tabIdToClose ->
@@ -414,6 +417,37 @@ fun PreviewTab(
                 address = nextTabs[nextActiveIndex].url
             }
             tabs = nextTabs
+        }
+    }
+
+    // Agent-drive guards shared by the tabs strip and the Tabs screen:
+    // switching, closing or opening a tab navigates the live page away.
+    val selectTab: (BrowserTab) -> Unit = { tab ->
+        val attachedUrl = agentDrive?.tabUrl.orEmpty()
+        if (agentDrive != null && !isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
+            Toast.makeText(context, "Agent is driving the live tab — take over first to switch tabs", Toast.LENGTH_SHORT).show()
+        } else {
+            activeTabId = tab.id
+            address = tab.url
+            addressError = null
+        }
+    }
+
+    val requestCloseTab: (String) -> Unit = { tabIdToClose ->
+        val tab = tabs.find { it.id == tabIdToClose }
+        val attachedUrl = agentDrive?.tabUrl.orEmpty()
+        if (agentDrive != null && tab != null && isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
+            Toast.makeText(context, "Agent is driving this tab — take over first to close it", Toast.LENGTH_SHORT).show()
+        } else {
+            closeTab(tabIdToClose)
+        }
+    }
+
+    val requestNewTab: () -> Unit = {
+        if (agentDrive != null) {
+            Toast.makeText(context, "Agent is driving the live tab — take over first to open a new tab", Toast.LENGTH_SHORT).show()
+        } else {
+            openNewTab(null)
         }
     }
 
@@ -484,7 +518,22 @@ fun PreviewTab(
         Toast.makeText(context, if (isInspectorActive) "DOM Inspector enabled: Tap element" else "DOM Inspector disabled", Toast.LENGTH_SHORT).show()
     }
 
+    // Snapshot first, then the AI Visual Debugger dialog.
+    val openAiDebugger: () -> Unit = {
+        val targetUrl = currentTab.activeUrl.orEmpty().ifBlank { address }
+        val bmp = webView?.let { VisualCaptureEngine.captureWebView(it) }
+        if (bmp != null) {
+            effectiveOnSaveVisualSnapshot(bmp, "Visual Bug Snapshot", targetUrl) { snap ->
+                aiDebuggerSnapshot = snap
+                showAiDebuggerDialog = true
+            }
+        } else {
+            showAiDebuggerDialog = true
+        }
+    }
+
     val isBookmarked = bookmarksList.any { it.url == currentTab.url && it.url.isNotBlank() }
+    val devToolsErrorCount = visualConsoleLogs.count { it.level == LogLevel.ERROR } + visualNetworkLogs.count { it.isFailed }
     val toggleBookmark: () -> Unit = {
         if (currentTab.url.isNotBlank()) {
             bookmarksList = if (isBookmarked) {
@@ -512,1208 +561,1043 @@ fun PreviewTab(
         webView?.goBack()
     }
 
+    BackHandler(enabled = subScreen != BrowserSubScreen.BROWSER) {
+        subScreen = BrowserSubScreen.BROWSER
+    }
+
     // The workspace Scaffold already applies system-bar insets to this tab's content.
     // Applying statusBarsPadding() again adds a large blank strip above the browser toolbar.
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            tonalElevation = 1.dp,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-                // Top row: URL bar only, restored to the 2.2.2 slim pill layout.
-                // The 3-dots menu lives in the second row, after the other icons.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+        when (subScreen) {
+            BrowserSubScreen.BROWSER -> {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    tonalElevation = 1.dp,
                 ) {
-                    // Slim, modern pill URL bar (height 40dp) with embedded Reload and Go buttons (2.2.2 layout)
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (addressError != null) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp),
-                    ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        // Top row: URL bar only, restored to the 2.2.2 slim pill layout.
+                        // The 3-dots menu lives in the second row, after the other icons.
                         Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 4.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            // Embedded Reload button on the left (2.2.2 layout).
-                            // Blocked while the agent drives the live tab: a
-                            // reload would reset the page it is working on.
-                            IconButton(
-                                onClick = {
-                                    if (agentDrive != null) {
-                                        Toast.makeText(context, "Agent is driving this tab — take over first to reload", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        webView?.reload() ?: navigate()
-                                    }
-                                },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Reload",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = if (currentTab.activeUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-
-                            // Center URL input
-                            Box(
+                            // Slim, modern pill URL bar (height 40dp) with embedded Reload and Go buttons (2.2.2 layout)
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (addressError != null) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 6.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (address.isEmpty()) {
-                                    Text(
-                                        text = "Search or enter address",
-                                        style = TextStyle(
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = address,
-                                    onValueChange = {
-                                        address = it
-                                        addressError = null
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Uri,
-                                        imeAction = ImeAction.Go,
-                                    ),
-                                    keyboardActions = KeyboardActions(onGo = { navigate() }),
-                                )
-                            }
-
-                            if (address.isNotBlank()) {
-                                IconButton(
-                                    onClick = {
-                                        address = ""
-                                        addressError = null
-                                    },
-                                    modifier = Modifier.size(48.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Clear",
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-
-                            // Embedded Go button on the right
-                            Box(
-                                modifier = Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = navigate),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = "Go",
-                                            modifier = Modifier.size(15.dp),
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                }
-
-                // Second row: browser action buttons (refresh, tabs, viewport, AI, desktop, inspector, devtools)
-                AnimatedVisibility(
-                    visible = !toolbarCollapsed,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                    // Back / Forward: same pattern as the system BackHandler
-                    // above (canGoBack state + webView.goBack()); forward
-                    // mirrors it with canGoForward + goForward. Blocked
-                    // while the agent drives the live tab, like Reload.
-                    IconButton(
-                        onClick = {
-                            if (agentDrive != null) {
-                                Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
-                            } else {
-                                webView?.goBack()
-                            }
-                        },
-                        enabled = canGoBack.value,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = if (canGoBack.value) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (agentDrive != null) {
-                                Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
-                            } else {
-                                webView?.goForward()
-                            }
-                        },
-                        enabled = canGoForward.value,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = "Forward",
-                            tint = if (canGoForward.value) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-
-                    // Tab Counter
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (showTabsStrip) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        border = BorderStroke(1.dp, if (showTabsStrip) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showTabsStrip = !showTabsStrip },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "${tabs.size}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (showTabsStrip) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-
-                    // Viewport / Fullscreen Switcher
-                    Box {
-                        IconButton(
-                            onClick = { showViewportDropdown = true },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (activeViewportPreset.isMobile) Icons.Default.Smartphone else if (activeViewportPreset.id == "ipad") Icons.Default.Tablet else Icons.Default.Laptop,
-                                contentDescription = "Viewport: ${activeViewportPreset.name}",
-                                tint = if (activeViewportPreset.widthDp > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showViewportDropdown,
-                            onDismissRequest = { showViewportDropdown = false },
-                        ) {
-                            ViewportPreset.ALL.forEach { preset ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            if (preset == activeViewportPreset) {
-                                                Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                            } else {
-                                                Spacer(Modifier.size(16.dp))
-                                            }
-                                            Text(preset.name, fontSize = 12.sp)
-                                        }
-                                    },
-                                    onClick = {
-                                        onSetViewportPreset(preset)
-                                        showViewportDropdown = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    // AI Visual Debugger
-                    IconButton(
-                        onClick = {
-                            val targetUrl = currentTab.activeUrl.orEmpty().ifBlank { address }
-                            val bmp = webView?.let { VisualCaptureEngine.captureWebView(it) }
-                            if (bmp != null) {
-                                effectiveOnSaveVisualSnapshot(bmp, "Visual Bug Snapshot", targetUrl) { snap ->
-                                    aiDebuggerSnapshot = snap
-                                    showAiDebuggerDialog = true
-                                }
-                            } else {
-                                showAiDebuggerDialog = true
-                            }
-                        },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "Debug with AI",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-
-                    // DOM Touch Inspector Toggle
-                    IconButton(
-                        onClick = toggleDomInspector,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.HighlightAlt,
-                            contentDescription = "Inspect Element",
-                            tint = if (isInspectorActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-
-                    // DevTools button with live error badge
-                    Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        IconButton(
-                            onClick = { showDevToolsSheet = true },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeveloperMode,
-                                contentDescription = "Open DevTools",
-                                tint = if (visualConsoleLogs.any { it.level == LogLevel.ERROR } || visualNetworkLogs.any { it.isFailed }) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        val errCount = visualConsoleLogs.count { it.level == LogLevel.ERROR } + visualNetworkLogs.count { it.isFailed }
-                        if (errCount > 0) {
-                            Badge(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp),
-                            ) {
-                                Text(errCount.coerceAtMost(99).toString(), fontSize = 8.sp)
-                            }
-                        }
-                    }
-                    // 3-Dots Menu button (MoreVert), after the other icons in this row
-                    Box {
-                        IconButton(
-                            onClick = { showMoreMenu = true },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Browser options",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        // Chromium 3-Dots Options Menu
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
-                        ) {
-                            // Desktop Site toggle
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Icon(Icons.Default.DesktopWindows, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Desktop site", modifier = Modifier.weight(1f))
-                                        if (currentTab.isDesktopMode) {
-                                            Icon(Icons.Default.Check, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    toggleDesktopSite()
-                                },
-                            )
-
-                            // New Tab
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("New tab")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    openNewTab(null)
-                                },
-                            )
-
-                            // Close Tab
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Close tab")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    closeTab(activeTabId)
-                                },
-                            )
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                            // Find in page
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.FindInPage, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Find in page")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showFindInPage = true
-                                },
-                            )
-
-                            // Bookmarks toggle
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(
-                                            imageVector = if (isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = if (isBookmarked) PocketOrange else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(if (isBookmarked) "Remove bookmark" else "Bookmark page")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    toggleBookmark()
-                                },
-                            )
-
-                            // History
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("History (${historyList.size})")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showHistorySheet = true
-                                },
-                            )
-
-                            // Extensions & User Scripts
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Extensions & Scripts")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showExtensionsModal = true
-                                },
-                            )
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                            // Zoom In & Out
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.ZoomIn, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Zoom in")
-                                    }
-                                },
-                                onClick = {
-                                    webView?.zoomIn()
-                                    showMoreMenu = false
-                                },
-                            )
-
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.ZoomOut, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Zoom out")
-                                    }
-                                },
-                                onClick = {
-                                    webView?.zoomOut()
-                                    showMoreMenu = false
-                                },
-                            )
-
-                            // Clear browsing data
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Text("Clear browsing data")
-                                    }
-                                },
-                                onClick = {
-                                    webView?.clearCache(true)
-                                    webView?.clearHistory()
-                                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
-                                    historyList = emptyList()
-                                    Toast.makeText(context, "Browser cache and data cleared", Toast.LENGTH_SHORT).show()
-                                    showMoreMenu = false
-                                },
-                            )
-
-                            // Inspect UI with AI
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                                        Text("Inspect UI with AI")
-                                    }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val target = address.ifBlank { url.orEmpty() }
-                                    onAttachVisualInspection(target, "Browser UI preview at $target")
-                                    Toast.makeText(context, "Attached visual preview context to Agent", Toast.LENGTH_SHORT).show()
-                                },
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { toolbarCollapsed = true },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ExpandLess,
-                            contentDescription = "Hide toolbar",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                }
-
-                // Horizontal Tabs Strip (shown when toggled or multiple tabs open)
-                if (showTabsStrip || tabs.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        tabs.forEach { tab ->
-                            val isSelected = tab.id == activeTabId
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                ),
-                                modifier = Modifier.clickable {
-                                    // Guard: while the agent drives the live tab, switching
-                                    // to another tab would navigate its page away. The
-                                    // attached tab itself stays selectable.
-                                    val attachedUrl = agentDrive?.tabUrl.orEmpty()
-                                    if (agentDrive != null && !isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
-                                        Toast.makeText(context, "Agent is driving the live tab — take over first to switch tabs", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        activeTabId = tab.id
-                                        address = tab.url
-                                        addressError = null
-                                    }
-                                },
+                                    .height(40.dp),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Language,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = tab.title.ifBlank { "New Tab" },
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.widthIn(max = 110.dp),
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    // Embedded Reload button on the left (2.2.2 layout).
+                                    // Blocked while the agent drives the live tab: a
+                                    // reload would reset the page it is working on.
                                     IconButton(
                                         onClick = {
-                                            val attachedUrl = agentDrive?.tabUrl.orEmpty()
-                                            if (agentDrive != null && isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
-                                                Toast.makeText(context, "Agent is driving this tab — take over first to close it", Toast.LENGTH_SHORT).show()
+                                            if (agentDrive != null) {
+                                                Toast.makeText(context, "Agent is driving this tab — take over first to reload", Toast.LENGTH_SHORT).show()
                                             } else {
-                                                closeTab(tab.id)
+                                                webView?.reload() ?: navigate()
                                             }
                                         },
                                         modifier = Modifier.size(48.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Close tab",
-                                            modifier = Modifier.size(11.dp),
-                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "Reload",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (currentTab.activeUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                }
-                            }
-                        }
 
-                        // Add new tab '+' button (blocked while the agent drives
-                        // the live tab: a new tab would navigate its page away).
-                        IconButton(
-                            onClick = {
-                                if (agentDrive != null) {
-                                    Toast.makeText(context, "Agent is driving the live tab — take over first to open a new tab", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    openNewTab(null)
-                                }
-                            },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(Icons.Default.Add, "New Tab", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-
-                // Native Find in Page search bar
-                if (showFindInPage) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .height(38.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                            BasicTextField(
-                                value = findQuery,
-                                onValueChange = {
-                                    findQuery = it
-                                    if (it.isNotBlank()) {
-                                        webView?.findAllAsync(it)
-                                    } else {
-                                        webView?.clearMatches()
-                                        findMatchCurrent = 0
-                                        findMatchTotal = 0
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                textStyle = TextStyle(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            )
-                            if (findQuery.isNotBlank()) {
-                                Text(
-                                    text = if (findMatchTotal > 0) "$findMatchCurrent/$findMatchTotal" else "0/0",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(
-                                onClick = { webView?.findNext(false) },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(Icons.Default.KeyboardArrowUp, "Previous match", modifier = Modifier.size(16.dp))
-                            }
-                            IconButton(
-                                onClick = { webView?.findNext(true) },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(Icons.Default.KeyboardArrowDown, "Next match", modifier = Modifier.size(16.dp))
-                            }
-                            IconButton(
-                                onClick = {
-                                    showFindInPage = false
-                                    findQuery = ""
-                                    webView?.clearMatches()
-                                },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(Icons.Default.Close, "Dismiss find", modifier = Modifier.size(14.dp))
-                            }
-                        }
-                    }
-                }
-
-                if (addressError != null) {
-                    Text(
-                        addressError.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 12.dp, top = 4.dp),
-                    )
-                } else if (loading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .height(2.dp),
-                    )
-                }
-            }
-        }
-
-        // Active page rendering
-        val targetUrl = currentTab.activeUrl
-        if (targetUrl == null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                // A new tab has no URL yet, but the agent still needs a live
-                // devtools socket to attach to: keep a 1px WebView on
-                // about:blank behind the start page. The socket is
-                // per-process, so it exists as long as any WebView is alive.
-                AndroidView(
-                    factory = { ctx ->
-                        if (agentDriveAllowed) {
-                            runCatching { WebView.setWebContentsDebuggingEnabled(true) }
-                        }
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            loadUrl("about:blank")
-                        }
-                    },
-                    modifier = Modifier.size(1.dp),
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.size(52.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Language,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                Text(
-                    text = "Chromix Browser & Preview",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = "Multiple tabs, Desktop view, DevTools inspection, and online/local web navigation.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 16.sp,
-                )
-                // Standalone Systems & Web Tools Shortcuts
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Extension,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Self-hosted tools",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-
-                        Text(
-                            text = "Run your social automation from one self-hosted harness:",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 15.sp,
-                        )
-
-                        STANDALONE_SYSTEM_SHORTCUTS.forEach { item ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { navigateTo(item.url) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = PocketOrange.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.65f)),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = PocketOrange.copy(alpha = 0.22f),
-                                        modifier = Modifier.size(34.dp),
+                                    // Center URL input
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 6.dp),
+                                        contentAlignment = Alignment.CenterStart,
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        if (address.isEmpty()) {
+                                            Text(
+                                                text = "Search or enter address",
+                                                style = TextStyle(
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = address,
+                                            onValueChange = {
+                                                address = it
+                                                addressError = null
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Uri,
+                                                imeAction = ImeAction.Go,
+                                            ),
+                                            keyboardActions = KeyboardActions(onGo = { navigate() }),
+                                        )
+                                    }
+
+                                    if (address.isNotBlank()) {
+                                        IconButton(
+                                            onClick = {
+                                                address = ""
+                                                addressError = null
+                                            },
+                                            modifier = Modifier.size(48.dp),
+                                        ) {
                                             Icon(
-                                                imageVector = item.icon,
-                                                contentDescription = null,
-                                                tint = PocketOrange,
-                                                modifier = Modifier.size(18.dp),
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Clear",
+                                                modifier = Modifier.size(14.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                     }
-                                    Column(Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+
+                                    // Embedded Go button on the right
+                                    Box(
+                                        modifier = Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = navigate),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(30.dp),
                                         ) {
-                                            Text(
-                                                text = item.name,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                            ) {
-                                                Text(
-                                                    text = item.tag,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                    contentDescription = "Go",
+                                                    modifier = Modifier.size(15.dp),
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
                                                 )
                                             }
                                         }
-                                        Text(
-                                            text = item.description,
-                                            fontSize = 10.5.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
                                     }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = "Open",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(15.dp),
-                                    )
                                 }
                             }
-                        }
-                    }
-                }
 
-            }
-        } else {
-            val isCustomViewport = activeViewportPreset.widthDp > 0
-            // Hoisted so the scroll state is remembered on every
-            // composition; it is only attached below for custom viewports.
-            val customViewportScrollState = rememberScrollState()
-            Column(Modifier.fillMaxSize()) {
-                if (agentDrive != null) {
-                    AgentDriveBanner(
-                        tabLabel = agentDrive?.tabTitle?.ifBlank { null } ?: agentDrive?.tabUrl.orEmpty(),
-                        onTakeOver = takeOverBrowserTab,
-                    )
-                }
-                pageError?.let { error ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        }
+
+                        // Second row: Back, Forward, tab counter, menu
+                        AnimatedVisibility(
+                            visible = !toolbarCollapsed,
+                            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
                         ) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
-                            Text(
-                                error,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { pageError = null; webView?.reload() }) {
-                                Text("Retry", fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        // Only a custom viewport wider than the screen needs
-                        // horizontal panning. An unconditional horizontalScroll
-                        // measures the WebView with unbounded width, so the
-                        // page lays out in a narrow strip, and its touch
-                        // handling fights the WebView's own scrolling.
-                        .then(if (isCustomViewport) Modifier.horizontalScroll(customViewportScrollState) else Modifier)
-                        .then(
-                        if (isCustomViewport) Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                        else Modifier
-                    ),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                Surface(
-                    shape = if (isCustomViewport) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp),
-                    shadowElevation = if (isCustomViewport) 6.dp else 0.dp,
-                    border = if (isCustomViewport) BorderStroke(2.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                    modifier = if (isCustomViewport) {
-                        Modifier
-                            .padding(vertical = 8.dp)
-                            .width(activeViewportPreset.widthDp.dp)
-                            .fillMaxHeight()
-                    } else {
-                        Modifier.fillMaxSize()
-                    },
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            if (agentDriveAllowed) {
-                                runCatching { WebView.setWebContentsDebuggingEnabled(true) }
-                            }
-                            WebView(ctx).apply {
-                        webView = this
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        // Hardened: the browser has no legitimate use for
-                        // file:// URLs or http subresources on https pages.
-                        // (allowContentAccess stays on: the file chooser
-                        // hands the WebView content:// URIs for uploads.)
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = true
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        settings.setSupportZoom(true)
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        settings.javaScriptCanOpenWindowsAutomatically = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        settings.cacheMode = WebSettings.LOAD_DEFAULT
-
-                        val initialUserAgent = if (currentTab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
-                        settings.userAgentString = initialUserAgent
-
-                        val cookieManager = CookieManager.getInstance()
-                        cookieManager.setAcceptCookie(true)
-                        cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                        setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
-                            findMatchCurrent = activeMatchOrdinal + 1
-                            findMatchTotal = numberOfMatches
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                loading = newProgress < 100
-                            }
-
-                            override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
-                                val msg = consoleMessage?.message() ?: return super.onConsoleMessage(consoleMessage)
-                                val domElement = DomInspectorEngine.parseDomElementMessage(msg)
-                                if (domElement != null) {
-                                    onSetInspectedDomElement(domElement)
-                                    Toast.makeText(context, "Selected ${domElement.displayName}", Toast.LENGTH_SHORT).show()
-                                    return true
-                                }
-                                val consoleLog = DomInspectorEngine.parseConsoleMessage(msg)
-                                if (consoleLog != null) {
-                                    onRecordConsoleLog(consoleLog)
-                                    return true
-                                }
-                                val networkLog = DomInspectorEngine.parseNetworkMessage(msg)
-                                if (networkLog != null) {
-                                    onRecordNetworkLog(networkLog)
-                                    return true
-                                }
-                                if (msg.startsWith("MH_DOM_INSPECT:")) {
-                                    val inspected = msg.removePrefix("MH_DOM_INSPECT:").trim()
-                                    Toast.makeText(context, inspected, Toast.LENGTH_SHORT).show()
-                                    return true
-                                }
-                                return super.onConsoleMessage(consoleMessage)
-                            }
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val target = request?.url ?: return false
-                                val scheme = target.scheme?.lowercase()
-                                if (scheme == "http" || scheme == "https" || scheme == "about") {
-                                    val targetStr = target.toString()
-                                    address = targetStr
-                                    lastLoadedUrl = targetStr
-                                    tabs = tabs.map {
-                                        if (it.id == activeTabId) it.copy(url = targetStr, activeUrl = targetStr) else it
-                                    }
-                                    return false
-                                }
-                                // Only well-known safe schemes may leave the
-                                // WebView. intent:// and other exotic schemes
-                                // used to fire ACTION_VIEW at arbitrary app
-                                // components; they are now blocked.
-                                if (scheme == "tel" || scheme == "mailto" || scheme == "sms") {
-                                    return try {
-                                        val intent = Intent(Intent.ACTION_VIEW, target)
-                                        context.startActivity(intent)
-                                        true
-                                    } catch (_: Exception) {
-                                        false
-                                    }
-                                }
-                                return true
-                            }
-
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                super.onPageStarted(view, url, favicon)
-                                pageError = null
-                            }
-
-                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
-                                super.onReceivedError(view, request, error)
-                                // Main-frame failures only: a broken image or
-                                // tracker must not blank the page with a banner.
-                                if (request?.isForMainFrame == true) {
-                                    pageError = "Could not load this page: ${error?.description ?: "Network error"}"
-                                }
-                                if (request?.url != null) {
-                                    onRecordNetworkLog(
-                                        NetworkLogEntry(
-                                            url = request.url.toString(),
-                                            method = request.method ?: "GET",
-                                            error = error?.description?.toString() ?: "Network error",
-                                            isFailed = true,
-                                        )
-                                    )
-                                }
-                            }
-
-                            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: android.webkit.WebResourceResponse?) {
-                                super.onReceivedHttpError(view, request, errorResponse)
-                                if (request?.isForMainFrame == true) {
-                                    pageError = "Page failed to load (HTTP ${errorResponse?.statusCode ?: "error"})"
-                                }
-                                if (request?.url != null) {
-                                    onRecordNetworkLog(
-                                        NetworkLogEntry(
-                                            url = request.url.toString(),
-                                            method = request.method ?: "GET",
-                                            statusCode = errorResponse?.statusCode,
-                                            statusText = errorResponse?.reasonPhrase,
-                                            isFailed = true,
-                                        )
-                                    )
-                                }
-                            }
-
-                            override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                super.onPageFinished(view, finishedUrl)
-                                view?.evaluateJavascript(DomInspectorEngine.buildDiagnosticsInterceptorScript(), null)
-                                if (isInspectorActive) {
-                                    view?.evaluateJavascript(DomInspectorEngine.buildInspectorScript(true), null)
-                                }
-                                if (!finishedUrl.isNullOrBlank() && finishedUrl != "about:blank") {
-                                    address = finishedUrl
-                                    lastLoadedUrl = finishedUrl
-                                    val title = view?.title.orEmpty().ifBlank { finishedUrl }
-                                    tabs = tabs.map {
-                                        if (it.id == activeTabId) it.copy(
-                                            url = finishedUrl,
-                                            activeUrl = finishedUrl,
-                                            title = title.take(28),
-                                            canGoBack = view?.canGoBack() == true,
-                                            canGoForward = view?.canGoForward() == true,
-                                        ) else it
-                                    }
-                                    if (historyList.firstOrNull()?.url != finishedUrl) {
-                                        historyList = (listOf(BrowserHistoryItem(title, finishedUrl)) + historyList).take(50)
-                                    }
-                                }
-                                canGoBack.value = view?.canGoBack() == true
-                                canGoForward.value = view?.canGoForward() == true
-                            }
-                        }
-                        lastLoadedUrl = targetUrl
-                        loadUrl(targetUrl)
-                    }
-                },
-                update = { current ->
-                    webView = current
-                    val desiredUserAgent = if (currentTab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
-                    if (current.settings.userAgentString != desiredUserAgent) {
-                        current.settings.userAgentString = desiredUserAgent
-                    }
-                    if (targetUrl != lastLoadedUrl) {
-                        lastLoadedUrl = targetUrl
-                        current.loadUrl(targetUrl)
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-                }
-                if (agentDrive != null) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .pointerInput(takeOverBrowserTab) {
-                                awaitEachGesture {
-                                    awaitFirstDown()
-                                    takeOverBrowserTab()
-                                }
-                            },
-                    )
-                }
-            }
-        }
-    }
-}
-
-    // History & Bookmarks Modal Sheet
-    if (showHistorySheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showHistorySheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Browsing History", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    if (historyList.isNotEmpty()) {
-                        TextButton(onClick = { historyList = emptyList() }) {
-                            Text("Clear all", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-
-                if (bookmarksList.isNotEmpty()) {
-                    Text("Bookmarks", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-                    bookmarksList.forEach { bm ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showHistorySheet = false
-                                    navigateTo(bm.url)
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = PocketOrange, modifier = Modifier.size(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(bm.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(bm.url, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                }
-
-                if (historyList.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text("No recent history", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp)) {
-                        items(historyList, key = { "${it.url}#${it.timestamp}" }) { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        showHistorySheet = false
-                                        navigateTo(item.url)
-                                    }
-                                    .padding(vertical = 8.dp),
+                                    .padding(top = 6.dp)
+                                    .horizontalScroll(rememberScrollState()),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Column(Modifier.weight(1f)) {
-                                    Text(item.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(item.url, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Back / Forward: same pattern as the system BackHandler
+                            // above (canGoBack state + webView.goBack()); forward
+                            // mirrors it with canGoForward + goForward. Blocked
+                            // while the agent drives the live tab, like Reload.
+                            IconButton(
+                                onClick = {
+                                    if (agentDrive != null) {
+                                        Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        webView?.goBack()
+                                    }
+                                },
+                                enabled = canGoBack.value,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = if (canGoBack.value) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (agentDrive != null) {
+                                        Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        webView?.goForward()
+                                    }
+                                },
+                                enabled = canGoForward.value,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Forward",
+                                    tint = if (canGoForward.value) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+
+                            // Tab Counter
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { subScreen = BrowserSubScreen.TABS },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${tabs.size}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
                                 }
                             }
+
+                            // 3-Dots Menu button (MoreVert), after the other icons in this row
+                            Box {
+                                IconButton(
+                                    onClick = { showMoreMenu = true },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "Browser options",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                // Chromium 3-Dots Options Menu
+                                AnimatedDropdownMenu(
+                                    expanded = showMoreMenu,
+                                    onDismissRequest = { showMoreMenu = false },
+                                ) {
+                                    // Tabs
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.Tab, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Tabs (${tabs.size})")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            subScreen = BrowserSubScreen.TABS
+                                        },
+                                    )
+
+                                    // History
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("History (${historyList.size})")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            subScreen = BrowserSubScreen.HISTORY
+                                        },
+                                    )
+
+                                    // Find in page
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.FindInPage, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Find in page")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showFindInPage = true
+                                        },
+                                    )
+
+                                    // Viewport
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Viewport")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            subScreen = BrowserSubScreen.VIEWPORT
+                                        },
+                                    )
+
+                                    // Page Tools
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Page Tools")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            subScreen = BrowserSubScreen.PAGE_TOOLS
+                                        },
+                                    )
+
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                    // Desktop Site toggle
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Icon(Icons.Default.DesktopWindows, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Desktop site", modifier = Modifier.weight(1f))
+                                                if (currentTab.isDesktopMode) {
+                                                    Icon(Icons.Default.Check, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            toggleDesktopSite()
+                                        },
+                                    )
+
+                                    // Bookmarks toggle
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(
+                                                    imageVector = if (isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = if (isBookmarked) PocketOrange else MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Text(if (isBookmarked) "Remove bookmark" else "Bookmark page")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            toggleBookmark()
+                                        },
+                                    )
+
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                    // Zoom In & Out
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.ZoomIn, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Zoom in")
+                                            }
+                                        },
+                                        onClick = {
+                                            webView?.zoomIn()
+                                            showMoreMenu = false
+                                        },
+                                    )
+
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.ZoomOut, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Zoom out")
+                                            }
+                                        },
+                                        onClick = {
+                                            webView?.zoomOut()
+                                            showMoreMenu = false
+                                        },
+                                    )
+
+                                    // Clear browsing data
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Clear browsing data")
+                                            }
+                                        },
+                                        onClick = {
+                                            webView?.clearCache(true)
+                                            webView?.clearHistory()
+                                            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                                            historyList = emptyList()
+                                            Toast.makeText(context, "Browser cache and data cleared", Toast.LENGTH_SHORT).show()
+                                            showMoreMenu = false
+                                        },
+                                    )
+
+                                    // Inspect UI with AI
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                                Text("Inspect UI with AI")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            val target = address.ifBlank { url.orEmpty() }
+                                            onAttachVisualInspection(target, "Browser UI preview at $target")
+                                            Toast.makeText(context, "Attached visual preview context to Agent", Toast.LENGTH_SHORT).show()
+                                        },
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { toolbarCollapsed = true },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ExpandLess,
+                                    contentDescription = "Hide toolbar",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        }
+
+                        // Horizontal Tabs Strip (shown when multiple tabs open)
+                        if (tabs.size > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                tabs.forEach { tab ->
+                                    val isSelected = tab.id == activeTabId
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                        ),
+                                        modifier = Modifier.clickable { selectTab(tab) },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Language,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(12.dp),
+                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                text = tab.title.ifBlank { "New Tab" },
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.widthIn(max = 110.dp),
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            IconButton(
+                                                onClick = { requestCloseTab(tab.id) },
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Close tab",
+                                                    modifier = Modifier.size(11.dp),
+                                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Add new tab '+' button (blocked while the agent drives
+                                // the live tab: a new tab would navigate its page away).
+                                IconButton(
+                                    onClick = { requestNewTab() },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(Icons.Default.Add, "New Tab", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+
+                        // Native Find in Page search bar
+                        if (showFindInPage) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .height(38.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    BasicTextField(
+                                        value = findQuery,
+                                        onValueChange = {
+                                            findQuery = it
+                                            if (it.isNotBlank()) {
+                                                webView?.findAllAsync(it)
+                                            } else {
+                                                webView?.clearMatches()
+                                                findMatchCurrent = 0
+                                                findMatchTotal = 0
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        textStyle = TextStyle(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    )
+                                    if (findQuery.isNotBlank()) {
+                                        Text(
+                                            text = if (findMatchTotal > 0) "$findMatchCurrent/$findMatchTotal" else "0/0",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { webView?.findNext(false) },
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowUp, "Previous match", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { webView?.findNext(true) },
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowDown, "Next match", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            showFindInPage = false
+                                            findQuery = ""
+                                            webView?.clearMatches()
+                                        },
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        Icon(Icons.Default.Close, "Dismiss find", modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (addressError != null) {
+                            Text(
+                                addressError.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+                            )
+                        } else if (loading) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                                    .height(2.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Active page rendering
+                val targetUrl = currentTab.activeUrl
+                if (targetUrl == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        // A new tab has no URL yet, but the agent still needs a live
+                        // devtools socket to attach to: keep a 1px WebView on
+                        // about:blank behind the start page. The socket is
+                        // per-process, so it exists as long as any WebView is alive.
+                        AndroidView(
+                            factory = { ctx ->
+                                if (agentDriveAllowed) {
+                                    runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+                                }
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    loadUrl("about:blank")
+                                }
+                            },
+                            modifier = Modifier.size(1.dp),
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            modifier = Modifier.size(52.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(28.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Chromix Browser & Preview",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = "Multiple tabs, Desktop view, DevTools inspection, and online/local web navigation.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 16.sp,
+                        )
+                        // Standalone Systems & Web Tools Shortcuts
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Extension,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Self-hosted tools",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+
+                                Text(
+                                    text = "Run your social automation from one self-hosted harness:",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 15.sp,
+                                )
+
+                                STANDALONE_SYSTEM_SHORTCUTS.forEach { item ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { navigateTo(item.url) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = PocketOrange.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.65f)),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = PocketOrange.copy(alpha = 0.22f),
+                                                modifier = Modifier.size(34.dp),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = item.icon,
+                                                        contentDescription = null,
+                                                        tint = PocketOrange,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                            Column(Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = item.name,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    ) {
+                                                        Text(
+                                                            text = item.tag,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = item.description,
+                                                    fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = "Open",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                    }
+                } else {
+                    val isCustomViewport = activeViewportPreset.widthDp > 0
+                    // Hoisted so the scroll state is remembered on every
+                    // composition; it is only attached below for custom viewports.
+                    val customViewportScrollState = rememberScrollState()
+                    Column(Modifier.fillMaxSize()) {
+                        if (agentDrive != null) {
+                            AgentDriveBanner(
+                                tabLabel = agentDrive?.tabTitle?.ifBlank { null } ?: agentDrive?.tabUrl.orEmpty(),
+                                onTakeOver = takeOverBrowserTab,
+                            )
+                        }
+                        pageError?.let { error ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        error,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { pageError = null; webView?.reload() }) {
+                                        Text("Retry", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                // Only a custom viewport wider than the screen needs
+                                // horizontal panning. An unconditional horizontalScroll
+                                // measures the WebView with unbounded width, so the
+                                // page lays out in a narrow strip, and its touch
+                                // handling fights the WebView's own scrolling.
+                                .then(if (isCustomViewport) Modifier.horizontalScroll(customViewportScrollState) else Modifier)
+                                .then(
+                                if (isCustomViewport) Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                else Modifier
+                            ),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Surface(
+                            shape = if (isCustomViewport) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp),
+                            shadowElevation = if (isCustomViewport) 6.dp else 0.dp,
+                            border = if (isCustomViewport) BorderStroke(2.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                            modifier = if (isCustomViewport) {
+                                Modifier
+                                    .padding(vertical = 8.dp)
+                                    .width(activeViewportPreset.widthDp.dp)
+                                    .fillMaxHeight()
+                            } else {
+                                Modifier.fillMaxSize()
+                            },
+                        ) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    if (agentDriveAllowed) {
+                                        runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+                                    }
+                                    WebView(ctx).apply {
+                                webView = this
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.databaseEnabled = true
+                                // Hardened: the browser has no legitimate use for
+                                // file:// URLs or http subresources on https pages.
+                                // (allowContentAccess stays on: the file chooser
+                                // hands the WebView content:// URIs for uploads.)
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = true
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                settings.setSupportZoom(true)
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
+
+                                val initialUserAgent = if (currentTab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
+                                settings.userAgentString = initialUserAgent
+
+                                val cookieManager = CookieManager.getInstance()
+                                cookieManager.setAcceptCookie(true)
+                                cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                                setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+                                    findMatchCurrent = activeMatchOrdinal + 1
+                                    findMatchTotal = numberOfMatches
+                                }
+
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        loading = newProgress < 100
+                                    }
+
+                                    override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                                        val msg = consoleMessage?.message() ?: return super.onConsoleMessage(consoleMessage)
+                                        val domElement = DomInspectorEngine.parseDomElementMessage(msg)
+                                        if (domElement != null) {
+                                            onSetInspectedDomElement(domElement)
+                                            Toast.makeText(context, "Selected ${domElement.displayName}", Toast.LENGTH_SHORT).show()
+                                            return true
+                                        }
+                                        val consoleLog = DomInspectorEngine.parseConsoleMessage(msg)
+                                        if (consoleLog != null) {
+                                            onRecordConsoleLog(consoleLog)
+                                            return true
+                                        }
+                                        val networkLog = DomInspectorEngine.parseNetworkMessage(msg)
+                                        if (networkLog != null) {
+                                            onRecordNetworkLog(networkLog)
+                                            return true
+                                        }
+                                        if (msg.startsWith("MH_DOM_INSPECT:")) {
+                                            val inspected = msg.removePrefix("MH_DOM_INSPECT:").trim()
+                                            Toast.makeText(context, inspected, Toast.LENGTH_SHORT).show()
+                                            return true
+                                        }
+                                        return super.onConsoleMessage(consoleMessage)
+                                    }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                        val target = request?.url ?: return false
+                                        val scheme = target.scheme?.lowercase()
+                                        if (scheme == "http" || scheme == "https" || scheme == "about") {
+                                            val targetStr = target.toString()
+                                            address = targetStr
+                                            lastLoadedUrl = targetStr
+                                            tabs = tabs.map {
+                                                if (it.id == activeTabId) it.copy(url = targetStr, activeUrl = targetStr) else it
+                                            }
+                                            return false
+                                        }
+                                        // Only well-known safe schemes may leave the
+                                        // WebView. intent:// and other exotic schemes
+                                        // used to fire ACTION_VIEW at arbitrary app
+                                        // components; they are now blocked.
+                                        if (scheme == "tel" || scheme == "mailto" || scheme == "sms") {
+                                            return try {
+                                                val intent = Intent(Intent.ACTION_VIEW, target)
+                                                context.startActivity(intent)
+                                                true
+                                            } catch (_: Exception) {
+                                                false
+                                            }
+                                        }
+                                        return true
+                                    }
+
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        pageError = null
+                                    }
+
+                                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                                        super.onReceivedError(view, request, error)
+                                        // Main-frame failures only: a broken image or
+                                        // tracker must not blank the page with a banner.
+                                        if (request?.isForMainFrame == true) {
+                                            pageError = "Could not load this page: ${error?.description ?: "Network error"}"
+                                        }
+                                        if (request?.url != null) {
+                                            onRecordNetworkLog(
+                                                NetworkLogEntry(
+                                                    url = request.url.toString(),
+                                                    method = request.method ?: "GET",
+                                                    error = error?.description?.toString() ?: "Network error",
+                                                    isFailed = true,
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: android.webkit.WebResourceResponse?) {
+                                        super.onReceivedHttpError(view, request, errorResponse)
+                                        if (request?.isForMainFrame == true) {
+                                            pageError = "Page failed to load (HTTP ${errorResponse?.statusCode ?: "error"})"
+                                        }
+                                        if (request?.url != null) {
+                                            onRecordNetworkLog(
+                                                NetworkLogEntry(
+                                                    url = request.url.toString(),
+                                                    method = request.method ?: "GET",
+                                                    statusCode = errorResponse?.statusCode,
+                                                    statusText = errorResponse?.reasonPhrase,
+                                                    isFailed = true,
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                                        super.onPageFinished(view, finishedUrl)
+                                        view?.evaluateJavascript(DomInspectorEngine.buildDiagnosticsInterceptorScript(), null)
+                                        if (isInspectorActive) {
+                                            view?.evaluateJavascript(DomInspectorEngine.buildInspectorScript(true), null)
+                                        }
+                                        if (!finishedUrl.isNullOrBlank() && finishedUrl != "about:blank") {
+                                            address = finishedUrl
+                                            lastLoadedUrl = finishedUrl
+                                            val title = view?.title.orEmpty().ifBlank { finishedUrl }
+                                            tabs = tabs.map {
+                                                if (it.id == activeTabId) it.copy(
+                                                    url = finishedUrl,
+                                                    activeUrl = finishedUrl,
+                                                    title = title.take(28),
+                                                    canGoBack = view?.canGoBack() == true,
+                                                    canGoForward = view?.canGoForward() == true,
+                                                ) else it
+                                            }
+                                            if (historyList.firstOrNull()?.url != finishedUrl) {
+                                                historyList = (listOf(BrowserHistoryItem(title, finishedUrl)) + historyList).take(50)
+                                            }
+                                        }
+                                        canGoBack.value = view?.canGoBack() == true
+                                        canGoForward.value = view?.canGoForward() == true
+                                    }
+                                }
+                                lastLoadedUrl = targetUrl
+                                loadUrl(targetUrl)
+                            }
+                        },
+                        update = { current ->
+                            webView = current
+                            val desiredUserAgent = if (currentTab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
+                            if (current.settings.userAgentString != desiredUserAgent) {
+                                current.settings.userAgentString = desiredUserAgent
+                            }
+                            if (targetUrl != lastLoadedUrl) {
+                                lastLoadedUrl = targetUrl
+                                current.loadUrl(targetUrl)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                        }
+                        if (agentDrive != null) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .pointerInput(takeOverBrowserTab) {
+                                        awaitEachGesture {
+                                            awaitFirstDown()
+                                            takeOverBrowserTab()
+                                        }
+                                    },
+                            )
                         }
                     }
                 }
             }
+            }
+            BrowserSubScreen.TABS -> BrowserTabsScreen(
+                tabs = tabs,
+                activeTabId = activeTabId,
+                onSelectTab = { tab -> selectTab(tab); subScreen = BrowserSubScreen.BROWSER },
+                onCloseTab = requestCloseTab,
+                onNewTab = requestNewTab,
+                onBack = { subScreen = BrowserSubScreen.BROWSER },
+            )
+            BrowserSubScreen.HISTORY -> BrowserHistoryScreen(
+                historyList = historyList,
+                bookmarksList = bookmarksList,
+                onClearHistory = { historyList = emptyList() },
+                onOpenUrl = { historyUrl -> subScreen = BrowserSubScreen.BROWSER; navigateTo(historyUrl) },
+                onBack = { subScreen = BrowserSubScreen.BROWSER },
+            )
+            BrowserSubScreen.VIEWPORT -> BrowserViewportScreen(
+                activePreset = activeViewportPreset,
+                onSelectPreset = { preset -> onSetViewportPreset(preset); subScreen = BrowserSubScreen.BROWSER },
+                onBack = { subScreen = BrowserSubScreen.BROWSER },
+            )
+            BrowserSubScreen.PAGE_TOOLS -> BrowserPageToolsScreen(
+                isInspectorActive = isInspectorActive,
+                devToolsErrorCount = devToolsErrorCount,
+                onToggleInspector = toggleDomInspector,
+                onOpenAiDebugger = openAiDebugger,
+                onOpenDevTools = { showDevToolsSheet = true },
+                onOpenExtensions = { showExtensionsModal = true },
+                onBack = { subScreen = BrowserSubScreen.BROWSER },
+            )
         }
-    }
+}
 
     // Extensions & User Scripts Modal
     if (showExtensionsModal) {
@@ -2010,7 +1894,7 @@ fun PreviewTab(
         )
     }
 
-        if (toolbarCollapsed) {
+        if (toolbarCollapsed && subScreen == BrowserSubScreen.BROWSER) {
             Surface(
                 onClick = { toolbarCollapsed = false },
                 shape = CircleShape,
@@ -2033,6 +1917,325 @@ fun PreviewTab(
                 }
             }
         }
+    }
+}
+
+/**
+ * Back bar for a Browser sub-screen: one back arrow and a short title.
+ * Every sub-screen shows this at the top so the way back is always visible.
+ */
+@Composable
+private fun BrowserSubScreenBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * One row that opens a Browser sub-screen. Short label, chevron, nothing else.
+ */
+@Composable
+private fun BrowserNavRow(title: String, onClick: () -> Unit, trailing: (@Composable RowScope.() -> Unit)? = null) {
+    Surface(
+        shape = RoundedCornerShape(AstryxRadiusContainer),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (trailing != null) {
+                trailing()
+            } else {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** Tabs as a screen: list, switch, new, close. Tab state stays in PreviewTab. */
+@Composable
+private fun BrowserTabsScreen(
+    tabs: List<BrowserTab>,
+    activeTabId: String,
+    onSelectTab: (BrowserTab) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onNewTab: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BrowserSubScreenBar(title = "Tabs", onBack = onBack)
+        LazyColumn(
+            Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(tabs, key = { it.id }) { tab ->
+                val isSelected = tab.id == activeTabId
+                Surface(
+                    shape = RoundedCornerShape(AstryxRadiusContainer),
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectTab(tab) },
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = tab.title.ifBlank { "New Tab" },
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (tab.url.isNotBlank()) {
+                                Text(
+                                    text = tab.url,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close tab", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+        Button(
+            onClick = onNewTab,
+            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.White),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("New tab", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** History + Bookmarks as a screen (the old bottom sheet, promoted). Taps navigate via navigateTo. */
+@Composable
+private fun BrowserHistoryScreen(
+    historyList: List<BrowserHistoryItem>,
+    bookmarksList: List<BrowserBookmark>,
+    onClearHistory: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        BrowserSubScreenBar(title = "History", onBack = onBack)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Browsing History", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            if (historyList.isNotEmpty()) {
+                TextButton(onClick = onClearHistory) {
+                    Text("Clear all", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        if (bookmarksList.isNotEmpty()) {
+            Text("Bookmarks", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            bookmarksList.forEach { bm ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenUrl(bm.url) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Default.Star, contentDescription = null, tint = PocketOrange, modifier = Modifier.size(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(bm.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(bm.url, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        }
+
+        if (historyList.isEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text("No recent history", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                items(historyList, key = { "${it.url}#${it.timestamp}" }) { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenUrl(item.url) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) {
+                            Text(item.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.url, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Viewport presets as a screen. Picking one applies it and returns to Browser. */
+@Composable
+private fun BrowserViewportScreen(
+    activePreset: ViewportPreset,
+    onSelectPreset: (ViewportPreset) -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BrowserSubScreenBar(title = "Viewport", onBack = onBack)
+        ViewportPreset.ALL.forEach { preset ->
+            Surface(
+                shape = RoundedCornerShape(AstryxRadiusContainer),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectPreset(preset) },
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (preset == activePreset) {
+                        Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    } else {
+                        Spacer(Modifier.size(16.dp))
+                    }
+                    Text(
+                        preset.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Page Tools: the four page jobs, each opening its existing sheet/dialog. */
+@Composable
+private fun BrowserPageToolsScreen(
+    isInspectorActive: Boolean,
+    devToolsErrorCount: Int,
+    onToggleInspector: () -> Unit,
+    onOpenAiDebugger: () -> Unit,
+    onOpenDevTools: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BrowserSubScreenBar(title = "Page Tools", onBack = onBack)
+        BrowserNavRow(title = "AI Visual Debugger", onClick = onOpenAiDebugger)
+        BrowserNavRow(
+            title = "DOM Inspector",
+            onClick = onToggleInspector,
+            trailing = {
+                Switch(checked = isInspectorActive, onCheckedChange = { onToggleInspector() })
+            },
+        )
+        BrowserNavRow(
+            title = "DevTools",
+            onClick = onOpenDevTools,
+            trailing = {
+                if (devToolsErrorCount > 0) {
+                    Text(
+                        "$devToolsErrorCount errors",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                } else {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+        )
+        BrowserNavRow(title = "Extensions & Scripts", onClick = onOpenExtensions)
     }
 }
 

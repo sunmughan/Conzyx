@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.model.WorkspaceEntry
 import com.codeair.mhe.ui.coordinators.isGitPushConfirmationRequired
-import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 
 /**
  * Context action menu for file tree items.
@@ -84,7 +84,7 @@ fun FileEntryContextMenu(
         )
     }
 
-    DropdownMenu(
+    AnimatedDropdownMenu(
         expanded = expanded,
         onDismissRequest = { expanded = false },
     ) {
@@ -431,7 +431,7 @@ fun MoveEntryDialog(
                 onClick = { onConfirm(targetPath, newName) },
                 enabled = newName.isNotBlank() &&
                     (targetPath.trim('/') != entry.path.substringBeforeLast('/', "") || newName != entry.name),
-                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
             ) {
                 Text(if (entry.isDirectory) "Move folder" else "Move file")
             }

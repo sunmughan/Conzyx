@@ -58,7 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 import com.codeair.mhe.workspace.GlobalSearchEngine
 import com.codeair.mhe.workspace.ReplacePreview
 import com.codeair.mhe.workspace.ReplaceTransaction
@@ -389,7 +389,7 @@ fun GlobalSearchDialog(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PocketGreen,
+                            containerColor = PocketOrange,
                             contentColor = Color.Black,
                         ),
                     ) {

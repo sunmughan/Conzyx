@@ -151,7 +151,9 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Speed
 import com.codeair.mhe.ui.components.YouTubeBrandRed
+import com.codeair.mhe.ui.components.YouTubeVideoForm
 import com.codeair.mhe.ui.components.YouTubeVideoDialog
+import com.codeair.mhe.ui.components.YouTubeVideoInfo
 import com.codeair.mhe.util.YouTubeUrlValidator
 import com.codeair.mhe.voice.VoiceCommand
 import com.codeair.mhe.voice.VoiceCommandParser
@@ -323,6 +325,7 @@ import com.codeair.mhe.workspace.WorkspaceCheckpoint
 import com.codeair.mhe.ui.theme.PocketBlue
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
+import com.codeair.mhe.ui.theme.AstryxRadiusContainer
 import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -481,30 +484,6 @@ fun PocketDevApp(
         return
     }
 
-    if (navigator.showAllProjectsScreen) {
-        BackHandler(onBack = { navigator.closeOverlay() })
-        AllProjectsScreen(
-            projects = state.projects,
-            isRunning = state.isRunning,
-            activeProjectId = state.activeProject?.id,
-            projectTerminalRunning = state.projectTerminalRunning,
-            onOpen = { project ->
-                navigator.closeOverlay()
-                viewModel.openProject(project)
-            },
-            onRename = { id, name -> viewModel.renameProject(id, name) },
-            onDelete = { id -> viewModel.deleteProject(id) },
-            onNewChat = { project -> viewModel.openProjectNewChat(project) },
-            onNewProject = {
-                navigator.closeOverlay()
-                projectCreateRequested = true
-                selectRootScreen(RootScreen.PROJECTS)
-            },
-            onBack = { navigator.closeOverlay() },
-            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
-        )
-        return
-    }
 
     if (showGlobalSearch) {
         val projectsDir = java.io.File(context.filesDir, "projects")
@@ -547,7 +526,14 @@ fun PocketDevApp(
                 onOpenMetaBridge = {
                     val project = state.activeProject
                     if (project == null) {
-                        viewModel.showToast("Open a project first to use the Meta bridge")
+                        // No project yet: queue the dialog and go to
+                        // project selection; the workspace opens Meta
+                        // Automation automatically once a project is
+                        // chosen, so this tap never ends in a toast alone.
+                        clearOverlays()
+                        viewModel.requestMetaDialog()
+                        viewModel.showToast("Choose a project — Meta Automation opens next")
+                        selectRootScreen(RootScreen.PROJECTS)
                     } else {
                         clearOverlays()
                         viewModel.requestMetaDialog()
@@ -574,6 +560,7 @@ fun PocketDevApp(
                 activeProject = state.activeProject,
                 onRequestWorkspaceTab = { clearOverlays(); requestedWorkspaceTab = it },
                 onClose = { drawerScope.launch { drawerState.close() } },
+                drawerOpen = drawerState.targetValue == DrawerValue.Open,
             )
         },
     ) {
@@ -859,7 +846,6 @@ fun PocketDevApp(
             authViewModel = authViewModel,
             onNavigateToAuth = { showAuthModal = true },
             onOpenDiagnostics = { navigator.openDiagnostics() },
-            onOpenAllProjects = { navigator.openAllProjects() },
             showQuickTerminal = showQuickTerminal,
             onQuickTerminalChange = { showQuickTerminal = it },
             showBlueprint = showBlueprint,
@@ -2745,7 +2731,7 @@ fun ConzyxHeader(
             IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.MoreVert, contentDescription = "More options")
             }
-            DropdownMenu(
+            AnimatedDropdownMenu(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
             ) {
@@ -2785,6 +2771,9 @@ private fun ConzyxDrawer(
     activeProject: com.codeair.mhe.model.Project? = null,
     onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
     onClose: () -> Unit,
+    // True while the drawer is open: the drawer content slides + fades in
+    // with it (Freebuff video 22-26s), instead of popping in instantly.
+    drawerOpen: Boolean = false,
 ) {
     val context = LocalContext.current
     val store = remember { TricksStore(context) }
@@ -2795,8 +2784,15 @@ private fun ConzyxDrawer(
     val trickOfDay = tricks.firstOrNull { it.enabled } ?: tricks.firstOrNull()
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+        AnimatedVisibility(
+            visible = drawerOpen,
+            enter = slideInHorizontally(animationSpec = tween(300), initialOffsetX = { -it / 4 }) + fadeIn(animationSpec = tween(300)),
+            exit = slideOutHorizontally(animationSpec = tween(125), targetOffsetX = { -it / 4 }) + fadeOut(animationSpec = tween(125)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2901,73 +2897,88 @@ private fun ConzyxDrawer(
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // Daily hours is its own highlighted section: one
+            // container with its own background + orange border, so
+            // it stands apart from the Recents list above it.
+            Surface(
+                shape = RoundedCornerShape(AstryxRadiusContainer),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Daily hours", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                Surface(shape = RoundedCornerShape(10.dp), color = PocketGreen) {
-                    Text("IN", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061400), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
-                }
-                Spacer(Modifier.width(6.dp))
-                Surface(shape = RoundedCornerShape(10.dp), color = PocketGreen) {
-                    Text(dailyHoursText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061400), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("🔥 $streak day trick streak", fontSize = 14.sp, color = PocketOrange, modifier = Modifier.weight(1f))
-            }
-            Text(
-                "Build a trick daily to grow it",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                week.forEachIndexed { index, day ->
-                    val done = day in runDays
-                    Surface(
-                        shape = CircleShape,
-                        color = if (done) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(28.dp),
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                weekDayLetters[index],
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (done) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Text("Daily hours", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Surface(shape = RoundedCornerShape(10.dp), color = PocketOrange) {
+                            Text("IN", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF241107), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Surface(shape = RoundedCornerShape(10.dp), color = PocketOrange) {
+                            Text(dailyHoursText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF241107), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("🔥 $streak day trick streak", fontSize = 14.sp, color = PocketOrange, modifier = Modifier.weight(1f))
+                    }
+                    Text(
+                        "Build a trick daily to grow it",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        week.forEachIndexed { index, day ->
+                            val done = day in runDays
+                            Surface(
+                                shape = CircleShape,
+                                color = if (done) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        weekDayLetters[index],
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (done) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Trick of the day always renders: the first enabled trick,
+                    // else the first trick, else the spec's default name.
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Trick of the day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(trickOfDay?.name ?: "Repo watcher trick", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clickable { onNavigate(RootScreen.TRICKS); onClose() },
+                            ) {
+                                Text("Try it", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
             }
-            // Trick of the day always renders: the first enabled trick,
-            // else the first trick, else the spec's default name.
-            Spacer(Modifier.height(12.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Trick of the day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(trickOfDay?.name ?: "Repo watcher trick", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.clickable { onNavigate(RootScreen.TRICKS); onClose() },
-                    ) {
-                        Text("Try it", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), maxLines = 1, softWrap = false)
-                    }
-                }
-            }
+        }
+        }
         }
         // Bottom bar: Code/Chat toggle, compose, search, settings.
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -2985,10 +2996,10 @@ private fun ConzyxDrawer(
                         "Code",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isCodeMode) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isCodeMode) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clickable { onSelectExecutionMode(ExecutionMode.CODE) }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
-                            .background(if (isCodeMode) PocketGreen else Color.Transparent, RoundedCornerShape(20.dp)),
+                            .background(if (isCodeMode) PocketOrange else Color.Transparent, RoundedCornerShape(20.dp)),
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -2996,10 +3007,10 @@ private fun ConzyxDrawer(
                         "Chat",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (!isCodeMode) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (!isCodeMode) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clickable { onSelectExecutionMode(ExecutionMode.PLAN) }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
-                            .background(if (!isCodeMode) PocketGreen else Color.Transparent, RoundedCornerShape(20.dp)),
+                            .background(if (!isCodeMode) PocketOrange else Color.Transparent, RoundedCornerShape(20.dp)),
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -3072,7 +3083,6 @@ private fun RootScreenHost(
     authViewModel: AuthViewModel? = null,
     onNavigateToAuth: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
-    onOpenAllProjects: () -> Unit = {},
     dailyHoursText: String = "0 min",
     liveMcpCount: Int = 0,
     onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
@@ -3363,7 +3373,6 @@ private fun RootScreenHost(
                     onToggleTheme = viewModel::toggleTheme,
                     onInstallUpdate = viewModel::installAppUpdate,
                     onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
-                    onOpenAllProjects = onOpenAllProjects,
                     onBackHome = { onSelectScreen(RootScreen.HOME) },
                     createRequested = projectCreateRequested,
                     onCreateRequestConsumed = { onProjectCreateRequestedChange(false) },
@@ -3456,8 +3465,13 @@ private fun RootScreenHost(
                         viewModel.mcpToolRegistry.serverState(server.id)?.let { server.id to it }
                     }.toMap(),
                     onStartMcpServer = { server ->
-                        viewModel.mcpToolRegistry.startServer(server.id, state.activeProject?.id)
+                        viewModel.startMcpServer(server.id, state.activeProject?.id)
                     },
+                    onStopMcpServer = viewModel::stopMcpServer,
+                    onSaveMcpServerSecrets = viewModel::saveMcpServerSecrets,
+                    isMcpToolEnabled = { serverId, toolName -> viewModel.isMcpToolEnabled(serverId, toolName) },
+                    onSetMcpToolEnabled = viewModel::setMcpToolEnabled,
+                    onAllowMcpServer = viewModel::allowMcpServer,
                     openMcpTab = openMcpTab,
                     onMcpTabOpened = { openMcpTab = false },
                     onInstallCustomMcp = { server, secrets -> viewModel.installMcpServer(server, secrets) },
@@ -3505,7 +3519,13 @@ private fun RootScreenHost(
                     onOpenMeta = {
                         val project = state.activeProject
                         if (project == null) {
-                            viewModel.showToast("Open a project first to use the Meta bridge")
+                            // No project yet: queue the dialog and go to
+                            // project selection; the workspace opens Meta
+                            // Automation automatically once a project is
+                            // chosen, so this tap never ends in a toast alone.
+                            viewModel.requestMetaDialog()
+                            viewModel.showToast("Choose a project — Meta Automation opens next")
+                            onSelectScreen(RootScreen.PROJECTS)
                         } else {
                             viewModel.requestMetaDialog()
                             viewModel.openProject(project)
@@ -4443,7 +4463,7 @@ private fun ProviderCredentialsStep(
                     Box(
                         Modifier.matchParentSize().clickable { customDropdownExpanded = true },
                     )
-                    DropdownMenu(
+                    AnimatedDropdownMenu(
                         expanded = customDropdownExpanded,
                         onDismissRequest = { customDropdownExpanded = false },
                     ) {
@@ -4614,12 +4634,12 @@ private fun ClaudeSubscriptionCredentialsStep(
     }
 }
 
-/** Primary CTA colours (HTML green #7ED957): the theme primary is orange,
+/** Primary CTA colours (HTML orange #FF7A00): the theme primary is orange,
  * so every primary CTA sets these explicitly instead of the default. */
 @Composable
 private fun pocketCtaColors() = ButtonDefaults.buttonColors(
-    containerColor = PocketGreen,
-    contentColor = Color(0xFF061400),
+    containerColor = PocketOrange,
+    contentColor = Color(0xFF241107),
 )
 
 /** Dark filled button (HTML `.btn.dark`): charcoal in both themes. */
@@ -4628,6 +4648,62 @@ private fun pocketDarkButtonColors() = ButtonDefaults.buttonColors(
     containerColor = Color(0xFF20242B),
     contentColor = Color.White,
 )
+
+/**
+ * YouTube Brief sub-screen (Home): the YouTube video form as a full
+ * screen with a back bar, instead of a dialog over Home. URL field,
+ * validation, focus preset, question, Analyse — back returns to Home.
+ */
+@Composable
+private fun YouTubeBriefScreen(
+    initialUrl: String,
+    onBack: () -> Unit,
+    onAnalyze: (YouTubeVideoInfo, String?, String) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .imePadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                "YouTube Brief",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        YouTubeVideoForm(
+            initialUrl = initialUrl,
+            onDismiss = onBack,
+            onAnalyze = onAnalyze,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** Projects sub-screens: entry list, then one purpose per screen.
+ * IMPORT_GIT and IMPORT_GITHUB open from Import; everything else
+ * returns to the entry list. Mirrors AgentSubScreen. */
+internal enum class ProjectSubScreen { LIST, NEW, IMPORT, IMPORT_GIT, IMPORT_GITHUB, UPDATE }
+
+/** Parent sub-screen for back navigation (null = entry list). */
+internal fun projectSubScreenParent(sub: ProjectSubScreen): ProjectSubScreen? = when (sub) {
+    ProjectSubScreen.LIST -> null
+    ProjectSubScreen.IMPORT_GIT, ProjectSubScreen.IMPORT_GITHUB -> ProjectSubScreen.IMPORT
+    else -> ProjectSubScreen.LIST
+}
 
 /** Home (HTML §1): the standalone home empty state — "What can I help
  * build?", "+ New project", suggestion chips, the mode explanation, and a
@@ -4651,21 +4727,22 @@ private fun HomeScreen(
 ) {
     var prompt by rememberSaveable { mutableStateOf("") }
     var toolsOpen by rememberSaveable { mutableStateOf(false) }
-    var showYouTubeDialog by rememberSaveable { mutableStateOf(false) }
-    if (showYouTubeDialog) {
-        YouTubeVideoDialog(
+    var showYouTubeBrief by rememberSaveable { mutableStateOf(false) }
+    if (showYouTubeBrief) {
+        YouTubeBriefScreen(
             initialUrl = if (YouTubeUrlValidator.isValid(prompt)) prompt.trim() else "",
-            onDismiss = { showYouTubeDialog = false },
+            onBack = { showYouTubeBrief = false },
             onAnalyze = { videoInfo, userQuery, focusMode ->
                 val videoPrompt = YouTubeUrlValidator.buildGeminiVideoPrompt(
                     info = videoInfo,
                     userQuery = userQuery,
                     focusMode = focusMode,
                 )
-                showYouTubeDialog = false
+                showYouTubeBrief = false
                 onStartPrompt(videoPrompt)
             },
         )
+        return
     }
     Scaffold(
         topBar = {
@@ -4756,7 +4833,7 @@ private fun HomeScreen(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (homeCanSend) PocketGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                    color = if (homeCanSend) PocketOrange.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
                 ),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
             ) {
@@ -4768,11 +4845,11 @@ private fun HomeScreen(
                         IconButton(onClick = { toolsOpen = !toolsOpen }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.Add, contentDescription = if (toolsOpen) "Hide tools" else "Show tools", modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
+                        AnimatedDropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
                             DropdownMenuItem(
                                 text = { Text("YouTube", maxLines = 1, softWrap = false) },
                                 leadingIcon = { Icon(Icons.Default.SmartDisplay, null, tint = YouTubeBrandRed) },
-                                onClick = { toolsOpen = false; showYouTubeDialog = true },
+                                onClick = { toolsOpen = false; showYouTubeBrief = true },
                             )
                         }
                     }
@@ -4824,7 +4901,7 @@ private fun HomeScreen(
                             modifier = Modifier
                                 .size(36.dp)
                                 .background(
-                                    color = if (homeCanSend) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                                    color = if (homeCanSend) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
                                     shape = CircleShape,
                                 ),
                             contentAlignment = Alignment.Center,
@@ -4832,7 +4909,7 @@ private fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Default.ArrowUpward,
                                 contentDescription = "Send",
-                                tint = if (homeCanSend) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                tint = if (homeCanSend) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                 modifier = Modifier.size(19.dp),
                             )
                         }
@@ -4875,13 +4952,11 @@ private fun ProjectsScreen(
     onToggleTheme: () -> Unit,
     onInstallUpdate: () -> Unit,
     onCancelUpdateDownload: () -> Unit = {},
-    onOpenAllProjects: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onBackHome: () -> Unit = {},
     createRequested: Boolean = false,
     onCreateRequestConsumed: () -> Unit = {},
 ) {
-    var showCreate by rememberSaveable { mutableStateOf(false) }
     var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
     // Global search covers every project: the shared projects root, with
     // a match opening the project that owns the file.
@@ -4902,14 +4977,10 @@ private fun ProjectsScreen(
     // dialog from outside the screen.
     LaunchedEffect(createRequested) {
         if (createRequested) {
-            showCreate = true
+            projectSubScreen = ProjectSubScreen.NEW
             onCreateRequestConsumed()
         }
     }
-    var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
-    var showGitDialog by rememberSaveable { mutableStateOf(false) }
-    var showGitHubDialog by rememberSaveable { mutableStateOf(false) }
-    var importExpanded by rememberSaveable { mutableStateOf(false) }
     var gitUrl by rememberSaveable { mutableStateOf("") }
     var repositorySearch by rememberSaveable { mutableStateOf("") }
     var repositoryOwnerFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -4920,9 +4991,17 @@ private fun ProjectsScreen(
     var selectedSkillTemplate by rememberSaveable { mutableStateOf("") }
     var selectedFolderUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var selectedFolderName by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTemplate by rememberSaveable { mutableStateOf(com.codeair.mhe.workspace.ProjectTemplate.NONE) }
     val projects = state.projects
     var detailProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var showRecents by rememberSaveable { mutableStateOf(false) }
+    // Projects sub-screens (same hub pattern as Agents/Settings): the entry
+    // list shows projects only; New, Import, Git URL, GitHub and Update are
+    // full screens with a back bar, not dialogs over the list.
+    var projectSubScreen by rememberSaveable { mutableStateOf(ProjectSubScreen.LIST) }
+    BackHandler(enabled = projectSubScreen != ProjectSubScreen.LIST) {
+        projectSubScreenParent(projectSubScreen)?.let { projectSubScreen = it }
+    }
     val detailProject = detailProjectId?.let { id -> projects.firstOrNull { it.id == id } }
     val context = LocalContext.current
     val selectFolderForNewProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -4945,7 +5024,7 @@ private fun ProjectsScreen(
         if (uri != null) onImportFolder(uri)
     }
     LaunchedEffect(state.appUpdate?.versionCode) {
-        if (state.appUpdate != null) showUpdateDialog = true
+        if (state.appUpdate != null) projectSubScreen = ProjectSubScreen.UPDATE
     }
     if (detailProject != null) {
         ProjectDetailScreen(
@@ -4971,6 +5050,523 @@ private fun ProjectsScreen(
             onOpenProject = { project -> onOpen(project) },
             onOpenDrawer = onOpenDrawer,
         )
+    } else if (projectSubScreen != ProjectSubScreen.LIST) {
+        when (projectSubScreen) {
+            ProjectSubScreen.NEW -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProjectSubScreenBar(title = "New project", onBack = { projectSubScreen = ProjectSubScreen.LIST; startFrom = "blank"; defaultBranch = "main"; autoCheckpoints = true; selectedSkillTemplate = ""; selectedFolderUri = null; selectedFolderName = null; selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE })
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Project name") },
+                        placeholder = { Text(selectedFolderName ?: "My project") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Start from", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    StartFromOption(
+                        selected = startFrom == "blank",
+                        title = "Blank project",
+                        subtitle = "Empty folder, agent sets it up",
+                        onClick = { startFrom = "blank" },
+                    )
+                    StartFromOption(
+                        selected = startFrom == "github",
+                        title = "Import from GitHub",
+                        subtitle = "Clone any repo you own",
+                        onClick = { startFrom = "github" },
+                    )
+                    StartFromOption(
+                        selected = startFrom == "skill",
+                        title = "Use a skill template",
+                        subtitle = "Start with tools preloaded",
+                        onClick = { startFrom = "skill" },
+                    )
+                    if (startFrom == "skill") {
+                        if (state.skills.isEmpty()) {
+                            Text(
+                                "No skills installed yet — install one from the Skills tab first.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            state.skills.filter { it.enabled }.forEach { skill ->
+                                val isSel = selectedSkillTemplate == skill.name
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = if (isSel) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedSkillTemplate = skill.name },
+                                ) {
+                                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(skill.name, fontSize = 12.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        if (skill.description.isNotBlank()) {
+                                            Text(skill.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = defaultBranch,
+                        onValueChange = { defaultBranch = it },
+                        label = { Text("Default branch") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Auto checkpoints", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            Text("Recommended for agent edits", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        }
+                        Switch(checked = autoCheckpoints, onCheckedChange = { autoCheckpoints = it })
+                    }
+                    if (startFrom == "blank") {
+                    Text("Starter Template:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        com.codeair.mhe.workspace.ProjectTemplate.values().forEach { tmpl ->
+                            val isSel = tmpl == selectedTemplate
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (isSel) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier.clickable { selectedTemplate = tmpl },
+                            ) {
+                                Text(
+                                    tmpl.displayName,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    } // Starter Template chips apply to a blank project only.
+                    if (selectedFolderUri != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Binding device folder:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(selectedFolderName ?: "Selected folder", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        selectedFolderUri = null
+                                        selectedFolderName = null
+                                    },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(Icons.Default.Close, "Remove folder", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { selectFolderForNewProjectLauncher.launch(null) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Select folder from device (Optional)", fontSize = 12.sp)
+                        }
+                    }
+                    if (name.isNotBlank() || selectedFolderName != null) {
+                        Text(
+                            "Terminal folder: /workspace/${projectSlug(name.ifBlank { selectedFolderName.orEmpty() })}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        "The agent gets repo, terminal and GitHub access for this project only.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            val tmpl = selectedTemplate
+                            val branch = defaultBranch.ifBlank { "main" }
+                            if (startFrom == "github") {
+                                // No project is created here: the branch + toggle are
+                                // remembered for the clone the GitHub picker starts.
+                                onStartGitHubImport(branch, autoCheckpoints)
+                                projectSubScreen = ProjectSubScreen.IMPORT_GITHUB
+                            } else {
+                                onCreate(
+                                    name,
+                                    selectedFolderUri,
+                                    branch,
+                                    autoCheckpoints,
+                                    if (startFrom == "skill") selectedSkillTemplate else "",
+                                )
+                                if (startFrom == "blank" && tmpl != com.codeair.mhe.workspace.ProjectTemplate.NONE) {
+                                    onScaffoldTemplate(tmpl)
+                                }
+                                projectSubScreen = ProjectSubScreen.LIST
+                            }
+                            name = ""
+                            startFrom = "blank"
+                            defaultBranch = "main"
+                            autoCheckpoints = true
+                            selectedSkillTemplate = ""
+                            selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
+                            selectedFolderUri = null
+                            selectedFolderName = null
+                        },
+                        enabled = when (startFrom) {
+                            "github" -> true
+                            "skill" -> (name.isNotBlank() || selectedFolderUri != null) && selectedSkillTemplate.isNotBlank()
+                            else -> name.isNotBlank() || selectedFolderUri != null
+                        },
+                        colors = pocketCtaColors(),
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                    ) { Text(if (startFrom == "github") "Continue to GitHub" else "Create project", maxLines = 1, softWrap = false) }
+                }
+            }
+            ProjectSubScreen.IMPORT -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProjectSubScreenBar(title = "Import project", onBack = { projectSubScreen = ProjectSubScreen.LIST })
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ImportSourceButton(
+                            icon = Icons.Default.Folder,
+                            title = if (state.projectImporting) "Importing…" else "Folder",
+                            enabled = !state.projectImporting && !state.gitCloneRunning,
+                            modifier = Modifier.weight(1f),
+                            onClick = { importFolderLauncher.launch(null); projectSubScreen = ProjectSubScreen.LIST },
+                            loading = state.projectImporting,
+                        )
+                        ImportSourceButton(
+                            icon = Icons.Default.Download,
+                            title = if (state.projectImporting) "Importing…" else "ZIP",
+                            enabled = !state.projectImporting && !state.gitCloneRunning,
+                            modifier = Modifier.weight(1f),
+                            onClick = { importZipLauncher.launch("*/*"); projectSubScreen = ProjectSubScreen.LIST },
+                            loading = state.projectImporting,
+                        )
+                        ImportSourceButton(
+                            icon = Icons.Default.Code,
+                            title = if (state.gitCloneRunning) "Cloning…" else "Git URL",
+                            enabled = !state.projectImporting && !state.gitCloneRunning,
+                            modifier = Modifier.weight(1f),
+                            onClick = { projectSubScreen = ProjectSubScreen.IMPORT_GIT },
+                            loading = state.gitCloneRunning,
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = !state.gitCloneRunning) {
+                            projectSubScreen = ProjectSubScreen.IMPORT_GITHUB
+                            if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED && state.githubRepositories.isEmpty()) onRefreshGitHub()
+                        },
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Code, null, tint = PocketOrange, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    state.githubLogin?.let { "GitHub · @$it" } ?: "Connect GitHub",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    if (state.githubLogin != null) "Browse public and private repositories" else "Sign in to access your repositories",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    (state.projectImportMessage ?: state.gitCloneMessage)?.let { message ->
+                        Text(message, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+            ProjectSubScreen.IMPORT_GIT -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProjectSubScreenBar(title = "Clone Git repository", onBack = { projectSubScreen = ProjectSubScreen.IMPORT })
+                    Text("Paste a public HTTPS repository URL. Its complete Git history and current branch will be kept.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp)
+                    OutlinedTextField(
+                        value = gitUrl,
+                        onValueChange = { gitUrl = it },
+                        label = { Text("HTTPS Git URL") },
+                        placeholder = { Text("https://github.com/owner/repository.git") },
+                        singleLine = true,
+                    )
+                    state.gitCloneMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                if (state.gitCloneRunning) onCancelGitClone()
+                                projectSubScreen = ProjectSubScreen.IMPORT
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (state.gitCloneRunning) "Cancel clone" else "Cancel") }
+                        Button(
+                            enabled = gitUrl.isNotBlank() && !state.gitCloneRunning,
+                            onClick = { onCloneGit(gitUrl); projectSubScreen = ProjectSubScreen.IMPORT; gitUrl = "" },
+                            colors = pocketCtaColors(),
+                            modifier = Modifier.weight(1f).height(52.dp),
+                        ) { Text(if (state.gitCloneRunning) "Cloning…" else "Clone project") }
+                    }
+                }
+            }
+            ProjectSubScreen.IMPORT_GITHUB -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProjectSubScreenBar(title = "GitHub", onBack = { projectSubScreen = ProjectSubScreen.IMPORT })
+                    val clipboard = LocalClipboardManager.current
+                    val myLogin = state.githubLogin.orEmpty()
+                    val repositoryOwners = state.githubRepositories
+                        .map { it.ownerLogin }
+                        .filter { it.isNotBlank() && !it.equals(myLogin, ignoreCase = true) }
+                        .distinct()
+                        .sorted()
+                    val filteredRepositories = state.githubRepositories.filter { repository ->
+                        val matchesSearch = repositorySearch.isBlank() || repository.fullName.contains(repositorySearch, ignoreCase = true)
+                        val matchesOwner = when (repositoryOwnerFilter) {
+                            null -> true
+                            "personal" -> repository.ownerLogin.isBlank() || repository.ownerLogin.equals(myLogin, ignoreCase = true)
+                            else -> repository.ownerLogin.equals(repositoryOwnerFilter, ignoreCase = true)
+                        }
+                        matchesSearch && matchesOwner
+                    }
+                    when (state.githubAuthStatus) {
+                        GitHubAuthStatus.DISCONNECTED, GitHubAuthStatus.ERROR -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                state.githubMessage ?: "Sign in with GitHub's official CLI to browse public and private repositories.",
+                                color = if (state.githubAuthStatus == GitHubAuthStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                            )
+                            Button(onClick = onStartGitHubLogin, modifier = Modifier.fillMaxWidth()) { Text("Sign in with GitHub") }
+                        }
+                        GitHubAuthStatus.STARTING -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                            Spacer(Modifier.height(12.dp))
+                            Text(state.githubMessage ?: "Starting GitHub sign-in…")
+                        }
+                        GitHubAuthStatus.AWAITING_USER -> Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Enter this one-time code in the GitHub page opened in your browser.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable { state.githubUserCode?.let { clipboard.setText(AnnotatedString(it)) } },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    state.githubUserCode.orEmpty(),
+                                    modifier = Modifier.padding(16.dp),
+                                    textAlign = TextAlign.Center,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 22.sp,
+                                    letterSpacing = 2.sp,
+                                )
+                            }
+                            Text("Tap the code to copy it. Conzyx will connect automatically after approval.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton(
+                                onClick = onGenerateNewGitHubCode,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Generate new code")
+                            }
+                        }
+                        GitHubAuthStatus.CONNECTED -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(state.githubMessage ?: "Select a repository", modifier = Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                IconButton(onClick = onRefreshGitHub, enabled = !state.githubRepositoriesLoading) {
+                                    Icon(Icons.Default.Refresh, "Refresh repositories")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilterChip(
+                                    selected = repositoryOwnerFilter == null,
+                                    onClick = { repositoryOwnerFilter = null },
+                                    label = { Text("All", fontSize = 12.sp) },
+                                )
+                                FilterChip(
+                                    selected = repositoryOwnerFilter == "personal",
+                                    onClick = { repositoryOwnerFilter = "personal" },
+                                    label = { Text("Personal", fontSize = 12.sp) },
+                                )
+                                repositoryOwners.forEach { owner ->
+                                    FilterChip(
+                                        selected = repositoryOwnerFilter == owner,
+                                        onClick = { repositoryOwnerFilter = owner },
+                                        label = { Text(owner, fontSize = 12.sp, maxLines = 1) },
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = repositorySearch,
+                                onValueChange = { repositorySearch = it },
+                                placeholder = { Text("Search repositories") },
+                                leadingIcon = { Icon(Icons.Default.Search, null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (state.githubRepositoriesLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(filteredRepositories, key = { it.fullName }) { repository ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().clickable(enabled = !state.gitCloneRunning) {
+                                            projectSubScreen = ProjectSubScreen.IMPORT
+                                            onCloneGitHub(repository)
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    ) {
+                                        Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(if (repository.private) Icons.Default.Key else Icons.Default.Code, null, modifier = Modifier.size(17.dp), tint = PocketOrange)
+                                            Spacer(Modifier.width(9.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(repository.fullName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${if (repository.private) "Private" else "Public"} · ${repository.defaultBranch}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (state.gitCloneRunning) {
+                            TextButton(onClick = { onCancelGitClone(); projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Cancel clone") }
+                        } else {
+                            if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) {
+                                TextButton(onClick = { projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Close") }
+                                TextButton(onClick = { onDisconnectGitHub(); projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Disconnect") }
+                            } else if (state.githubAuthStatus != GitHubAuthStatus.STARTING) {
+                                TextButton(onClick = { projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Cancel") }
+                            }
+                        }
+                    }
+                }
+            }
+            ProjectSubScreen.UPDATE -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProjectSubScreenBar(title = "App update", onBack = { projectSubScreen = ProjectSubScreen.LIST })
+                    val update = state.appUpdate
+                        val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+                        val downloading = state.appUpdateStatus == AppUpdateStatus.DOWNLOADING
+                        val installing = state.appUpdateStatus == AppUpdateStatus.INSTALLING
+                        val total = state.appUpdateTotalBytes
+                        val downloaded = state.appUpdateDownloadedBytes
+                        val progress = if (total > 0) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f
+                    Text("What is new", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    // The What's-new list is the REAL release notes from the
+                    // manifest / GitHub release body, split into lines.
+                    // Blank notes fall back to one honest line, never to
+                    // invented changelog entries.
+                    val whatsNew = update.notes.lineSequence()
+                        .map { it.trim().trimStart('-', '•', '*').trim() }
+                        .filter { it.isNotBlank() }
+                        .toList()
+                    if (whatsNew.isEmpty()) {
+                        Text("Get the latest improvements and fixes for Conzyx.", fontSize = 13.sp)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            whatsNew.forEach { line ->
+                                Text("• $line", fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    if (update.sizeBytes > 0) Text("Download size: ${formatMegabytes(update.sizeBytes)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Text(
+                        "The update also arrives as a system notification if you close the app.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!canInstall) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                                Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Allow ‘Install unknown apps’ for Conzyx. Without this permission, Android will not install the update.", fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    if (downloading) {
+                        if (total > 0) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            if (total > 0) "Downloading ${formatMegabytes(downloaded)} / ${formatMegabytes(total)} · ${(progress * 100).toInt()}%" else "Downloading ${formatMegabytes(downloaded)}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (installing) Text("Download verified. Opening Android installer…", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                    state.appUpdateError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (downloading) {
+                            TextButton(onClick = onCancelUpdateDownload) {
+                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        TextButton(onClick = { projectSubScreen = ProjectSubScreen.LIST }) { Text("Later") }
+                        Spacer(Modifier.weight(1f))
+                        Button(
+                            enabled = !downloading && !installing,
+                            colors = pocketCtaColors(),
+                            onClick = {
+                                if (!canInstall && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    permissionLauncher.launch(
+                                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
+                                    )
+                                } else {
+                                    onInstallUpdate()
+                                }
+                            },
+                            modifier = Modifier.height(52.dp),
+                        ) {
+                            Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; else -> "Update now" })
+                        }
+                    }
+                }
+            }
+            ProjectSubScreen.LIST -> {}
+        }
     } else {
     Scaffold(
         topBar = {
@@ -5020,7 +5616,7 @@ private fun ProjectsScreen(
                         )
                     }
                     OutlinedButton(
-                        onClick = { showCreate = true },
+                        onClick = { projectSubScreen = ProjectSubScreen.NEW },
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -5041,108 +5637,33 @@ private fun ProjectsScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                val isImportExpanded = importExpanded || state.projectImporting || state.gitCloneRunning
+                val importSubtitle = when {
+                    state.projectImporting -> "Importing…"
+                    state.gitCloneRunning -> "Cloning…"
+                    else -> "ZIP file, Git repository, or GitHub"
+                }
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().clickable { projectSubScreen = ProjectSubScreen.IMPORT },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 ) {
-                    Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { importExpanded = !importExpanded }
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Import: ZIP, Git repo, or GitHub", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    if (isImportExpanded) "Import files or clone complete Git history" else "ZIP file, Git repository, or GitHub",
-                                    fontSize = 10.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Icon(
-                                imageVector = if (isImportExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = if (isImportExpanded) "Collapse" else "Expand",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Import project", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            Text(importSubtitle, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        AnimatedVisibility(visible = isImportExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    ImportSourceButton(
-                                        icon = Icons.Default.Folder,
-                                        title = if (state.projectImporting) "Importing…" else "Folder",
-                                        enabled = !state.projectImporting && !state.gitCloneRunning,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { importFolderLauncher.launch(null) },
-                                        loading = state.projectImporting,
-                                    )
-                                    ImportSourceButton(
-                                        icon = Icons.Default.Download,
-                                        title = if (state.projectImporting) "Importing…" else "ZIP",
-                                        enabled = !state.projectImporting && !state.gitCloneRunning,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { importZipLauncher.launch("*/*") },
-                                        loading = state.projectImporting,
-                                    )
-                                    ImportSourceButton(
-                                        icon = Icons.Default.Code,
-                                        title = if (state.gitCloneRunning) "Cloning…" else "Git URL",
-                                        enabled = !state.projectImporting && !state.gitCloneRunning,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { showGitDialog = true },
-                                        loading = state.gitCloneRunning,
-                                    )
-                                }
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !state.gitCloneRunning) {
-                                        showGitHubDialog = true
-                                        if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED && state.githubRepositories.isEmpty()) onRefreshGitHub()
-                                    },
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                ) {
-                                    Row(Modifier.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Code, null, tint = PocketOrange, modifier = Modifier.size(19.dp))
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                state.githubLogin?.let { "GitHub · @$it" } ?: "Connect GitHub",
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                if (state.githubLogin != null) "Browse public and private repositories" else "Sign in to access your repositories",
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                                (state.projectImportMessage ?: state.gitCloneMessage)?.let { message ->
-                                    Text(message, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
             }
             state.appUpdate?.let { update ->
                 item {
                     Surface(
-                        modifier = Modifier.fillMaxWidth().clickable { showUpdateDialog = true },
+                        modifier = Modifier.fillMaxWidth().clickable { projectSubScreen = ProjectSubScreen.UPDATE },
                         shape = RoundedCornerShape(18.dp),
                         color = PocketOrange.copy(alpha = 0.11f),
                         border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.45f)),
@@ -5156,7 +5677,7 @@ private fun ProjectsScreen(
                                 Text("Conzyx ${update.versionName}", fontWeight = FontWeight.Bold)
                                 Text("A new update is ready", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text("Update", color = PocketGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Update", color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
@@ -5171,11 +5692,6 @@ private fun ProjectsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { showRecents = true }) {
                             Text("Recents", color = PocketOrange, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                        }
-                        if (projects.size > 3) {
-                            TextButton(onClick = onOpenAllProjects) {
-                                Text("View All", color = PocketOrange, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                            }
                         }
                     }
                 }
@@ -5228,7 +5744,7 @@ private fun ProjectsScreen(
                     }
                 }
             } else {
-                items(projects.take(3), key = { it.id }) { project ->
+                items(projects, key = { it.id }) { project ->
                     ProjectCard(
                         project = project,
                         taskRunning = state.isRunning && state.activeProject?.id == project.id,
@@ -5239,23 +5755,10 @@ private fun ProjectsScreen(
                         onNewChat = { onNewChat(project) },
                     )
                 }
-                if (projects.size > 3) {
-                    item {
-                        OutlinedButton(
-                            onClick = onOpenAllProjects,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Text("View All ${projects.size} Projects", color = PocketOrange, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
             }
             item {
                 Button(
-                    onClick = { showCreate = true },
+                    onClick = { projectSubScreen = ProjectSubScreen.NEW },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -5273,496 +5776,24 @@ private fun ProjectsScreen(
         }
     }
     } // else: project list
-    var selectedTemplate by rememberSaveable { mutableStateOf(com.codeair.mhe.workspace.ProjectTemplate.NONE) }
-    if (showCreate) AlertDialog(
-        onDismissRequest = {
-            showCreate = false
-            startFrom = "blank"
-            defaultBranch = "main"
-            autoCheckpoints = true
-            selectedSkillTemplate = ""
-            selectedFolderUri = null
-            selectedFolderName = null
-            selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
-        },
-        title = { Text("New project") },
-        text = {
-            // Medium: dialog content scrolls above the keyboard.
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Project name") },
-                    placeholder = { Text(selectedFolderName ?: "My project") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text("Start from", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                StartFromOption(
-                    selected = startFrom == "blank",
-                    title = "Blank project",
-                    subtitle = "Empty folder, agent sets it up",
-                    onClick = { startFrom = "blank" },
-                )
-                StartFromOption(
-                    selected = startFrom == "github",
-                    title = "Import from GitHub",
-                    subtitle = "Clone any repo you own",
-                    onClick = { startFrom = "github" },
-                )
-                StartFromOption(
-                    selected = startFrom == "skill",
-                    title = "Use a skill template",
-                    subtitle = "Start with tools preloaded",
-                    onClick = { startFrom = "skill" },
-                )
-                if (startFrom == "skill") {
-                    if (state.skills.isEmpty()) {
-                        Text(
-                            "No skills installed yet — install one from the Skills tab first.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        state.skills.filter { it.enabled }.forEach { skill ->
-                            val isSel = selectedSkillTemplate == skill.name
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                border = if (isSel) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-                                modifier = Modifier.fillMaxWidth().clickable { selectedSkillTemplate = skill.name },
-                            ) {
-                                Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                    Text(skill.name, fontSize = 12.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                    if (skill.description.isNotBlank()) {
-                                        Text(skill.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = defaultBranch,
-                    onValueChange = { defaultBranch = it },
-                    label = { Text("Default branch") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Auto checkpoints", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                        Text("Recommended for agent edits", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                    }
-                    Switch(checked = autoCheckpoints, onCheckedChange = { autoCheckpoints = it })
-                }
-                if (startFrom == "blank") {
-                Text("Starter Template:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    com.codeair.mhe.workspace.ProjectTemplate.values().forEach { tmpl ->
-                        val isSel = tmpl == selectedTemplate
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            border = if (isSel) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-                            modifier = Modifier.clickable { selectedTemplate = tmpl },
-                        ) {
-                            Text(
-                                tmpl.displayName,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                } // Starter Template chips apply to a blank project only.
-                if (selectedFolderUri != null) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("Binding device folder:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(selectedFolderName ?: "Selected folder", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                            }
-                            IconButton(
-                                onClick = {
-                                    selectedFolderUri = null
-                                    selectedFolderName = null
-                                },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(Icons.Default.Close, "Remove folder", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = { selectFolderForNewProjectLauncher.launch(null) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Select folder from device (Optional)", fontSize = 12.sp)
-                    }
-                }
-                if (name.isNotBlank() || selectedFolderName != null) {
-                    Text(
-                        "Terminal folder: /workspace/${projectSlug(name.ifBlank { selectedFolderName.orEmpty() })}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    "The agent gets repo, terminal and GitHub access for this project only.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val tmpl = selectedTemplate
-                    val branch = defaultBranch.ifBlank { "main" }
-                    if (startFrom == "github") {
-                        // No project is created here: the branch + toggle are
-                        // remembered for the clone the GitHub picker starts.
-                        onStartGitHubImport(branch, autoCheckpoints)
-                        showGitHubDialog = true
-                    } else {
-                        onCreate(
-                            name,
-                            selectedFolderUri,
-                            branch,
-                            autoCheckpoints,
-                            if (startFrom == "skill") selectedSkillTemplate else "",
-                        )
-                        if (startFrom == "blank" && tmpl != com.codeair.mhe.workspace.ProjectTemplate.NONE) {
-                            onScaffoldTemplate(tmpl)
-                        }
-                    }
-                    showCreate = false
-                    name = ""
-                    startFrom = "blank"
-                    defaultBranch = "main"
-                    autoCheckpoints = true
-                    selectedSkillTemplate = ""
-                    selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
-                    selectedFolderUri = null
-                    selectedFolderName = null
-                },
-                enabled = when (startFrom) {
-                    "github" -> true
-                    "skill" -> (name.isNotBlank() || selectedFolderUri != null) && selectedSkillTemplate.isNotBlank()
-                    else -> name.isNotBlank() || selectedFolderUri != null
-                },
-            ) { Text(if (startFrom == "github") "Continue to GitHub" else "Create project", maxLines = 1, softWrap = false) }
-        },
-        dismissButton = {
-            TextButton(onClick = {
-                showCreate = false
-                startFrom = "blank"
-                defaultBranch = "main"
-                autoCheckpoints = true
-                selectedSkillTemplate = ""
-                selectedFolderUri = null
-                selectedFolderName = null
-                selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
-            }) { Text("Cancel") }
-        },
-    )
-    if (showGitDialog) AlertDialog(
-        // Dismiss is always allowed: the clone runs detached in the
-        // ViewModel scope, so dismissing only hides this dialog and never
-        // stops or orphans the clone. "Cancel clone" below is the real stop.
-        onDismissRequest = { showGitDialog = false },
-        icon = { Icon(Icons.Default.Code, null, tint = PocketOrange) },
-        title = { Text("Clone Git repository") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Paste a public HTTPS repository URL. Its complete Git history and current branch will be kept.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp)
-                OutlinedTextField(
-                    value = gitUrl,
-                    onValueChange = { gitUrl = it },
-                    label = { Text("HTTPS Git URL") },
-                    placeholder = { Text("https://github.com/owner/repository.git") },
-                    singleLine = true,
-                )
-                state.gitCloneMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp) }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = gitUrl.isNotBlank() && !state.gitCloneRunning,
-                onClick = { onCloneGit(gitUrl); showGitDialog = false; gitUrl = "" },
-            ) { Text(if (state.gitCloneRunning) "Cloning…" else "Clone project") }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = {
-                    if (state.gitCloneRunning) onCancelGitClone()
-                    showGitDialog = false
-                },
-            ) { Text(if (state.gitCloneRunning) "Cancel clone" else "Cancel") }
-        },
-    )
-    if (showGitHubDialog) {
-        val clipboard = LocalClipboardManager.current
-        val myLogin = state.githubLogin.orEmpty()
-        val repositoryOwners = state.githubRepositories
-            .map { it.ownerLogin }
-            .filter { it.isNotBlank() && !it.equals(myLogin, ignoreCase = true) }
-            .distinct()
-            .sorted()
-        val filteredRepositories = state.githubRepositories.filter { repository ->
-            val matchesSearch = repositorySearch.isBlank() || repository.fullName.contains(repositorySearch, ignoreCase = true)
-            val matchesOwner = when (repositoryOwnerFilter) {
-                null -> true
-                "personal" -> repository.ownerLogin.isBlank() || repository.ownerLogin.equals(myLogin, ignoreCase = true)
-                else -> repository.ownerLogin.equals(repositoryOwnerFilter, ignoreCase = true)
-            }
-            matchesSearch && matchesOwner
+}
+
+/** Back bar for a Projects sub-screen: back arrow + short title. */
+@Composable
+private fun ProjectSubScreenBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
         }
-        AlertDialog(
-            // Dismiss is always allowed (see the clone dialog above): the
-            // clone runs detached, dismissing only hides this dialog.
-            onDismissRequest = { showGitHubDialog = false },
-            icon = { Icon(Icons.Default.Code, null, tint = PocketOrange) },
-            title = { Text(state.githubLogin?.let { "GitHub · @$it" } ?: "Connect GitHub") },
-            text = {
-                when (state.githubAuthStatus) {
-                    GitHubAuthStatus.DISCONNECTED, GitHubAuthStatus.ERROR -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            state.githubMessage ?: "Sign in with GitHub's official CLI to browse public and private repositories.",
-                            color = if (state.githubAuthStatus == GitHubAuthStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
-                        )
-                        Button(onClick = onStartGitHubLogin, modifier = Modifier.fillMaxWidth()) { Text("Sign in with GitHub") }
-                    }
-                    GitHubAuthStatus.STARTING -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                        Spacer(Modifier.height(12.dp))
-                        Text(state.githubMessage ?: "Starting GitHub sign-in…")
-                    }
-                    GitHubAuthStatus.AWAITING_USER -> Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Enter this one-time code in the GitHub page opened in your browser.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clickable { state.githubUserCode?.let { clipboard.setText(AnnotatedString(it)) } },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        ) {
-                            Text(
-                                state.githubUserCode.orEmpty(),
-                                modifier = Modifier.padding(16.dp),
-                                textAlign = TextAlign.Center,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp,
-                                letterSpacing = 2.sp,
-                            )
-                        }
-                        Text("Tap the code to copy it. Conzyx will connect automatically after approval.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(
-                            onClick = onGenerateNewGitHubCode,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Generate new code")
-                        }
-                    }
-                    GitHubAuthStatus.CONNECTED -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(state.githubMessage ?: "Select a repository", modifier = Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            IconButton(onClick = onRefreshGitHub, enabled = !state.githubRepositoriesLoading) {
-                                Icon(Icons.Default.Refresh, "Refresh repositories")
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = repositoryOwnerFilter == null,
-                                onClick = { repositoryOwnerFilter = null },
-                                label = { Text("All", fontSize = 12.sp) },
-                            )
-                            FilterChip(
-                                selected = repositoryOwnerFilter == "personal",
-                                onClick = { repositoryOwnerFilter = "personal" },
-                                label = { Text("Personal", fontSize = 12.sp) },
-                            )
-                            repositoryOwners.forEach { owner ->
-                                FilterChip(
-                                    selected = repositoryOwnerFilter == owner,
-                                    onClick = { repositoryOwnerFilter = owner },
-                                    label = { Text(owner, fontSize = 12.sp, maxLines = 1) },
-                                )
-                            }
-                        }
-                        OutlinedTextField(
-                            value = repositorySearch,
-                            onValueChange = { repositorySearch = it },
-                            placeholder = { Text("Search repositories") },
-                            leadingIcon = { Icon(Icons.Default.Search, null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (state.githubRepositoriesLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(filteredRepositories, key = { it.fullName }) { repository ->
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !state.gitCloneRunning) {
-                                        showGitHubDialog = false
-                                        onCloneGitHub(repository)
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                ) {
-                                    Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(if (repository.private) Icons.Default.Key else Icons.Default.Code, null, modifier = Modifier.size(17.dp), tint = PocketOrange)
-                                        Spacer(Modifier.width(9.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(repository.fullName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${if (repository.private) "Private" else "Public"} · ${repository.defaultBranch}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (state.gitCloneRunning) {
-                    TextButton(onClick = { onCancelGitClone(); showGitHubDialog = false }) { Text("Cancel clone") }
-                } else if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) {
-                    TextButton(onClick = { showGitHubDialog = false }) { Text("Close") }
-                }
-            },
-            dismissButton = {
-                // While a clone runs, the only action is "Cancel clone" above:
-                // Disconnect/Cancel here would leave the clone's fate unclear.
-                if (!state.gitCloneRunning) {
-                    if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) {
-                        TextButton(onClick = { onDisconnectGitHub(); showGitHubDialog = false }) { Text("Disconnect") }
-                    } else if (state.githubAuthStatus != GitHubAuthStatus.STARTING) {
-                        TextButton(onClick = { showGitHubDialog = false }) { Text("Cancel") }
-                    }
-                }
-            },
-        )
-    }
-    val update = state.appUpdate
-    if (showUpdateDialog && update != null) {
-        val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
-        val downloading = state.appUpdateStatus == AppUpdateStatus.DOWNLOADING
-        val installing = state.appUpdateStatus == AppUpdateStatus.INSTALLING
-        val total = state.appUpdateTotalBytes
-        val downloaded = state.appUpdateDownloadedBytes
-        val progress = if (total > 0) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f
-        AlertDialog(
-            // Dismiss is always allowed: the download/install runs detached
-            // (the Android installer takes over at the end), so dismissing
-            // only hides this dialog. Reopen it from the update banner.
-            onDismissRequest = { showUpdateDialog = false },
-            icon = { Icon(Icons.Default.Download, null, tint = PocketOrange, modifier = Modifier.size(34.dp)) },
-            title = { Text("Update available — Conzyx ${update.versionName} is ready", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("What is new", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    // The What's-new list is the REAL release notes from the
-                    // manifest / GitHub release body, split into lines.
-                    // Blank notes fall back to one honest line, never to
-                    // invented changelog entries.
-                    val whatsNew = update.notes.lineSequence()
-                        .map { it.trim().trimStart('-', '•', '*').trim() }
-                        .filter { it.isNotBlank() }
-                        .toList()
-                    if (whatsNew.isEmpty()) {
-                        Text("Get the latest improvements and fixes for Conzyx.", fontSize = 13.sp)
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            whatsNew.forEach { line ->
-                                Text("• $line", fontSize = 13.sp)
-                            }
-                        }
-                    }
-                    if (update.sizeBytes > 0) Text("Download size: ${formatMegabytes(update.sizeBytes)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    Text(
-                        "The update also arrives as a system notification if you close the app.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (!canInstall) {
-                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)) {
-                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-                                Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Allow ‘Install unknown apps’ for Conzyx. Without this permission, Android will not install the update.", fontSize = 13.sp)
-                            }
-                        }
-                    }
-                    if (downloading) {
-                        if (total > 0) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text(
-                            if (total > 0) "Downloading ${formatMegabytes(downloaded)} / ${formatMegabytes(total)} · ${(progress * 100).toInt()}%" else "Downloading ${formatMegabytes(downloaded)}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (installing) Text("Download verified. Opening Android installer…", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
-                    state.appUpdateError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !downloading && !installing,
-                    colors = pocketCtaColors(),
-                    onClick = {
-                        if (!canInstall && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            permissionLauncher.launch(
-                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
-                            )
-                        } else {
-                            onInstallUpdate()
-                        }
-                    },
-                ) {
-                    Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; else -> "Update now" })
-                }
-            },
-            dismissButton = {
-                Row {
-                    if (downloading) {
-                        TextButton(onClick = onCancelUpdateDownload) {
-                            Text("Cancel", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    TextButton(onClick = { showUpdateDialog = false }) { Text("Later") }
-                }
-            },
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -5903,7 +5934,7 @@ private fun ProjectCard(
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Project options") }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                AnimatedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text("+ New chat in ${project.name}", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.Chat, null) },
@@ -8197,6 +8228,56 @@ private fun FilesTab(
     }
 }
 
+/** Chat sub-screens: the message list stays one job (chat); the plan,
+ * the live run and a pending approval each get their own screen, reached
+ * from a short row in the chat. Mirrors AgentSubScreen. */
+internal enum class ChatSubScreen { CHAT, PLAN, RUN, APPROVALS }
+
+/** Parent sub-screen for back navigation (null = chat). */
+internal fun chatSubScreenParent(sub: ChatSubScreen): ChatSubScreen? = when (sub) {
+    ChatSubScreen.CHAT -> null
+    else -> ChatSubScreen.CHAT
+}
+
+/** Back bar for a chat sub-screen: back arrow + short title. */
+@Composable
+private fun ChatSubScreenBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** One-line row that opens a chat sub-screen: title + subtitle + chevron. */
+@Composable
+private fun ChatNavRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(AstryxRadiusContainer),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() },
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 /** Phase 5: the real status screen "show status" opens — current task and session state. */
 @Composable
 private fun VoiceStatusDialog(
@@ -8483,6 +8564,71 @@ private fun ChatTab(
             }
         }
     }
+    var chatSubScreen by rememberSaveable { mutableStateOf(ChatSubScreen.CHAT) }
+    BackHandler(enabled = chatSubScreen != ChatSubScreen.CHAT) {
+        chatSubScreenParent(chatSubScreen)?.let { chatSubScreen = it }
+    }
+    val activeRoadmapMessage = messages.lastOrNull { !it.fromUser && it.roadmap != null }
+    val pendingApproval = approval?.takeIf { lastTaskOutcome == null }
+    if (chatSubScreen != ChatSubScreen.CHAT) {
+        when (chatSubScreen) {
+            ChatSubScreen.PLAN -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChatSubScreenBar(title = "Plan", onBack = { chatSubScreen = ChatSubScreen.CHAT })
+                    activeRoadmapMessage?.roadmap?.let { roadmap ->
+                        RoadmapCard(
+                            roadmap = roadmap,
+                            onAddComment = { stepId ->
+                                val stepTitle = roadmap.steps.firstOrNull { it.id == stepId }?.title ?: ""
+                                activeCommentTarget = Triple(roadmap.id, stepId, stepTitle)
+                            },
+                            onApproveAndBuild = { onApproveAndBuildRoadmap(roadmap, null) },
+                            actionsEnabled = RoadmapParser.roadmapActionsEnabled(messages, messages.indexOf(activeRoadmapMessage), lastTaskOutcome?.finishedAtMillis),
+                        )
+                    }
+                }
+            }
+            ChatSubScreen.RUN -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChatSubScreenBar(title = "Run", onBack = { chatSubScreen = ChatSubScreen.CHAT })
+                    LiveClaudeProcess(
+                        processItems = liveProcess,
+                        isRunning = isRunning,
+                        startedAtMillis = taskStartedAtMillis,
+                        finishedAtMillis = taskFinishedAtMillis,
+                        thinkingActive = thinkingActive,
+                        workflowRuns = workflowRuns,
+                    )
+                    if (isRunning) {
+                        OutlinedButton(
+                            onClick = onStop,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("Stop run", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+            ChatSubScreen.APPROVALS -> {
+                Column(
+                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChatSubScreenBar(title = "Approval", onBack = { chatSubScreen = ChatSubScreen.CHAT })
+                    pendingApproval?.let { request ->
+                        ApprovalCard(request, onApproval, onApprovalWithLevel)
+                    }
+                }
+            }
+            ChatSubScreen.CHAT -> {}
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         AnimatedVisibility(
             visible = showWorkspaceControls && scratchpadItems.isNotEmpty(),
@@ -8740,18 +8886,17 @@ private fun ChatTab(
                                 messageIndex,
                                 lastTaskOutcome?.finishedAtMillis,
                             ),
+                            roadmapCompact = true,
+                            onOpenPlan = { chatSubScreen = ChatSubScreen.PLAN },
                         )
                     }
                 }
                 if (liveProcess.isNotEmpty() || thinkingActive) {
                     item(key = "live-claude-process") {
-                        LiveClaudeProcess(
-                            processItems = liveProcess,
-                            isRunning = isRunning,
-                            startedAtMillis = taskStartedAtMillis,
-                            finishedAtMillis = taskFinishedAtMillis,
-                            thinkingActive = thinkingActive,
-                            workflowRuns = workflowRuns,
+                        ChatNavRow(
+                            title = if (thinkingActive) "Thinking…" else "Working…",
+                            subtitle = "Tap to watch the run",
+                            onClick = { chatSubScreen = ChatSubScreen.RUN },
                         )
                     }
                 }
@@ -8759,7 +8904,13 @@ private fun ChatTab(
                 // approval left over from that run must never render its
                 // Approve/Deny actions on a completed task.
                 approval?.takeIf { lastTaskOutcome == null }?.let { request ->
-                    item { ApprovalCard(request, onApproval, onApprovalWithLevel) }
+                    item {
+                        ChatNavRow(
+                            title = "Approval needed",
+                            subtitle = "Review and approve or deny",
+                            onClick = { chatSubScreen = ChatSubScreen.APPROVALS },
+                        )
+                    }
                 }
             }
             // Scroll-to-latest: visible only while the user has scrolled up
@@ -9043,7 +9194,7 @@ private fun ChatTab(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (canSend) PocketGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                        color = if (canSend) PocketOrange.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -9154,7 +9305,7 @@ private fun ChatTab(
                                     .size(36.dp)
                                     .background(
                                         // Artifact: the send button is the green accent.
-                                        color = if (canSend) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                                        color = if (canSend) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
                                         shape = CircleShape,
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -9162,7 +9313,7 @@ private fun ChatTab(
                                 Icon(
                                     imageVector = Icons.Default.ArrowUpward,
                                     contentDescription = if (isRunning) "Queue prompt" else "Send",
-                                    tint = if (canSend) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    tint = if (canSend) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.size(19.dp),
                                 )
                             }
@@ -9428,8 +9579,8 @@ private fun ModeExplanationCard(
 @Composable
 private fun ModeSegOption(label: String, active: Boolean, onClick: () -> Unit) {
     if (active) {
-        Surface(shape = RoundedCornerShape(16.dp), color = PocketGreen, onClick = onClick) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF061400), maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp))
+        Surface(shape = RoundedCornerShape(16.dp), color = PocketOrange, onClick = onClick) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF241107), maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp))
         }
     } else {
         TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
@@ -9933,6 +10084,8 @@ private fun MessageBubble(
     onApproveAndBuildRoadmap: () -> Unit = {},
     onOpenFileLink: (String, Int?) -> Unit = { _, _ -> },
     roadmapActionsEnabled: Boolean = true,
+    roadmapCompact: Boolean = false,
+    onOpenPlan: () -> Unit = {},
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
@@ -9971,8 +10124,8 @@ private fun MessageBubble(
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
         Surface(
-            // Artifact: the user chat bubble is the green accent.
-            color = if (message.fromUser) PocketGreen else MaterialTheme.colorScheme.surface,
+            // Artifact: the user chat bubble is the orange accent.
+            color = if (message.fromUser) PocketOrange else MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth(if (message.fromUser) .82f else .92f),
         ) {
@@ -10001,7 +10154,7 @@ private fun MessageBubble(
                     MarkdownText(
                         markdown = if (roadmapOnly) roadmapIntro else displayText,
                         modifier = Modifier.padding(start = 14.dp, end = 44.dp),
-                        color = if (message.fromUser) Color(0xFF061400) else MaterialTheme.colorScheme.onSurface,
+                        color = if (message.fromUser) Color(0xFF241107) else MaterialTheme.colorScheme.onSurface,
                         onOpenUri = fileLinkHandler,
                     )
                 } else SelectionContainer {
@@ -10009,7 +10162,7 @@ private fun MessageBubble(
                         MarkdownText(
                             markdown = message.text,
                             modifier = Modifier.padding(start = 14.dp, end = 44.dp),
-                            color = Color(0xFF061400),
+                            color = Color(0xFF241107),
                             onOpenUri = fileLinkHandler,
                         )
                     } else if (isStreaming) {
@@ -10053,8 +10206,8 @@ private fun MessageBubble(
                         Icon(
                             imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                             contentDescription = if (message.fromUser) "Copy prompt" else "Copy response",
-                            tint = if (copied) MaterialTheme.colorScheme.primary
-                            else if (message.fromUser) Color(0xFF061400).copy(alpha = 0.7f)
+                            tint = if (message.fromUser) Color(0xFF241107).copy(alpha = 0.7f)
+                            else if (copied) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.size(15.dp),
                         )
@@ -10062,13 +10215,32 @@ private fun MessageBubble(
                 }
                 }
                 if (!message.fromUser && message.roadmap != null) {
-                    RoadmapCard(
-                        roadmap = message.roadmap,
-                        onAddComment = onAddRoadmapComment,
-                        onApproveAndBuild = onApproveAndBuildRoadmap,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        actionsEnabled = roadmapActionsEnabled,
-                    )
+                    if (roadmapCompact) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clickable { onOpenPlan() },
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.RocketLaunch, null, tint = PocketOrange, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(message.roadmap.title.ifBlank { "Plan" }, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${message.roadmap.steps.size} steps · ${if (message.roadmap.isApproved) "Approved" else "Review plan"}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    } else {
+                        RoadmapCard(
+                            roadmap = message.roadmap,
+                            onAddComment = onAddRoadmapComment,
+                            onApproveAndBuild = onApproveAndBuildRoadmap,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            actionsEnabled = roadmapActionsEnabled,
+                        )
+                    }
                 }
                 if (message.attachments.isNotEmpty()) {
                     Column(
@@ -10415,67 +10587,6 @@ private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AllProjectsScreen(
-    projects: List<Project>,
-    isRunning: Boolean,
-    activeProjectId: String?,
-    projectTerminalRunning: Boolean,
-    onOpen: (Project) -> Unit,
-    onRename: (String, String) -> Unit,
-    onDelete: (String) -> Unit,
-    onNewChat: (Project) -> Unit = {},
-    onNewProject: () -> Unit = {},
-    onBack: () -> Unit,
-    onOpenDrawer: () -> Unit = {},
-) {
-    Scaffold(
-        topBar = {
-            ConzyxHeader(
-                onMenuClick = onOpenDrawer,
-                menuItems = listOf(
-                    HeaderMenuItem("Back") { onBack() },
-                    HeaderMenuItem("New project") { onNewProject() },
-                ),
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(projects, key = { it.id }) { project ->
-                ProjectCard(
-                    project = project,
-                    taskRunning = isRunning && activeProjectId == project.id,
-                    terminalRunning = projectTerminalRunning && activeProjectId == project.id,
-                    onOpen = { onOpen(project) },
-                    onRename = { onRename(project.id, it) },
-                    onDelete = { onDelete(project.id) },
-                    onNewChat = { onNewChat(project) },
-                )
-            }
-            item {
-                Button(
-                    onClick = onNewProject,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    colors = pocketCtaColors(),
-                ) {
-                    Text(
-                        "+ New project",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-        }
-    }
-}
+
+
 

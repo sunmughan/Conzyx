@@ -36,9 +36,6 @@ class PocketDevNavigator {
         openOverlay = OverlayScreen.DIAGNOSTICS
     }
 
-    fun openAllProjects() {
-        openOverlay = OverlayScreen.ALL_PROJECTS
-    }
 
     fun closeOverlay() {
         openOverlay = null
@@ -46,11 +43,9 @@ class PocketDevNavigator {
 
     // Backward-compatible flag views for existing call sites during migration.
     val showDiagnosticsScreen: Boolean get() = openOverlay == OverlayScreen.DIAGNOSTICS
-    val showAllProjectsScreen: Boolean get() = openOverlay == OverlayScreen.ALL_PROJECTS
 }
 
 /** The full-screen overlay destinations reachable from PocketDev. */
 enum class OverlayScreen {
     DIAGNOSTICS,
-    ALL_PROJECTS,
 }

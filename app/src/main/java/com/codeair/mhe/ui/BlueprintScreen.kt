@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,16 +38,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.model.ProviderKind
 import com.codeair.mhe.model.ProviderProfile
-import com.codeair.mhe.ui.theme.PocketGreen
+import com.codeair.mhe.ui.theme.PocketOrange
 
 /**
- * Blueprint: provider setup and generated output, exactly as the design
- * shows. Setup picks one of three providers (Conzyx Agent built in,
+ * Blueprint: two screens, exactly as the design shows. Blueprint Setup
+ * picks a provider and a goal and generates a plan; Blueprint Plan shows
+ * the inputs, the generated plan, and runs it. Setup picks one of three
+ * providers (Conzyx Agent built in,
  * GitHub MCP tools only when actually installed, No provider blocked),
  * takes the real goal text plus the real project, and generates a plan
- * from them. The output shows the real inputs, the numbered plan, and
- * buttons to run the plan or edit the inputs. A saved generation is
- * shown on reopen; an empty setup state is just the setup phone.
+ * from them. The output shows the real inputs, the numbered plan, a
+ * button to run the plan, and a Back button to the setup screen. A saved
+ * generation is shown on reopen; an empty setup state is just the setup phone.
  */
 @Composable
 fun BlueprintScreen(
@@ -72,7 +75,6 @@ fun BlueprintScreen(
     var goal by rememberSaveable { mutableStateOf(generation?.input?.goal.orEmpty()) }
     var showOutput by rememberSaveable { mutableStateOf(generation != null) }
     var validationHint by rememberSaveable { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
     LaunchedEffect(generation) { if (generation != null) showOutput = true }
 
     // A saved GitHub-MCP choice outlives a removed server: fall back to
@@ -94,102 +96,16 @@ fun BlueprintScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (!showOutput || generation == null) {
-            // ── Phone 1: Blueprint setup ──
-            Text(
-                text = "Blueprint setup",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "A blueprint needs a provider before it can generate anything. Pick one to continue.",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    ProviderRow(
-                        title = "Conzyx Agent",
-                        subtitle = "Built in, ready to use",
-                        detail = null,
-                        selected = effectiveProvider == BlueprintProviderChoice.CONZYX_AGENT,
-                        enabled = true,
-                        onClick = { provider = BlueprintProviderChoice.CONZYX_AGENT },
-                    )
-                    ProviderRow(
-                        title = "GitHub MCP tools",
-                        subtitle = "Adds repo context to the output",
-                        detail = null,
-                        selected = effectiveProvider == BlueprintProviderChoice.WITH_GITHUB_MCP,
-                        enabled = true,
-                        onClick = {
-                            if (githubMcpAvailable) {
-                                provider = BlueprintProviderChoice.WITH_GITHUB_MCP
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    "Not installed — install GitHub MCP in Skills to add repo context",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                    )
-                    ProviderRow(
-                        title = "No provider",
-                        subtitle = "Blueprint cannot run in this state",
-                        detail = null,
-                        selected = effectiveProvider == BlueprintProviderChoice.NONE,
-                        enabled = true,
-                        blockedBadge = true,
-                        onClick = { provider = BlueprintProviderChoice.NONE },
-                    )
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Project",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = projectName.ifBlank { "No project open" },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = goal,
-                onValueChange = { goal = it },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
-                maxLines = 5,
-                label = { Text("Goal") },
-                placeholder = { Text("What should the blueprint build?") },
-                shape = RoundedCornerShape(12.dp),
-                colors = searchFieldColors(),
-            )
-            Button(
-                onClick = {
+            BlueprintSetupScreen(
+                projectName = projectName,
+                provider = effectiveProvider,
+                githubMcpAvailable = githubMcpAvailable,
+                goal = goal,
+                validationHint = validationHint,
+                canContinue = canContinue,
+                onProviderSelected = { provider = it },
+                onGoalChange = { goal = it },
+                onContinue = {
                     when {
                         goal.isBlank() -> validationHint = "Enter a goal for the blueprint first."
                         projectName.isBlank() -> validationHint = "Open a project to generate a blueprint."
@@ -199,139 +115,277 @@ fun BlueprintScreen(
                         }
                     }
                 },
-                enabled = canContinue,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PocketGreen,
-                    contentColor = Color.Black,
-                ),
-            ) {
-                Text("Continue", maxLines = 1, softWrap = false)
-            }
-            validationHint?.let {
-                Text(
-                    text = it,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            BlueprintPlanScreen(
+                generation = generation,
+                canRunPlan = canRunPlan,
+                onRunPlan = onRunPlan,
+                onBack = { showOutput = false },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+/**
+ * Entry screen: Blueprint Setup. Picks a provider and a goal, then
+ * generates a plan. Generation state stays in the caller.
+ */
+@Composable
+private fun BlueprintSetupScreen(
+    projectName: String,
+    provider: BlueprintProviderChoice,
+    githubMcpAvailable: Boolean,
+    goal: String,
+    validationHint: String?,
+    canContinue: Boolean,
+    onProviderSelected: (BlueprintProviderChoice) -> Unit,
+    onGoalChange: (String) -> Unit,
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "Blueprint setup",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "A blueprint needs a provider before it can generate anything. Pick one to continue.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ProviderRow(
+                    title = "Conzyx Agent",
+                    subtitle = "Built in, ready to use",
+                    detail = null,
+                    selected = provider == BlueprintProviderChoice.CONZYX_AGENT,
+                    enabled = true,
+                    onClick = { onProviderSelected(BlueprintProviderChoice.CONZYX_AGENT) },
+                )
+                ProviderRow(
+                    title = "GitHub MCP tools",
+                    subtitle = "Adds repo context to the output",
+                    detail = null,
+                    selected = provider == BlueprintProviderChoice.WITH_GITHUB_MCP,
+                    enabled = true,
+                    onClick = {
+                        if (githubMcpAvailable) {
+                            onProviderSelected(BlueprintProviderChoice.WITH_GITHUB_MCP)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Not installed — install GitHub MCP in Skills to add repo context",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
+                ProviderRow(
+                    title = "No provider",
+                    subtitle = "Blueprint cannot run in this state",
+                    detail = null,
+                    selected = provider == BlueprintProviderChoice.NONE,
+                    enabled = true,
+                    blockedBadge = true,
+                    onClick = { onProviderSelected(BlueprintProviderChoice.NONE) },
                 )
             }
-        } else {
-            // ── Phone 2: Blueprint output ──
-            val output = generation
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Blueprint output",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
+                    text = "Project",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                ) {
-                    Text(
-                        text = "Done",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-            Text(
-                text = "Your inputs",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InputRow("Goal", output.input.goal)
-                    InputRow(
-                        "Project",
-                        if (output.input.branch.isNotBlank()) {
-                            "${output.input.projectName}, ${output.input.branch} branch"
-                        } else {
-                            output.input.projectName
-                        },
-                    )
-                    InputRow("Provider", output.input.providerLabel)
-                }
-            }
-            Text(
-                text = "Generated plan",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    output.steps.forEachIndexed { index, step ->
-                        Text(text = "${index + 1}. $step", fontSize = 13.sp)
-                    }
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Button(
-                    onClick = { onRunPlan?.invoke() },
-                    enabled = onRunPlan != null && canRunPlan,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PocketGreen,
-                        contentColor = Color.Black,
-                    ),
-                ) {
-                    Text("Run this plan", maxLines = 1, softWrap = false)
-                }
-                Button(
-                    onClick = { showOutput = false },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                ) {
-                    Text("Edit inputs", maxLines = 1, softWrap = false)
-                }
-            }
-            if (!canRunPlan) {
                 Text(
-                    text = "Open a project to run this plan.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = projectName.ifBlank { "No project open" },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = goal,
+            onValueChange = onGoalChange,
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            maxLines = 5,
+            label = { Text("Goal") },
+            placeholder = { Text("What should the blueprint build?") },
+            shape = RoundedCornerShape(12.dp),
+            colors = searchFieldColors(),
+        )
+        Button(
+            onClick = onContinue,
+            enabled = canContinue,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = PocketOrange,
+                contentColor = Color.Black,
+            ),
+        ) {
+            Text("Continue", maxLines = 1, softWrap = false)
+        }
+        validationHint?.let {
+            Text(
+                text = it,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Output screen: Blueprint Plan. Shows the inputs and the generated
+ * plan; Back returns to Blueprint Setup.
+ */
+@Composable
+private fun BlueprintPlanScreen(
+    generation: BlueprintGeneration,
+    canRunPlan: Boolean,
+    onRunPlan: (() -> Unit)? = null,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val output = generation
+        TextButton(onClick = onBack, modifier = Modifier.align(Alignment.Start)) {
+            Text("‹ Back to setup", maxLines = 1, softWrap = false)
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Blueprint output",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Text(
+                    text = "Done",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        Text(
+            text = "Your inputs",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                InputRow("Goal", output.input.goal)
+                InputRow(
+                    "Project",
+                    if (output.input.branch.isNotBlank()) {
+                        "${output.input.projectName}, ${output.input.branch} branch"
+                    } else {
+                        output.input.projectName
+                    },
+                )
+                InputRow("Provider", output.input.providerLabel)
+            }
+        }
+        Text(
+            text = "Generated plan",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                output.steps.forEachIndexed { index, step ->
+                    Text(text = "${index + 1}. $step", fontSize = 13.sp)
+                }
+            }
+        }
+        Button(
+            onClick = { onRunPlan?.invoke() },
+            enabled = onRunPlan != null && canRunPlan,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = PocketOrange,
+                contentColor = Color.Black,
+            ),
+        ) {
+            Text("Run this plan", maxLines = 1, softWrap = false)
+        }
+        if (!canRunPlan) {
+            Text(
+                text = "Open a project to run this plan.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -420,3 +474,4 @@ private fun InputRow(label: String, value: String) {
         Text(text = value, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
