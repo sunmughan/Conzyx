@@ -1,6 +1,7 @@
 package com.codeair.mhe.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,10 +9,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,6 +25,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -165,6 +172,27 @@ private fun PrivacyShortLine(title: String, body: String) {
     }
 }
 
+@Composable
+private fun PrivacyChevronRow(title: String, subtitle: String?, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            subtitle?.let {
+                Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrivacyPolicyScreen(
@@ -173,6 +201,12 @@ fun PrivacyPolicyScreen(
     showTerms: Boolean = false,
 ) {
     BackHandler(onBack = onBack)
+    // "Terms of use" row (SE-22) opens the terms inside this screen; the
+    // back button still leaves the screen entirely.
+    var showTermsScreen by rememberSaveable { mutableStateOf(false) }
+    // Back from the in-screen terms returns to the privacy lines first.
+    BackHandler(enabled = showTermsScreen) { showTermsScreen = false }
+    val termsShown = showTerms || showTermsScreen
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -180,7 +214,7 @@ fun PrivacyPolicyScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (showTerms) "Terms of use" else "Privacy Policy",
+                        text = if (termsShown) "Terms of use" else "Privacy Policy",
                         fontWeight = FontWeight.SemiBold,
                     )
                 },
@@ -210,13 +244,13 @@ fun PrivacyPolicyScreen(
         ) {
             // The design's short lines (10.35), above the full text.
             Text(
-                text = if (showTerms) "The short version of the Conzyx terms."
+                text = if (termsShown) "The short version of the Conzyx terms."
                 else "How Conzyx handles your data, in short lines.",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(8.dp))
-            if (showTerms) {
+            if (termsShown) {
                 PrivacyShortLine(
                     title = "Your code",
                     body = "Your projects, files and checkpoints belong to you.",
@@ -244,7 +278,23 @@ fun PrivacyPolicyScreen(
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
-            if (!showTerms) {
+            if (!termsShown) {
+                // Full policy + Terms rows (SE-22), after the three short
+                // lines: the full policy opens the published page, Terms
+                // opens the terms inside this screen.
+                PrivacyChevronRow(
+                    title = "Full policy",
+                    subtitle = "Opens the complete policy page",
+                    onClick = { uriHandler.openUri(CONZYX_PRIVACY_POLICY_URL) },
+                )
+                PrivacyChevronRow(
+                    title = "Terms of use",
+                    subtitle = null,
+                    onClick = { showTermsScreen = true },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            if (!termsShown) {
                 // Real links, above the static text: the published policy
                 // opens in the browser. Account deletion is in-app (see the
                 // policy's Retention section); there is no deletion URL.
@@ -263,7 +313,7 @@ fun PrivacyPolicyScreen(
                 Spacer(modifier = Modifier.height(4.dp))
             }
             MarkdownText(
-                markdown = if (showTerms) TERMS_OF_USE_MARKDOWN.trimIndent() else PRIVACY_POLICY_MARKDOWN.trimIndent(),
+                markdown = if (termsShown) TERMS_OF_USE_MARKDOWN.trimIndent() else PRIVACY_POLICY_MARKDOWN.trimIndent(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(32.dp))

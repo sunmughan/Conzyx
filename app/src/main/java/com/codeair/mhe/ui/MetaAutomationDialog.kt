@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,17 +106,22 @@ fun MetaAutomationDialog(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Meta bridge", style = MaterialTheme.typography.titleLarge)
-                        if (state.phase == MetaAutomationPhase.RUNNING) {
+                        // Live badge (ME-2): grey, shown whenever the
+                        // bridge is live — the RUNNING phase or workers
+                        // actually running — never green.
+                        if (state.phase == MetaAutomationPhase.RUNNING ||
+                            state.status?.socialRunning == true || state.status?.jobRunning == true
+                        ) {
                             Spacer(Modifier.width(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = PocketGreen,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                             ) {
                                 Text(
                                     "Live",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.Black,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     maxLines = 1,
                                     softWrap = false,
@@ -151,12 +157,7 @@ fun MetaAutomationDialog(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = { viewModel.install() },
-                            enabled = !state.busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Install", maxLines = 1, softWrap = false) }
+                        BridgeControlsRow(state = state, viewModel = viewModel)
                     }
 
                     MetaAutomationPhase.INSTALLING -> {
@@ -292,13 +293,14 @@ fun MetaAutomationDialog(
                             onCheckNow = { viewModel.checkAuthNow() },
                         )
                         Spacer(Modifier.height(8.dp))
-                        GoLiveOrderChecklist(state.goLiveSteps)
-                        Spacer(Modifier.height(8.dp))
+                        // Go-live lead sits above the checklist (ME-11).
                         Text(
                             "Go live runs in this exact order. A failed step stops the list.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(Modifier.height(8.dp))
+                        GoLiveOrderChecklist(state.goLiveSteps)
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = { viewModel.runGoLive() },
@@ -309,16 +311,12 @@ fun MetaAutomationDialog(
                         Spacer(Modifier.height(8.dp))
                         PollStatusBlock(state)
                         Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = { viewModel.start() },
-                            enabled = !state.busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Start", maxLines = 1, softWrap = false) }
+                        BridgeControlsRow(state = state, viewModel = viewModel)
+                        Spacer(Modifier.height(8.dp))
+                        LoginRefreshRow(onRefresh = { viewModel.refresh() })
                         Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = { viewModel.reconfigure() }) { Text("Change setup", maxLines = 1, softWrap = false) }
-                            TextButton(onClick = { viewModel.refresh() }) { Text("Refresh", maxLines = 1, softWrap = false) }
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -380,33 +378,20 @@ fun MetaAutomationDialog(
                             onCheckNow = { viewModel.checkAuthNow() },
                         )
                         Spacer(Modifier.height(8.dp))
-                        GoLiveOrderChecklist(state.goLiveSteps)
-                        Spacer(Modifier.height(8.dp))
+                        // Go-live lead sits above the checklist (ME-11).
                         Text(
                             "Go live runs in this exact order. A failed step stops the list.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
+                        GoLiveOrderChecklist(state.goLiveSteps)
+                        Spacer(Modifier.height(8.dp))
                         PollStatusBlock(state)
                         Spacer(Modifier.height(16.dp))
-                        OutlinedButton(
-                            onClick = { viewModel.stop() },
-                            enabled = !state.busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Stop", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false) }
+                        BridgeControlsRow(state = state, viewModel = viewModel)
                         Spacer(Modifier.height(8.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(
-                                "Refresh if a check fails, then poll again",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(onClick = { viewModel.refresh() }) { Text("Refresh", maxLines = 1, softWrap = false) }
-                        }
+                        LoginRefreshRow(onRefresh = { viewModel.refresh() })
                     }
 
                     MetaAutomationPhase.STOPPING -> {
@@ -432,6 +417,74 @@ fun MetaAutomationDialog(
             }
         }
         }
+    }
+}
+
+/**
+ * Bridge controls (ME-3/4/5): one labelled row with Install / Start /
+ * Stop together. The buttons that do not apply to the current phase are
+ * disabled instead of hidden. Install is dark, Start is the green primary
+ * CTA, Stop is filled red.
+ */
+@Composable
+private fun BridgeControlsRow(
+    state: MetaAutomationUiState,
+    viewModel: MetaAutomationViewModel,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Bridge controls", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = { viewModel.install() },
+                enabled = state.phase == MetaAutomationPhase.NOT_INSTALLED && !state.busy,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
+                modifier = Modifier.weight(1f),
+            ) { Text("Install", maxLines = 1, softWrap = false) }
+            Button(
+                onClick = { viewModel.start() },
+                enabled = state.phase == MetaAutomationPhase.READY && !state.busy,
+                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                modifier = Modifier.weight(1f),
+            ) { Text("Start", maxLines = 1, softWrap = false) }
+            Button(
+                onClick = { viewModel.stop() },
+                enabled = state.phase == MetaAutomationPhase.RUNNING && !state.busy,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
+                modifier = Modifier.weight(1f),
+            ) { Text("Stop", maxLines = 1, softWrap = false) }
+        }
+    }
+}
+
+/**
+ * Login refresh (ME-8): the same labelled row in READY and RUNNING, with
+ * a dark Refresh button.
+ */
+@Composable
+private fun LoginRefreshRow(onRefresh: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("Login refresh", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "Refresh if a check fails, then poll again",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Button(
+            onClick = onRefresh,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) { Text("Refresh", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
     }
 }
 
@@ -469,6 +522,9 @@ private fun AuthChecksSection(
                     Text(
                         if (check == null) {
                             "Not checked yet"
+                        } else if (System.currentTimeMillis() - check.checkedAtMillis < 60_000L) {
+                            // Checked within the last minute (ME-9).
+                            "Checked just now, session " + if (check.passed) "valid" else "invalid"
                         } else {
                             "Checked " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(check.checkedAtMillis)) +
                                 ", session " + if (check.passed) "valid" else "invalid"
@@ -481,11 +537,8 @@ private fun AuthChecksSection(
                 }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = when {
-                        check == null -> MaterialTheme.colorScheme.surfaceVariant
-                        check.passed -> PocketGreen
-                        else -> MaterialTheme.colorScheme.errorContainer
-                    },
+                    // Pass badge (ME-10): grey like the design, never green.
+                    color = if (check != null && !check.passed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Text(
                         when {
@@ -497,7 +550,7 @@ private fun AuthChecksSection(
                         fontWeight = FontWeight.Bold,
                         color = when {
                             check == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                            check.passed -> Color.Black
+                            check.passed -> MaterialTheme.colorScheme.onSurface
                             else -> MaterialTheme.colorScheme.error
                         },
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -526,21 +579,14 @@ private fun GoLiveOrderChecklist(steps: List<MetaGoLiveStep>) {
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = when (step.state) {
-                        MetaGoLiveStepState.DONE -> PocketGreen
-                        MetaGoLiveStepState.FAILED -> MaterialTheme.colorScheme.errorContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    },
+                    // Numbered badges (ME-13): grey for pending and done
+                    // alike — never green circles. Only a failed step
+                    // keeps its error colour.
+                    color = if (step.state == MetaGoLiveStepState.FAILED) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.size(24.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         when (step.state) {
-                            MetaGoLiveStepState.DONE -> Icon(
-                                Icons.Default.Check,
-                                contentDescription = "Done",
-                                modifier = Modifier.size(14.dp),
-                                tint = Color.Black,
-                            )
                             MetaGoLiveStepState.FAILED -> Icon(
                                 Icons.Default.Close,
                                 contentDescription = "Failed",
@@ -551,7 +597,7 @@ private fun GoLiveOrderChecklist(steps: List<MetaGoLiveStep>) {
                                 Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
                             )
-                            MetaGoLiveStepState.PENDING -> Text(
+                            else -> Text(
                                 "${index + 1}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -576,6 +622,15 @@ private fun GoLiveOrderChecklist(steps: List<MetaGoLiveStep>) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // Trailing check for done steps (ME-13).
+                if (step.state == MetaGoLiveStepState.DONE) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Done",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -585,20 +640,33 @@ private fun GoLiveOrderChecklist(steps: List<MetaGoLiveStep>) {
  * The polling status line, from the view model's real values: the 30s
  * interval, the seconds since the last successful poll, and the poll
  * error count. Recomposes on every poll, so the seconds-ago figure is
- * never older than one poll interval.
+ * never older than one poll interval. Labelled row with a green dot
+ * (ME-6), as in the design.
  */
 @Composable
 private fun PollStatusBlock(state: MetaAutomationUiState) {
-    Text(
-        metaPollStatusLine(
-            intervalSeconds = META_POLL_INTERVAL_SECONDS,
-            lastPollMillis = state.lastPollMillis,
-            pollErrorCount = state.pollErrorCount,
-            nowMillis = System.currentTimeMillis(),
-        ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(8.dp).background(PocketGreen, shape = CircleShape),
+        )
+        Column(Modifier.weight(1f)) {
+            Text("Polling status", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                metaPollStatusLine(
+                    intervalSeconds = META_POLL_INTERVAL_SECONDS,
+                    lastPollMillis = state.lastPollMillis,
+                    pollErrorCount = state.pollErrorCount,
+                    nowMillis = System.currentTimeMillis(),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }

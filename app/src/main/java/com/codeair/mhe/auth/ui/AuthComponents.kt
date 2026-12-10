@@ -476,8 +476,11 @@ fun DeleteAccountDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Aligned with the Account section's warning card (SE-8):
+                // what is deleted is projects, checkpoints, skills and
+                // tricks — not the Firebase identity wording.
                 Text(
-                    "This action is permanent and irreversible. Your account identity will be permanently deleted from Firebase.",
+                    "Deletes your projects, checkpoints, skills and tricks. This cannot be undone.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (isEmailProvider) {
@@ -506,7 +509,7 @@ fun DeleteAccountDialog(
                 if (isLoading) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                 } else {
-                    Text("Permanently Delete", color = Color.White)
+                    Text("Delete account", color = Color.White)
                 }
             }
         },

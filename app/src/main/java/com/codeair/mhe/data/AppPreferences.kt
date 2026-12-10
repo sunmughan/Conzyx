@@ -248,11 +248,11 @@ class AppPreferences(private val context: Context) {
         set(value) { preferences.edit().putBoolean("notification_workflow_result_enabled", value).commit() }
 
     var notificationTrickStreakReminderEnabled: Boolean
-        get() = preferences.getBoolean("notification_trick_streak_reminder_enabled", true)
+        get() = preferences.getBoolean("notification_trick_streak_reminder_enabled", false)
         set(value) { preferences.edit().putBoolean("notification_trick_streak_reminder_enabled", value).commit() }
 
     var notificationTeamUpdatesEnabled: Boolean
-        get() = preferences.getBoolean("notification_team_updates_enabled", true)
+        get() = preferences.getBoolean("notification_team_updates_enabled", false)
         set(value) { preferences.edit().putBoolean("notification_team_updates_enabled", value).commit() }
 
     /** Epoch day of the last trick-streak evening reminder, so the watchdog

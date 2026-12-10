@@ -40,6 +40,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import com.codeair.mhe.runtime.BackgroundProtectionHelper
@@ -58,7 +60,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -238,6 +239,10 @@ fun SettingsScreen(
     var stackPendingRemoval by remember { mutableStateOf<DevStack?>(null) }
     var showAuditLogSheet by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
+    // About screen (SE-23) and Smart notifications screen (SE-14) are
+    // shown in place of the settings list; no navigation change needed.
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    var showSmartNotifications by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { onRefreshInstalledAgents() }
 
     stackPendingRemoval?.let { stack ->
@@ -300,6 +305,9 @@ fun SettingsScreen(
 
     Scaffold(
         topBar = {
+            // The About / Smart notifications screens bring their own
+            // top bar; hide the Settings one while either is showing.
+            if (!showAbout && !showSmartNotifications) {
             TopAppBar(
                 modifier = Modifier.padding(top = 8.dp),
                 title = {
@@ -346,8 +354,29 @@ fun SettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
+            }
         },
     ) { padding ->
+        if (showAbout) {
+            AboutScreen(
+                onBack = { showAbout = false },
+                onOpenLicenses = { showLicenses = true },
+            )
+        } else if (showSmartNotifications) {
+            // No run data is passed in from Settings: the screen shows its
+            // honest empty state until a run has happened.
+            SmartNotificationsScreen(
+                runTitle = null,
+                runDetail = null,
+                runTimeLabel = null,
+                runUpdates = emptyList(),
+                needsYouTitle = null,
+                needsYouDetail = null,
+                needsYouTimeLabel = null,
+                onOpenRun = {},
+                onBack = { showSmartNotifications = false },
+            )
+        } else {
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).imePadding(),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
@@ -368,7 +397,7 @@ fun SettingsScreen(
                         else -> null
                     }
                 }
-                val headerName = headerUser?.displayName?.takeIf { it.isNotBlank() } ?: "sunmughan"
+                val headerName = headerUser?.displayName?.takeIf { it.isNotBlank() } ?: "sunmughan swamy"
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -418,8 +447,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            // "Your tricks" row (10.5): the design's label, not "My Tricks".
             item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -469,39 +496,8 @@ fun SettingsScreen(
                     }
                 }
             }
-
             item {
-                val currentAuth = authViewModel?.authState?.collectAsStateWithLifecycle()?.value ?: AuthState.Unauthenticated
-                val user = when (currentAuth) {
-                    is AuthState.Authenticated -> currentAuth.user
-                    is AuthState.EmailVerificationRequired -> currentAuth.user
-                    else -> null
-                }
-                SettingsAccordion(
-                    title = "Account",
-                    subtitle = user?.displayName?.ifBlank { null } ?: user?.email ?: if (user != null) "Signed in" else "Guest mode · Local only",
-                    icon = Icons.Default.Person,
-                    expanded = expanded == SettingsSection.ACCOUNT,
-                    onClick = { toggle(SettingsSection.ACCOUNT) },
-                ) {
-                    if (authViewModel != null) {
-                        AccountSectionContent(
-                            viewModel = authViewModel,
-                            authState = currentAuth,
-                            onNavigateToAuth = onNavigateToAuth,
-                            githubAuthStatus = state.githubAuthStatus,
-                            githubLogin = state.githubLogin,
-                            onConnectGitHub = onConnectGitHub,
-                            onOpenGitHub = onOpenGitHub,
-                        )
-                    } else {
-                        Text(
-                            "Authentication service not initialized.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                SettingsGroupLabel("App")
             }
 
             item {
@@ -527,6 +523,7 @@ fun SettingsScreen(
                         subtitle = "New chats open in ${state.executionMode.title} mode",
                         value = state.executionMode.title,
                         onClick = { picker = GeneralPicker.MODE },
+                        valueAsBadge = true,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -628,6 +625,135 @@ fun SettingsScreen(
                     }
                 }
             }
+            item {
+                SettingsAccordion(
+                    title = "Notifications",
+                    subtitle = if (quietHoursEnabled) "Quiet hours on · 10pm-7am" else "Quiet hours off",
+                    icon = Icons.Default.Notifications,
+                    expanded = expanded == SettingsSection.NOTIFICATIONS,
+                    onClick = { toggle(SettingsSection.NOTIFICATIONS) },
+                ) {
+                    // Per-event toggles (10.23-10.27). Each one is persisted
+                    // in AppPreferences and really gates its sender; the two
+                    // events with no sender yet (Workflow result, Team
+                    // updates) are stored and labelled honestly below.
+                    var runFinishedOn by remember { mutableStateOf(appPrefs.notificationRunFinishedEnabled) }
+                    var runNeedsInputOn by remember { mutableStateOf(appPrefs.notificationRunNeedsInputEnabled) }
+                    var workflowResultOn by remember { mutableStateOf(appPrefs.notificationWorkflowResultEnabled) }
+                    var streakReminderOn by remember { mutableStateOf(appPrefs.notificationTrickStreakReminderEnabled) }
+                    var teamUpdatesOn by remember { mutableStateOf(appPrefs.notificationTeamUpdatesEnabled) }
+                    NotificationToggleRow(
+                        title = "Run finished",
+                        subtitle = "When an agent run ends",
+                        checked = runFinishedOn,
+                        onCheckedChange = { appPrefs.notificationRunFinishedEnabled = it; runFinishedOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Run needs input",
+                        subtitle = "Agent is waiting on you",
+                        checked = runNeedsInputOn,
+                        onCheckedChange = { appPrefs.notificationRunNeedsInputEnabled = it; runNeedsInputOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Workflow result",
+                        subtitle = "Pass or fail from GitHub",
+                        checked = workflowResultOn,
+                        onCheckedChange = { appPrefs.notificationWorkflowResultEnabled = it; workflowResultOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Trick streak reminder",
+                        subtitle = "Evening nudge if no trick yet",
+                        checked = streakReminderOn,
+                        onCheckedChange = { appPrefs.notificationTrickStreakReminderEnabled = it; streakReminderOn = it },
+                    )
+                    NotificationToggleRow(
+                        title = "Team updates",
+                        subtitle = "Each agent step change",
+                        checked = teamUpdatesOn,
+                        onCheckedChange = { appPrefs.notificationTeamUpdatesEnabled = it; teamUpdatesOn = it },
+                    )
+                    Text(
+                        "Workflow result and Team updates have no notification sender in the app yet, so those two toggles are saved for when one exists. The other three control real notifications.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Smart notifications group small updates into one summary instead of buzzing for every step.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { showSmartNotifications = true }.padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Smart notifications", fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Grouped run summaries instead of every step", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Quiet hours", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                            Text("Task results arrive silently 10pm-7am. Failures and approval requests still alert.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = quietHoursEnabled,
+                            onCheckedChange = {
+                                appPrefs.notificationQuietHoursEnabled = it
+                                quietHoursEnabled = it
+                            },
+                        )
+                    }
+                }
+            }
+            item {
+                val currentAuth = authViewModel?.authState?.collectAsStateWithLifecycle()?.value ?: AuthState.Unauthenticated
+                val user = when (currentAuth) {
+                    is AuthState.Authenticated -> currentAuth.user
+                    is AuthState.EmailVerificationRequired -> currentAuth.user
+                    else -> null
+                }
+                SettingsAccordion(
+                    title = "Account",
+                    subtitle = user?.displayName?.ifBlank { null } ?: user?.email ?: if (user != null) "Signed in" else "Guest mode · Local only",
+                    icon = Icons.Default.Person,
+                    expanded = expanded == SettingsSection.ACCOUNT,
+                    onClick = { toggle(SettingsSection.ACCOUNT) },
+                ) {
+                    if (authViewModel != null) {
+                        AccountSectionContent(
+                            viewModel = authViewModel,
+                            authState = currentAuth,
+                            onNavigateToAuth = onNavigateToAuth,
+                            githubAuthStatus = state.githubAuthStatus,
+                            githubLogin = state.githubLogin,
+                            onConnectGitHub = onConnectGitHub,
+                            onOpenGitHub = onOpenGitHub,
+                        )
+                    } else {
+                        Text(
+                            "Authentication service not initialized.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            item {
+                SettingsGroupLabel("Your tricks")
+            }
 
             item {
                 val tricksStore = remember { TricksStore(context) }
@@ -648,7 +774,28 @@ fun SettingsScreen(
                     expanded = expanded == SettingsSection.USAGE,
                     onClick = { toggle(SettingsSection.USAGE) },
                 ) {
-                    RuntimeInfoRow("Tricks built", tricks.size.toString())
+                    // Tricks built (SE-10): the count is a badge, not plain text.
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Tricks built", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Text(
+                                "${tricks.size} tricks",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                     Text(
                         "Across all your projects",
                         fontSize = 11.5.sp,
@@ -656,15 +803,15 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     // Today (10.18): real counts from today's sessions only.
+                    // "Today" is its own label (SE-11); "Agent runs" is a
+                    // standalone row below it.
+                    Text("Today", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 5.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Today", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Agent runs", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        Text("Agent runs", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                         Text(
                             "${todaySummary.total} runs, ${todaySummary.passed} passed, ${todaySummary.stopped} stopped, ${todaySummary.failed} failed",
                             fontSize = 12.sp,
@@ -754,6 +901,62 @@ fun SettingsScreen(
                     )
                 }
             }
+            item {
+                // "My Tricks" row (SE-2): real built count, opens Tricks.
+                val myTricksStore = remember { TricksStore(context) }
+                val myTricks = remember { myTricksStore.loadTricks() }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(9.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "My Tricks",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Text(
+                                "${myTricks.size} built, badges and streak",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            item {
+                SettingsGroupLabel("Connected")
+            }
 
             item {
                 // Integrations (10.8, 10.29-10.33): one row per connection
@@ -828,10 +1031,37 @@ fun SettingsScreen(
                             if (state.githubAuthStatus != GitHubAuthStatus.CONNECTED) onConnectGitHub()
                             else onOpenMeta()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Manage connections", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            item {
+                SettingsGroupLabel("Legal")
+            }
+
+            item {
+                // Legal group (SE-23): Privacy Policy + About with the real version.
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SettingsLegalRow(
+                            title = "Privacy Policy",
+                            subtitle = "How local data and AI provider requests are handled",
+                            onClick = onOpenPrivacyPolicy,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SettingsLegalRow(
+                            title = "About",
+                            subtitle = "Version ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}",
+                            onClick = { showAbout = true },
+                        )
                     }
                 }
             }
@@ -851,80 +1081,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            item {
-                SettingsAccordion(
-                    title = "Notifications",
-                    subtitle = if (quietHoursEnabled) "Quiet hours on · 10pm-7am" else "Quiet hours off",
-                    icon = Icons.Default.Notifications,
-                    expanded = expanded == SettingsSection.NOTIFICATIONS,
-                    onClick = { toggle(SettingsSection.NOTIFICATIONS) },
-                ) {
-                    // Per-event toggles (10.23-10.27). Each one is persisted
-                    // in AppPreferences and really gates its sender; the two
-                    // events with no sender yet (Workflow result, Team
-                    // updates) are stored and labelled honestly below.
-                    var runFinishedOn by remember { mutableStateOf(appPrefs.notificationRunFinishedEnabled) }
-                    var runNeedsInputOn by remember { mutableStateOf(appPrefs.notificationRunNeedsInputEnabled) }
-                    var workflowResultOn by remember { mutableStateOf(appPrefs.notificationWorkflowResultEnabled) }
-                    var streakReminderOn by remember { mutableStateOf(appPrefs.notificationTrickStreakReminderEnabled) }
-                    var teamUpdatesOn by remember { mutableStateOf(appPrefs.notificationTeamUpdatesEnabled) }
-                    NotificationToggleRow(
-                        title = "Run finished",
-                        subtitle = "When an agent run ends",
-                        checked = runFinishedOn,
-                        onCheckedChange = { appPrefs.notificationRunFinishedEnabled = it; runFinishedOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Run needs input",
-                        subtitle = "Agent is waiting on you",
-                        checked = runNeedsInputOn,
-                        onCheckedChange = { appPrefs.notificationRunNeedsInputEnabled = it; runNeedsInputOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Workflow result",
-                        subtitle = "Pass or fail from GitHub",
-                        checked = workflowResultOn,
-                        onCheckedChange = { appPrefs.notificationWorkflowResultEnabled = it; workflowResultOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Trick streak reminder",
-                        subtitle = "Evening nudge if no trick yet",
-                        checked = streakReminderOn,
-                        onCheckedChange = { appPrefs.notificationTrickStreakReminderEnabled = it; streakReminderOn = it },
-                    )
-                    NotificationToggleRow(
-                        title = "Team updates",
-                        subtitle = "Each agent step change",
-                        checked = teamUpdatesOn,
-                        onCheckedChange = { appPrefs.notificationTeamUpdatesEnabled = it; teamUpdatesOn = it },
-                    )
-                    Text(
-                        "Workflow result and Team updates have no notification sender in the app yet, so those two toggles are saved for when one exists. The other three control real notifications.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Quiet hours", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                            Text("Task results arrive silently 10pm-7am. Failures and approval requests still alert.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = quietHoursEnabled,
-                            onCheckedChange = {
-                                appPrefs.notificationQuietHoursEnabled = it
-                                quietHoursEnabled = it
-                            },
-                        )
-                    }
-                }
-            }
-
             // Deleted 2026-12-10: a second "Integrations" accordion lived
             // here with the same expanded state as the real one above; the
             // Voice row already exists inside that accordion.
@@ -1213,7 +1369,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
             item {
                 SettingsAccordion(
                     title = "Linux runtime",
@@ -1337,7 +1492,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
             item {
                 SettingsAccordion(
                     title = "Environment updates",
@@ -1349,7 +1503,6 @@ fun SettingsScreen(
                     EnvironmentUpdateCenter()
                 }
             }
-
             item {
                 AppUpdateChannelSection(
                     initialUrl = initialUpdateManifestUrl.ifBlank { initialDebugUpdateManifestUrl },
@@ -1370,7 +1523,6 @@ fun SettingsScreen(
                     lastCheckMillis = appPrefs.lastAppUpdateCheckMillis,
                 )
             }
-
             item {
                 SettingsAccordion(
                     title = "Permissions & Safety",
@@ -1556,7 +1708,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
             item {
                 // Read live on every composition (no remember): the user may
                 // grant a permission in system settings and come straight back.
@@ -1569,6 +1720,13 @@ fun SettingsScreen(
                     expanded = expanded == SettingsSection.PERMISSION_CHECKS,
                     onClick = { toggle(SettingsSection.PERMISSION_CHECKS) },
                 ) {
+                    // Lead (SE-24): checks happen when a feature needs the
+                    // permission, not only at setup.
+                    Text(
+                        "Conzyx checks each permission at the moment a feature needs it, not only at setup.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     PermissionCheckRow("Notifications", "Task results and approvals", if (notificationsOn) "Allowed" else "Ask")
                     // Microphone (10.38): real runtime permission state.
                     val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -1578,6 +1736,9 @@ fun SettingsScreen(
                     // "Ask" is the honest state, never "Allowed".
                     PermissionCheckRow("Files", "Needed for imports and exports", "Ask")
                     PermissionCheckRow("Battery optimization", "Background work while locked", if (batteryUnrestricted) "Allowed" else "Limited")
+                    // Background runs (SE-24): same battery-optimization
+                    // state as the row above, under the design's label.
+                    PermissionCheckRow("Background runs", "Some phones stop long jobs when the app is closed", if (batteryUnrestricted) "Allowed" else "Limited")
                     PermissionCheckRow("Shell execution", "Agent terminal commands", if (state.allowShellExec) "Allowed" else "Ask")
                     PermissionCheckRow("Network access", "Outbound HTTP and curl", if (state.allowNetworkAccess) "Allowed" else "Ask")
                     PermissionCheckRow("Delete files", "Deleting files without a prompt", if (state.allowFileDeletion) "Allowed" else "Ask")
@@ -1585,7 +1746,8 @@ fun SettingsScreen(
                     PermissionCheckRow("Install device APKs", "Background APK installs", if (state.allowApkInstall) "Allowed" else "Ask")
                     PermissionCheckRow("External services", "Calls to external APIs", if (state.allowExternalServices) "Allowed" else "Ask")
                     PermissionCheckRow("Environment variables", "Reading env vars", if (state.allowAccessEnv) "Allowed" else "Ask")
-                    OutlinedButton(
+                    // Open system settings (SE-25): dark filled button.
+                    Button(
                         onClick = {
                             runCatching {
                                 context.startActivity(
@@ -1600,6 +1762,7 @@ fun SettingsScreen(
                                 }
                             }
                         },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Open system settings", maxLines = 1, softWrap = false)
@@ -1611,7 +1774,6 @@ fun SettingsScreen(
                     )
                 }
             }
-
             item {
                 SettingsAccordion(
                     title = "Contributors",
@@ -1627,7 +1789,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
             item {
                 Surface(
                     color = Color.Transparent,
@@ -1793,6 +1954,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(18.dp))
             }
+        }
         }
     }
 
@@ -2297,6 +2459,133 @@ private fun formatTransferEta(downloaded: Long, total: Long, bytesPerSecond: Lon
 }
 
 @Composable
+@Composable
+private fun SettingsGroupLabel(label: String) {
+    Text(
+        label,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp),
+    )
+}
+
+@Composable
+private fun SettingsLegalRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/**
+ * About screen (SE-23): the real version from BuildConfig — never the
+ * design's illustrative version. Release notes and Support open their real
+ * GitHub destinations; Licenses opens the in-app notices dialog.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutScreen(
+    onBack: () -> Unit,
+    onOpenLicenses: () -> Unit,
+) {
+    val context = LocalContext.current
+    BackHandler(onBack = onBack)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("About", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(PocketOrange.copy(alpha = 0.15f), shape = CircleShape)
+                        .border(1.dp, PocketOrange.copy(alpha = 0.4f), shape = CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("C", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = PocketOrange, maxLines = 1, softWrap = false)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Conzyx", fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, softWrap = false)
+                    Text(
+                        "Version ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("What Conzyx does", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Text(
+                "Agents, skills, MCP servers, terminal and GitHub in one mobile workspace.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
+            SettingsLegalRow(
+                title = "Release notes",
+                subtitle = "What changed in each Conzyx release",
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sunmughan/Conzyx/releases")))
+                    }.onFailure {
+                        Toast.makeText(context, "Could not open release notes", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SettingsLegalRow(
+                title = "Support",
+                subtitle = "Report a problem or ask for help",
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sunmughan/Conzyx/issues")))
+                    }.onFailure {
+                        Toast.makeText(context, "Could not open support", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SettingsLegalRow(
+                title = "Licenses",
+                subtitle = "Open source notices",
+                onClick = onOpenLicenses,
+            )
+        }
+    }
+}
+
 private fun SettingsAccordion(
     title: String,
     subtitle: String,
@@ -2373,7 +2662,7 @@ private fun ModernThemeChoice(title: String, icon: ImageVector, selected: Boolea
 private enum class GeneralPicker { MODE, FONT, SHELL, LANGUAGE }
 
 @Composable
-private fun GeneralPickerRow(label: String, subtitle: String, value: String?, onClick: () -> Unit) {
+private fun GeneralPickerRow(label: String, subtitle: String, value: String?, onClick: () -> Unit, valueAsBadge: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2384,8 +2673,28 @@ private fun GeneralPickerRow(label: String, subtitle: String, value: String?, on
             Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         value?.let {
-            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-            Spacer(Modifier.width(6.dp))
+            if (valueAsBadge) {
+                // Default mode (SE-28): the value is a dark badge, not
+                // plain text + chevron.
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xFF2A2A2A),
+                ) {
+                    Text(
+                        it,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            } else {
+                Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                Spacer(Modifier.width(6.dp))
+            }
         }
         Icon(
             imageVector = Icons.Default.ChevronRight,
@@ -2429,7 +2738,7 @@ private fun GeneralPickerDialog(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = PocketGreen,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -2675,16 +2984,18 @@ private fun AppUpdateChannelSection(
                         maxLines = 1,
                     )
                 } else {
+                    // Check now (GR-6): a small neutral action, not a
+                    // green primary CTA.
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = PocketGreen,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.clickable(onClick = onCheckNow),
                     ) {
                         Text(
                             text = "Check now",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.Black,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                             maxLines = 1,
                         )
@@ -2717,28 +3028,62 @@ private fun AppUpdateChannelSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    when {
-                        appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE && appUpdate.notes.isNotBlank() -> appUpdate.notes
-                        lastCheckMillis > 0L -> "Last checked " + java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(lastCheckMillis))
-                        else -> "Tap Check now to look for a newer build."
-                    },
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // What is new (SE-27): the real manifest notes, one row
+                // per line — never a guessed changelog.
+                val updateNotes = if (appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE) appUpdate.notes else ""
+                if (updateNotes.isNotBlank()) {
+                    Text("What is new", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    updateNotes.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(top = 6.dp).size(4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant, shape = CircleShape),
+                            )
+                            Text(
+                                line,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        when {
+                            lastCheckMillis > 0L -> "Last checked " + java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(lastCheckMillis))
+                            else -> "Tap Check now to look for a newer build."
+                        },
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 // Update now (10.39): starts the real download/install for
                 // the available update; the system notification for it is
                 // posted by the update check itself (see RuntimeCoordinator).
                 if (appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE && !BuildConfig.IS_PLAY_BUILD) {
                     Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = onInstallAppUpdate,
-                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Update now", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onInstallAppUpdate,
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Update now", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
+                        // Later (SE-27): collapses this accordion; the
+                        // update stays available and also arrives as a
+                        // system notification.
+                        Button(
+                            onClick = { expanded = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
+                        ) {
+                            Text("Later", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
@@ -3018,10 +3363,19 @@ private fun AccountSectionContent(
                             fontSize = 15.sp,
                         )
                         Text(
-                            user.email ?: "No email registered",
+                            "Display name shown on commits",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    // Small dark Edit beside the name (SE-5), not a
+                    // full-width button.
+                    Button(
+                        onClick = { viewModel.showEditName(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -3109,7 +3463,7 @@ private fun AccountSectionContent(
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text("Email", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (user.emailVerified) "On file, verified" else "On file, not verified",
+                    (user.email ?: "No email registered") + if (user.emailVerified) " · verified" else " · not verified",
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -3149,44 +3503,56 @@ private fun AccountSectionContent(
             PermissionStateChip(if (githubAuthStatus == GitHubAuthStatus.CONNECTED) "Live" else "Off")
         }
 
-        OutlinedButton(
-            onClick = { viewModel.showEditName(true) },
-            modifier = Modifier.fillMaxWidth(),
+        // Change password (SE-6): a chevron row for every signed-in user,
+        // not a provider-gated button.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { viewModel.showChangePassword(true) }
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Default.Edit, null, Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Edit Display Name")
+            Text("Change password", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
 
-        if (user.provider == AuthProviderType.EMAIL) {
-            OutlinedButton(
-                onClick = { viewModel.showChangePassword(true) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Default.Lock, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Change Password")
-            }
-        }
-
-        OutlinedButton(
+        // Sign out (SE-7): filled red button.
+        Button(
             onClick = viewModel::signOut,
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
         ) {
             Icon(Icons.AutoMirrored.Filled.ExitToApp, null, Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
             Text("Sign Out")
         }
 
-        TextButton(
-            onClick = { viewModel.showDeleteAccount(true) },
+        // Delete account warning card (SE-8): the warning lives in the
+        // section, not only in the confirm dialog.
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Icon(Icons.Default.DeleteOutline, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.width(8.dp))
-            Text("Delete Account", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Delete account", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                Text(
+                    "Deletes your projects, checkpoints, skills and tricks. This cannot be undone.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = { viewModel.showDeleteAccount(true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.DeleteOutline, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Delete account", fontSize = 12.sp)
+                }
+            }
         }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
