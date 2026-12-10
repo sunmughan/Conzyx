@@ -409,6 +409,23 @@ fun PocketDevApp(
     var showMoreHub by rememberSaveable { mutableStateOf(false) }
     var moreScreen by rememberSaveable { mutableStateOf<MoreDestination?>(null) }
     var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
+    // Root-cause fix: the More hub / Blueprint / Voice overlays render
+    // above the root screens, so every navigation must drop them first —
+    // otherwise a stale overlay (e.g. the Security screen) keeps showing
+    // no matter which menu option is tapped.
+    val clearOverlays: () -> Unit = {
+        showVoice = false
+        showQuickTerminal = false
+        showBlueprint = false
+        showMoreHub = false
+        moreScreen = null
+        showGlobalSearch = false
+    }
+    val selectRootScreen: (RootScreen) -> Unit = {
+        viewModel.hideWorkspace()
+        clearOverlays()
+        rootScreen = it
+    }
     // Gap fix (drawer 2.13): real per-day time in the app. Foreground time
     // accumulates into DailyUsageStore; the drawer badge reads this value.
     val dailyUsageStore = remember { DailyUsageStore(context) }
@@ -481,7 +498,7 @@ fun PocketDevApp(
             onNewProject = {
                 navigator.closeOverlay()
                 projectCreateRequested = true
-                rootScreen = RootScreen.PROJECTS
+                selectRootScreen(RootScreen.PROJECTS)
             },
             onBack = { navigator.closeOverlay() },
             onOpenDrawer = { drawerScope.launch { drawerState.open() } },
@@ -508,26 +525,23 @@ fun PocketDevApp(
         drawerContent = {
             ConzyxDrawer(
                 currentScreen = rootScreen,
-                onNavigate = { destination ->
-                    viewModel.hideWorkspace()
-                    rootScreen = destination
-                },
-                onOpenTerminal = { showQuickTerminal = true },
-                onOpenBlueprint = { showBlueprint = true },
-                onOpenVoice = { showVoice = true },
-                onOpenMore = { showMoreHub = true },
+                onNavigate = selectRootScreen,
+                onOpenTerminal = { clearOverlays(); showQuickTerminal = true },
+                onOpenBlueprint = { clearOverlays(); showBlueprint = true },
+                onOpenVoice = { clearOverlays(); showVoice = true },
+                onOpenMore = { clearOverlays(); showMoreHub = true },
                 // Gap fix (drawer 2.10): GitHub opens GitHub Studio in
                 // the active project's workspace; without a project it
                 // cannot open, so it says so instead of faking it.
                 onOpenGitHub = {
                     val project = state.activeProject
                     if (project != null) {
+                        clearOverlays()
                         requestedWorkspaceTab = WorkspaceTab.STUDIO
                         viewModel.openProject(project)
                     } else {
                         viewModel.showToast("Open a project first to use GitHub Studio")
-                        viewModel.hideWorkspace()
-                        rootScreen = RootScreen.PROJECTS
+                        selectRootScreen(RootScreen.PROJECTS)
                     }
                 },
                 onOpenMetaBridge = {
@@ -535,6 +549,7 @@ fun PocketDevApp(
                     if (project == null) {
                         viewModel.showToast("Open a project first to use the Meta bridge")
                     } else {
+                        clearOverlays()
                         viewModel.requestMetaDialog()
                         viewModel.openProject(project)
                     }
@@ -542,6 +557,7 @@ fun PocketDevApp(
                 onOpenRecent = { session ->
                     val project = state.projects.firstOrNull { it.id == session.projectId }
                     if (project != null) {
+                        clearOverlays()
                         viewModel.openProject(project)
                         if (session.chatId.isNotBlank()) viewModel.switchChat(session.chatId)
                     }
@@ -553,10 +569,10 @@ fun PocketDevApp(
                 recents = state.sessionHistory,
                 executionMode = state.executionMode,
                 onSelectExecutionMode = viewModel::setExecutionMode,
-                onCompose = { viewModel.createQuickProject() },
-                onSearch = { showGlobalSearch = true },
+                onCompose = { clearOverlays(); viewModel.createQuickProject() },
+                onSearch = { clearOverlays(); showGlobalSearch = true },
                 activeProject = state.activeProject,
-                onRequestWorkspaceTab = { requestedWorkspaceTab = it },
+                onRequestWorkspaceTab = { clearOverlays(); requestedWorkspaceTab = it },
                 onClose = { drawerScope.launch { drawerState.close() } },
             )
         },
@@ -770,7 +786,7 @@ fun PocketDevApp(
             onSaveAttachmentToUri = viewModel::saveChatAttachmentToStorage,
             onBuildAndRunAndroid = viewModel::buildAndRunAndroidApp,
             onSelectExecutionMode = viewModel::setExecutionMode,
-            onOpenModel = { rootScreen = RootScreen.SETTINGS },
+            onOpenModel = { selectRootScreen(RootScreen.SETTINGS) },
             onToggleScratchpad = viewModel::toggleScratchpadExpanded,
             onAddRoadmapComment = viewModel::addRoadmapComment,
             onApproveAndBuildRoadmap = viewModel::approveAndBuildRoadmap,
@@ -813,13 +829,13 @@ fun PocketDevApp(
             detectedPorts = detectedPorts,
             onScanPorts = viewModel::scanActiveLocalhostPorts,
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
-            onOpenSkills = { rootScreen = RootScreen.SKILLS },
-            onOpenVoice = { showVoice = true },
+            onOpenSkills = { selectRootScreen(RootScreen.SKILLS) },
+            onOpenVoice = { clearOverlays(); showVoice = true },
             onOpenDrawer = { drawerScope.launch { drawerState.open() } },
             onNewProject = {
                 viewModel.closeProject()
                 projectCreateRequested = true
-                rootScreen = RootScreen.PROJECTS
+                selectRootScreen(RootScreen.PROJECTS)
             },
             viewModel = viewModel,
             initialWorkspaceTab = requestedWorkspaceTab,
@@ -830,13 +846,13 @@ fun PocketDevApp(
             state = state,
             viewModel = viewModel,
             screen = rootScreen,
-            onSelectScreen = { rootScreen = it },
+            onSelectScreen = selectRootScreen,
             dailyHoursText = formatDailyHours(dailyMillis),
             liveMcpCount = state.mcpServers.count {
                 viewModel.mcpToolRegistry.serverState(it.id) == McpSessionState.RUNNING
             },
             onRequestWorkspaceTab = { requestedWorkspaceTab = it },
-            onOpenVoice = { showVoice = true },
+            onOpenVoice = { clearOverlays(); showVoice = true },
             projectCreateRequested = projectCreateRequested,
             onProjectCreateRequestedChange = { projectCreateRequested = it },
             projectsListState = projectsListState,
@@ -3077,6 +3093,13 @@ private fun RootScreenHost(
 ) {
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showTermsOfUse by rememberSaveable { mutableStateOf(false) }
+    // Same stale-overlay rule as the hoisted overlays: leaving for
+    // another root screen drops the privacy/terms screen owned here, so it
+    // can never keep covering the new screen.
+    LaunchedEffect(screen) {
+        showPrivacyPolicy = false
+        showTermsOfUse = false
+    }
     val context = LocalContext.current
     // Gap fix (drawer 2.8): set when the drawer MCP item is tapped; the
     // Skills screen opens its MCP tab once, then the flag is cleared.
@@ -4724,51 +4747,96 @@ private fun HomeScreen(
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            Row(
+            // One full-width pill, like the project chat composer: +
+            // attach left, text in the middle, mic and send inside right.
+            // Nothing sits outside the pill.
+            val homeCanSend = prompt.isNotBlank()
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (homeCanSend) PocketGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                ),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box {
-                    IconButton(onClick = { toolsOpen = !toolsOpen }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Add, contentDescription = if (toolsOpen) "Hide tools" else "Show tools", modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("YouTube", maxLines = 1, softWrap = false) },
-                            leadingIcon = { Icon(Icons.Default.SmartDisplay, null, tint = YouTubeBrandRed) },
-                            onClick = { toolsOpen = false; showYouTubeDialog = true },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    placeholder = { Text("Ask Conzyx...", maxLines = 1) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(24.dp),
-                )
-                IconButton(onClick = onOpenVoice, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Mic, contentDescription = "Voice input", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(
-                    onClick = {
-                        val text = prompt.trim()
-                        if (text.isNotBlank()) {
-                            prompt = ""
-                            onStartPrompt(text)
-                        }
-                    },
-                    enabled = prompt.isNotBlank(),
-                    modifier = Modifier.size(48.dp).background(PocketGreen, CircleShape),
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Send",
-                        tint = Color(0xFF061400),
-                        modifier = Modifier.size(20.dp),
+                    Box {
+                        IconButton(onClick = { toolsOpen = !toolsOpen }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.Add, contentDescription = if (toolsOpen) "Hide tools" else "Show tools", modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("YouTube", maxLines = 1, softWrap = false) },
+                                leadingIcon = { Icon(Icons.Default.SmartDisplay, null, tint = YouTubeBrandRed) },
+                                onClick = { toolsOpen = false; showYouTubeDialog = true },
+                            )
+                        }
+                    }
+                    BasicTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp).heightIn(min = 24.dp),
+                        maxLines = 1,
+                        textStyle = TextStyle(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (prompt.isEmpty()) {
+                                    Text(
+                                        text = "Ask Conzyx...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
                     )
+                    IconButton(onClick = onOpenVoice, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.Mic, contentDescription = "Voice input", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clickable(
+                                enabled = homeCanSend,
+                                onClick = {
+                                    val text = prompt.trim()
+                                    if (text.isNotBlank()) {
+                                        prompt = ""
+                                        onStartPrompt(text)
+                                    }
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(
+                                    color = if (homeCanSend) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowUpward,
+                                contentDescription = "Send",
+                                tint = if (homeCanSend) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -8539,67 +8607,6 @@ private fun ChatTab(
                     }
                     TextButton(onClick = onResetEmergencyKillSwitch) {
                         Text("Reset", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-        // Artifact Home: Code/Chat toggle pill — the HTML mode switch.
-        // Code runs the agent with repo, terminal and GitHub tools; Chat
-        // answers without changing files. It switches the execution mode;
-        // it never opens the Files tab. The green segment is the active mode.
-        val isPillCodeMode = executionMode != ExecutionMode.PLAN
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            ) {
-                Row(modifier = Modifier.padding(3.dp)) {
-                    if (isPillCodeMode) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = PocketGreen,
-                        ) {
-                            Text(
-                                "Code",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF061400),
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                            )
-                        }
-                        TextButton(
-                            onClick = { onSelectExecutionMode(ExecutionMode.PLAN) },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                        ) {
-                            Text("Chat", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                        }
-                    } else {
-                        TextButton(
-                            onClick = { onSelectExecutionMode(ExecutionMode.CODE) },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                        ) {
-                            Text("Code", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = PocketGreen,
-                        ) {
-                            Text(
-                                "Chat",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF061400),
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                            )
-                        }
                     }
                 }
             }
