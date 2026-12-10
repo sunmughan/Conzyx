@@ -10585,8 +10585,3 @@ private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
         )
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-
-
-
