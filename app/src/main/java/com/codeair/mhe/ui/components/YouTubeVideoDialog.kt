@@ -69,7 +69,6 @@ private val FOCUS_PRESETS = listOf(
 )
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
 /**
  * The YouTube brief form: URL field, validation, focus preset, question,
  * Analyse. No Dialog/Surface wrapper here: the chat dialog wraps it,

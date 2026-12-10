@@ -228,6 +228,16 @@ fun SettingsScreen(
     mcpTotalCount: Int = 0,
 ) {
     val context = LocalContext.current
+    // Entry rows need these too (they used to live inside the accordion
+    // item blocks); computed once here so list and detail agree.
+    val installedCount = state.installedDevStacks.count { it != DevStack.WEB }
+    val user = authViewModel?.authState?.collectAsStateWithLifecycle()?.value?.let { authState ->
+        when (authState) {
+            is AuthState.Authenticated -> authState.user
+            is AuthState.EmailVerificationRequired -> authState.user
+            else -> null
+        }
+    }
     val runtimeInstaller = remember { RuntimeInstaller(context) }
     val appPrefs = remember { AppPreferences(context) }
     var agentBrowserDriveEnabled by remember { mutableStateOf(appPrefs.agentBrowserDriveEnabled) }

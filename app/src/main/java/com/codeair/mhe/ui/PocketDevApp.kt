@@ -153,7 +153,7 @@ import androidx.compose.material.icons.filled.Speed
 import com.codeair.mhe.ui.components.YouTubeBrandRed
 import com.codeair.mhe.ui.components.YouTubeVideoForm
 import com.codeair.mhe.ui.components.YouTubeVideoDialog
-import com.codeair.mhe.ui.components.YouTubeVideoInfo
+import com.codeair.mhe.util.YouTubeVideoInfo
 import com.codeair.mhe.util.YouTubeUrlValidator
 import com.codeair.mhe.voice.VoiceCommand
 import com.codeair.mhe.voice.VoiceCommandParser
@@ -2784,12 +2784,11 @@ private fun ConzyxDrawer(
     val trickOfDay = tricks.firstOrNull { it.enabled } ?: tricks.firstOrNull()
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
         AnimatedVisibility(
             visible = drawerOpen,
             enter = slideInHorizontally(animationSpec = tween(300), initialOffsetX = { -it / 4 }) + fadeIn(animationSpec = tween(300)),
             exit = slideOutHorizontally(animationSpec = tween(125), targetOffsetX = { -it / 4 }) + fadeOut(animationSpec = tween(125)),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.weight(1f),
         ) {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -2977,7 +2976,6 @@ private fun ConzyxDrawer(
                     }
                 }
             }
-        }
         }
         }
         // Bottom bar: Code/Chat toggle, compose, search, settings.
@@ -4975,6 +4973,13 @@ private fun ProjectsScreen(
     }
     // Home's "+ New project" (and the chat empty state's) opens this
     // dialog from outside the screen.
+    // Projects sub-screens (same hub pattern as Agents/Settings): the entry
+    // list shows projects only; New, Import, Git URL, GitHub and Update are
+    // full screens with a back bar, not dialogs over the list.
+    var projectSubScreen by rememberSaveable { mutableStateOf(ProjectSubScreen.LIST) }
+    BackHandler(enabled = projectSubScreen != ProjectSubScreen.LIST) {
+        projectSubScreenParent(projectSubScreen)?.let { projectSubScreen = it }
+    }
     LaunchedEffect(createRequested) {
         if (createRequested) {
             projectSubScreen = ProjectSubScreen.NEW
@@ -4995,13 +5000,6 @@ private fun ProjectsScreen(
     val projects = state.projects
     var detailProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var showRecents by rememberSaveable { mutableStateOf(false) }
-    // Projects sub-screens (same hub pattern as Agents/Settings): the entry
-    // list shows projects only; New, Import, Git URL, GitHub and Update are
-    // full screens with a back bar, not dialogs over the list.
-    var projectSubScreen by rememberSaveable { mutableStateOf(ProjectSubScreen.LIST) }
-    BackHandler(enabled = projectSubScreen != ProjectSubScreen.LIST) {
-        projectSubScreenParent(projectSubScreen)?.let { projectSubScreen = it }
-    }
     val detailProject = detailProjectId?.let { id -> projects.firstOrNull { it.id == id } }
     val context = LocalContext.current
     val selectFolderForNewProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -5482,12 +5480,12 @@ private fun ProjectsScreen(
                 }
             }
             ProjectSubScreen.UPDATE -> {
+                state.appUpdate?.let { update ->
                 Column(
                     Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ProjectSubScreenBar(title = "App update", onBack = { projectSubScreen = ProjectSubScreen.LIST })
-                    val update = state.appUpdate
                         val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
                         val downloading = state.appUpdateStatus == AppUpdateStatus.DOWNLOADING
                         val installing = state.appUpdateStatus == AppUpdateStatus.INSTALLING
@@ -5563,6 +5561,7 @@ private fun ProjectsScreen(
                             Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; else -> "Update now" })
                         }
                     }
+                }
                 }
             }
             ProjectSubScreen.LIST -> {}
@@ -10585,3 +10584,4 @@ private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
         )
     }
 }
+
