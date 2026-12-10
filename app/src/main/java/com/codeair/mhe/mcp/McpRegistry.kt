@@ -24,6 +24,12 @@ class McpRegistry(
     private val spawnedServerIds = mutableSetOf<String>()
     private val seedMarkerFile = File(root, "mcp_seed_applied")
 
+    /**
+     * Curated list of discoverable MCP servers available for installation.
+     * Declared before init: the first-run seed runs in init and reads it.
+     */
+    val catalogTemplates: List<McpCatalogTemplate> = McpBuiltInCatalogTemplates
+
     init {
         loadPersisted()
         loadSpawnMarkers()
@@ -71,11 +77,6 @@ class McpRegistry(
             }
         }
     }
-
-    /**
-     * Curated list of discoverable MCP servers available for installation.
-     */
-    val catalogTemplates: List<McpCatalogTemplate> = McpBuiltInCatalogTemplates
 
     fun listServers(projectId: String? = null): List<McpServerInfo> {
         return servers.values
