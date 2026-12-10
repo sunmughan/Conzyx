@@ -3002,6 +3002,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun createQuickProject() =
         projectsCoordinator.createQuickProject()
 
+    /** Home screen: start a quick project with the typed prompt already in
+     * its composer (the share-prefill path applies it when the project opens). */
+    fun startQuickProjectWithPrompt(prompt: String) {
+        pendingShare = SharedContent(text = prompt, uriStrings = emptyList())
+        createQuickProject()
+    }
+
+    /** Offline CI bundle (More → Offline CI): run the active project's
+     * detected test command in the project terminal and record the run,
+     * so step 3 reports a real check instead of a placeholder. Returns a
+     * status line for the toast. */
+    fun runOfflineChecks(): String {
+        val dir = activeProjectWorkspaceRoot()
+            ?: return "No project open."
+        val command = detectPaletteBuildCommand(dir, true)
+            ?: return "No test command detected for this project."
+        preferences.offlineCheckCommand = command
+        preferences.offlineCheckAtMillis = System.currentTimeMillis()
+        preferences.offlineCheckRunning = true
+        requestProjectTerminalCommand(command)
+        return "Running $command in the project terminal."
+    }
+
+    /** Offline CI bundle: write the last recorded check run to
+     * offline-ci-report.txt in the project and record it, so step 4 is a
+     * real saved report. Returns a status line for the toast. */
+    fun saveOfflineCheckReport(): String {
+        val dir = activeProjectWorkspaceRoot()
+            ?: return "No project open."
+        val atMillis = preferences.offlineCheckAtMillis
+        if (atMillis <= 0L) return "Run the offline checks first."
+        val command = preferences.offlineCheckCommand.ifBlank { "tests" }
+        val date = java.text.SimpleDateFormat("d MMM yyyy HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(atMillis))
+        val text = "Offline CI report - $date\nProject: ${_state.value.activeProject?.name.orEmpty()}\n" +
+            "Check command: $command\nStarted: $date\n"
+        val written = runCatching {
+            java.io.File(dir, "offline-ci-report.txt").writeText(text)
+            true
+        }.getOrDefault(false)
+        if (!written) return "Could not save the report."
+        preferences.offlineReportAtMillis = System.currentTimeMillis()
+        return "Report saved to offline-ci-report.txt."
+    }
+
     fun importZipProject(uri: Uri) {
         if (_state.value.projectImporting || _state.value.isRunning || _state.value.projectTerminalRunning) return
         _state.update { it.copy(projectImporting = true, projectImportMessage = "Reading project archive…") }

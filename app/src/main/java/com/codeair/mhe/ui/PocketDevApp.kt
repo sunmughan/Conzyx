@@ -385,7 +385,9 @@ fun PocketDevApp(
     // Root tab, hoisted here (not inside RootScreenHost) so an overlay
     // can navigate to a tab — e.g. provider setup
     // on the Agent tab when no AI provider is configured.
-    var rootScreen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
+    var rootScreen by rememberSaveable { mutableStateOf(RootScreen.HOME) }
+    // Home's "+ New project" opens the create dialog on the Projects screen.
+    var projectCreateRequested by rememberSaveable { mutableStateOf(false) }
     // Gap fix (home/drawer): a drawer request to open a workspace tab
     // (e.g. GitHub Studio) survives the switch from the root screens to
     // the workspace; WorkspaceScreen consumes it once.
@@ -2504,7 +2506,6 @@ private fun ConzyxDrawer(
     onOpenBlueprint: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
     onOpenMore: () -> Unit = {},
-    onOpenMcp: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
     onOpenRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
     dailyHoursText: String = "0 min",
@@ -2556,12 +2557,11 @@ private fun ConzyxDrawer(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
             )
-            DrawerNavItem("Home", Icons.Default.Home, false) { onNavigate(RootScreen.HOME); onClose() }
+            DrawerNavItem("Home", Icons.Default.Home, currentScreen == RootScreen.HOME) { onNavigate(RootScreen.HOME); onClose() }
             DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
             DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT, chevron = true) { onNavigate(RootScreen.AGENT); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS, chevron = true) { onNavigate(RootScreen.SKILLS); onClose() }
-            DrawerNavItem("MCP", Icons.Default.Hub, false, trailing = "$liveMcpCount live") { onOpenMcp(); onClose() }
-            DrawerNavItem("MCP servers", Icons.Default.Terminal, currentScreen == RootScreen.MCP) { onNavigate(RootScreen.MCP); onClose() }
+            DrawerNavItem("MCP", Icons.Default.Hub, currentScreen == RootScreen.MCP, trailing = "$liveMcpCount live") { onNavigate(RootScreen.MCP); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false, chevron = true) { onOpenTerminal(); onClose() }
             DrawerNavItem("GitHub", Icons.Default.Code, false, chevron = true) { onOpenGitHub(); onClose() }
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString()) { onNavigate(RootScreen.TRICKS); onClose() }
@@ -2585,7 +2585,7 @@ private fun ConzyxDrawer(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("$streak day trick streak", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Text("🔥 $streak day trick streak", fontSize = 14.sp, color = PocketOrange, modifier = Modifier.weight(1f))
             }
             Text(
                 "Build a trick daily to grow it",
@@ -2728,6 +2728,7 @@ private fun RootScreenHost(
 ) {
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    var showTermsOfUse by rememberSaveable { mutableStateOf(false) }
     var showBlueprint by rememberSaveable { mutableStateOf(false) }
     var showVoice by rememberSaveable { mutableStateOf(false) }
     var showMoreHub by rememberSaveable { mutableStateOf(false) }
@@ -2748,7 +2749,8 @@ private fun RootScreenHost(
 
     if (showPrivacyPolicy) {
         PrivacyPolicyScreen(
-            onBack = { showPrivacyPolicy = false },
+            onBack = { showPrivacyPolicy = false; showTermsOfUse = false },
+            showTerms = showTermsOfUse,
         )
     } else if (showVoice) {
         // Voice: the six built-in commands + ShowStatus, over the real
@@ -2931,14 +2933,27 @@ private fun RootScreenHost(
                 },
                 onBack = { moreScreen = null },
             )
-            MoreDestination.OFFLINE_CI -> OfflineCiBundleScreen(
-                steps = offlineBundleSteps(
-                    fileCount = state.activeProject?.let { state.workspaceFiles.size },
-                    offlineBundlesBakedIn = BuildConfig.OFFLINE_RUNTIME_BUNDLES,
-                    runtimeSetupComplete = state.backgroundSetupComplete,
-                ),
-                onBack = { moreScreen = null },
-            )
+            MoreDestination.OFFLINE_CI -> {
+                val offlinePrefs = remember { AppPreferences(context) }
+                val offlineCheckCommand = viewModel.activeProjectWorkspaceRoot()
+                    ?.let { detectPaletteBuildCommand(it, true) }
+                OfflineCiBundleScreen(
+                    steps = offlineBundleSteps(
+                        fileCount = state.activeProject?.let { state.workspaceFiles.size },
+                        offlineBundlesBakedIn = BuildConfig.OFFLINE_RUNTIME_BUNDLES,
+                        runtimeSetupComplete = state.backgroundSetupComplete,
+                        lastCheckAtMillis = offlinePrefs.offlineCheckAtMillis,
+                        lastCheckCommand = offlinePrefs.offlineCheckCommand,
+                        checksRunning = offlinePrefs.offlineCheckRunning && state.projectTerminalRunning,
+                        lastReportAtMillis = offlinePrefs.offlineReportAtMillis,
+                    ),
+                    onBack = { moreScreen = null },
+                    canRunChecks = offlineCheckCommand != null,
+                    onRunChecks = { viewModel.showToast(viewModel.runOfflineChecks()) },
+                    canSaveReport = offlinePrefs.offlineCheckAtMillis > 0L,
+                    onSaveReport = { viewModel.showToast(viewModel.saveOfflineCheckReport()) },
+                )
+            }
             MoreDestination.NOTIFICATIONS -> SmartNotificationsScreen(
                 runTitle = latestSession?.let { "${it.projectTitle} · ${it.status.name.lowercase()}" },
                 runDetail = latestSession?.summary ?: latestSession?.initialPrompt,
@@ -2984,7 +2999,7 @@ private fun RootScreenHost(
                             RootScreen.HOME -> {
                                 val project = state.activeProject
                                 if (project != null) viewModel.openProject(project)
-                                else onSelectScreen(RootScreen.PROJECTS)
+                                else onSelectScreen(RootScreen.HOME)
                             }
                             else -> onSelectScreen(destination)
                         }
@@ -2993,9 +3008,6 @@ private fun RootScreenHost(
                     onOpenBlueprint = { showBlueprint = true },
                     onOpenVoice = { showVoice = true },
                     onOpenMore = { showMoreHub = true },
-                    // Gap fix (drawer 2.8): MCP opens the Skills screen on
-                    // its MCP tab, with the real live-server count.
-                    onOpenMcp = { openMcpTab = true; onSelectScreen(RootScreen.SKILLS) },
                     // Gap fix (drawer 2.10): GitHub opens GitHub Studio in
                     // the active project's workspace; without a project it
                     // cannot open, so it says so instead of faking it.
@@ -3073,9 +3085,26 @@ private fun RootScreenHost(
         Column(Modifier.fillMaxSize().padding(padding)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
             when (screen) {
-                // Home redirects to the active project's chat (or the
-                // projects list) in the drawer; it never lands here.
-                RootScreen.HOME -> {}
+                // Home is a real screen now (HTML §1): the empty state with
+                // "+ New project", chips and the composer. With an active
+                // project the drawer opens that project's chat instead.
+                RootScreen.HOME -> HomeScreen(
+                    executionMode = state.executionMode,
+                    projectName = state.activeProject?.name,
+                    branch = state.gitBranches.firstOrNull { it.isCurrent }?.name,
+                    agentKind = state.agentKind,
+                    modelName = if (state.agentKind == AgentKind.ANTIGRAVITY) {
+                        state.antigravityModel.ifBlank { state.agentKind.title }
+                    } else {
+                        state.provider.model
+                    },
+                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                    onNewProject = {
+                        projectCreateRequested = true
+                        onSelectScreen(RootScreen.PROJECTS)
+                    },
+                    onStartPrompt = { prompt -> viewModel.startQuickProjectWithPrompt(prompt) },
+                )
                 RootScreen.PROJECTS -> ProjectsScreen(
                     state = state,
                     listState = projectsListState,
@@ -3109,6 +3138,8 @@ private fun RootScreenHost(
                     onInstallUpdate = viewModel::installAppUpdate,
                     onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
                     onOpenAllProjects = onOpenAllProjects,
+                    createRequested = projectCreateRequested,
+                    onCreateRequestConsumed = { projectCreateRequested = false },
                     onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                 )
                 RootScreen.AGENT -> AgentScreen(
@@ -3253,15 +3284,7 @@ private fun RootScreenHost(
                         skillsTabRequest = 1
                         onSelectScreen(RootScreen.SKILLS)
                     },
-                    onOpenVoice = {
-                        val project = state.activeProject
-                        if (project == null) {
-                            viewModel.showToast("Open a project first to use voice commands")
-                        } else {
-                            viewModel.requestVoiceCommands()
-                            viewModel.openProject(project)
-                        }
-                    },
+                    onOpenVoice = { showVoice = true },
                     onInstallAppUpdate = viewModel::installAppUpdate,
                     mcpRunningCount = state.mcpServers.count { server ->
                         viewModel.mcpToolRegistry.serverState(server.id) == com.codeair.mhe.mcp.McpSessionState.RUNNING
@@ -3295,7 +3318,8 @@ private fun RootScreenHost(
                     onClearDebugUpdateManifestUrl = viewModel::clearDebugUpdateManifestUrl,
                     onToggleAutoUpdateToolsAndSkills = viewModel::toggleAutoUpdateToolsAndSkills,
                     onUpdateAllToolsAndSkills = { viewModel.autoUpdateToolsAndSkills(force = true) },
-                    onOpenPrivacyPolicy = { showPrivacyPolicy = true },
+                    onOpenPrivacyPolicy = { showTermsOfUse = false; showPrivacyPolicy = true },
+                    onOpenTermsOfUse = { showTermsOfUse = true; showPrivacyPolicy = true },
                     onOpenDiagnostics = onOpenDiagnostics,
                     authViewModel = authViewModel,
                     onNavigateToAuth = onNavigateToAuth,
@@ -4358,6 +4382,167 @@ private fun ClaudeSubscriptionCredentialsStep(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+/** Home (HTML §1): the standalone home empty state — "What can I help
+ * build?", "+ New project", suggestion chips, the mode explanation, and a
+ * composer. Sending starts a quick project with the prompt in its composer;
+ * "+ New project" opens the full create dialog on the Projects screen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeScreen(
+    executionMode: ExecutionMode,
+    projectName: String?,
+    branch: String?,
+    agentKind: AgentKind,
+    modelName: String,
+    onOpenDrawer: () -> Unit,
+    onNewProject: () -> Unit,
+    onStartPrompt: (String) -> Unit,
+) {
+    var prompt by rememberSaveable { mutableStateOf("") }
+    Scaffold(
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 48.dp, start = 18.dp, end = 18.dp, bottom = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onOpenDrawer, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.Menu, contentDescription = "Open menu")
+                    }
+                    BrandMark(compact = false)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Conzyx",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Spacer(Modifier.height(20.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(58.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("C", fontWeight = FontWeight.Bold, fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                Text(
+                    "What can I help build?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    "Start a project, run an agent, or open the terminal. Your repos and checkpoints stay in sync.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Button(
+                    onClick = onNewProject,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) {
+                    Text(
+                        "+ New project",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    SuggestionChip(
+                        onClick = { prompt = "Fix a failing workflow" },
+                        label = { Text("Fix a failing workflow", maxLines = 1, softWrap = false) },
+                    )
+                    SuggestionChip(
+                        onClick = { prompt = "Build a landing page" },
+                        label = { Text("Build a landing page", maxLines = 1, softWrap = false) },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    SuggestionChip(
+                        onClick = { prompt = "Review my repo" },
+                        label = { Text("Review my repo", maxLines = 1, softWrap = false) },
+                    )
+                    SuggestionChip(
+                        onClick = { prompt = "Run terminal task" },
+                        label = { Text("Run terminal task", maxLines = 1, softWrap = false) },
+                    )
+                }
+                ModeExplanationCard(
+                    isCodeMode = executionMode != ExecutionMode.PLAN,
+                    projectName = projectName,
+                    branch = branch,
+                    agentKind = agentKind,
+                    modelName = modelName,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    placeholder = { Text("Ask Conzyx...", maxLines = 1) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(24.dp),
+                )
+                IconButton(
+                    onClick = {
+                        val text = prompt.trim()
+                        if (text.isNotBlank()) {
+                            prompt = ""
+                            onStartPrompt(text)
+                        }
+                    },
+                    enabled = prompt.isNotBlank(),
+                    modifier = Modifier.size(48.dp).background(PocketGreen, CircleShape),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Send",
+                        tint = Color(0xFF061400),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun ProjectsScreen(
     state: AppUiState,
     listState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
@@ -4390,8 +4575,18 @@ private fun ProjectsScreen(
     onCancelUpdateDownload: () -> Unit = {},
     onOpenAllProjects: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
+    createRequested: Boolean = false,
+    onCreateRequestConsumed: () -> Unit = {},
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
+    // Home's "+ New project" (and the chat empty state's) opens this
+    // dialog from outside the screen.
+    LaunchedEffect(createRequested) {
+        if (createRequested) {
+            showCreate = true
+            onCreateRequestConsumed()
+        }
+    }
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var showGitDialog by rememberSaveable { mutableStateOf(false) }
     var showGitHubDialog by rememberSaveable { mutableStateOf(false) }
@@ -4490,9 +4685,6 @@ private fun ProjectsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text("Build Apps Anywhere", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("Plan, code, test, and ship projects right from your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(16.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -5387,7 +5579,7 @@ private fun ProjectCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text("/workspace/${project.slug}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                Text("${project.language} · ${project.formattedUpdatedAt}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                Text("Edited ${project.formattedUpdatedAt}, ${project.defaultBranch}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Project options") }
@@ -5733,7 +5925,9 @@ private fun RecentsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        "${session.projectTitle} · ${formatRelativeTime(session.updatedAt)}",
+                                        session.projectTitle +
+                                            (session.summary?.takeIf { it.isNotBlank() }?.let { ", $it" }.orEmpty()) +
+                                            " · ${formatRelativeTime(session.updatedAt)}",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -6219,6 +6413,8 @@ private fun WorkspaceScreen(
                 val checkpoint = viewModel?.createWorkspaceCheckpoint("Quick open checkpoint")
                 viewModel?.showToast(if (checkpoint != null) "Checkpoint saved" else "Checkpoint failed to save")
             },
+            onOpenCheckpoints = { selectedTab = WorkspaceTab.CHANGES },
+            projectName = state.activeProject?.name,
             onOpenWorkflows = { selectedTab = WorkspaceTab.STUDIO },
             onSelect = { command ->
                 showCommandPalette = false
@@ -6578,7 +6774,11 @@ private fun WorkspaceScreen(
                     onSendQueuedPromptNow = { viewModel?.sendQueuedPromptNow(it) },
                     onOpenCommandCenter = { selectedTab = WorkspaceTab.COMMAND },
                     onResumeInterruptedSession = onResumeInterruptedSession,
-                    onOpenCode = { selectedTab = WorkspaceTab.FILES },
+                    onOpenVoice = { showVoice = true },
+                    onNewProject = {
+                        projectCreateRequested = true
+                        onSelectScreen(RootScreen.PROJECTS)
+                    },
                     projectName = state.activeProject?.name,
                     branch = state.gitBranches.firstOrNull { it.isCurrent }?.name,
                     modelName = if (state.agentKind == AgentKind.ANTIGRAVITY) {
@@ -6827,7 +7027,9 @@ private fun WorkspaceCommandPalette(
     onOpenFile: (String) -> Unit = {},
     onOpenSkill: () -> Unit = {},
     onSaveCheckpoint: () -> Unit = {},
+    onOpenCheckpoints: () -> Unit = {},
     onOpenWorkflows: () -> Unit = {},
+    projectName: String? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val normalized = query.trim().lowercase()
@@ -6846,6 +7048,9 @@ private fun WorkspaceCommandPalette(
                     command.keywords.contains(normalized)
             }.forEach { command ->
                 add(PaletteRow("cmd_${command.name}", command.title, "Workspace screen", "Screen") { onSelect(command) })
+            }
+            if (normalized.isBlank() || "open checkpoints".contains(normalized) || "checkpoint".contains(normalized)) {
+                add(PaletteRow("act_checkpoints", "Open Checkpoints", "${projectName ?: "Project"} project", "Action") { onOpenCheckpoints() })
             }
             if (normalized.isBlank() || "save a checkpoint now".contains(normalized) || "checkpoint".contains(normalized)) {
                 add(PaletteRow("act_checkpoint", "Save a checkpoint now", "Snapshot of the current project", "Action") { onSaveCheckpoint() })
@@ -7686,35 +7891,6 @@ private fun FilesTab(
 
 /** Phase 5: the in-app voice commands list, opened from the help button next to the mic. */
 @Composable
-private fun VoiceCommandsDialog(onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Voice commands") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Say exactly one of these phrases. Anything else is dictated into the composer as text.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                VoiceCommandParser.commandHelp.forEach { (phrase, description) ->
-                    Column {
-                        Text("\"$phrase\"", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
-}
-
 /** Phase 5: the real status screen "show status" opens — current task and session state. */
 @Composable
 private fun VoiceStatusDialog(
@@ -7818,9 +7994,8 @@ private fun ChatTab(
     // navigation + resume actions the command center tab already has.
     onOpenCommandCenter: () -> Unit = {},
     onResumeInterruptedSession: () -> Unit = {},
-    // Artifact Home: Code/Chat toggle pill above the chat. Code opens the
-    // file/code view (Files tab in the workspace).
-    onOpenCode: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onNewProject: () -> Unit = {},
     // Gap fix (home 1.9/1.14): real project, branch and model for the
     // new-chat mode explanation; real workflow runs and the checkpoint
     // flag for the live-trace summary rows.
@@ -7860,12 +8035,11 @@ private fun ChatTab(
         label = "tools_toggle_rotation",
     )
     var showYouTubeDialog by rememberSaveable { mutableStateOf(false) }
-    // Phase 5: voice commands — the in-app command list and the real
-    // status screen "show status" opens instead of a Toast.
-    var showVoiceCommands by rememberSaveable { mutableStateOf(false) }
+    // Phase 5: voice commands — the new six-command Voice screen opens
+    // instead of the old four-phrase dialog.
     LaunchedEffect(requestVoiceCommands) {
         if (requestVoiceCommands) {
-            showVoiceCommands = true
+            onOpenVoice()
             onConsumeVoiceCommandsRequest()
         }
     }
@@ -7888,10 +8062,6 @@ private fun ChatTab(
                 prompt = ""
             },
         )
-    }
-
-    if (showVoiceCommands) {
-        VoiceCommandsDialog(onDismiss = { showVoiceCommands = false })
     }
 
     if (showVoiceStatus) {
@@ -8134,8 +8304,11 @@ private fun ChatTab(
                 }
             }
         }
-        // Artifact Home: Code/Chat toggle pill. Chat is the active segment
-        // (green); Code opens the Files tab.
+        // Artifact Home: Code/Chat toggle pill — the HTML mode switch.
+        // Code runs the agent with repo, terminal and GitHub tools; Chat
+        // answers without changing files. It switches the execution mode;
+        // it never opens the Files tab. The green segment is the active mode.
+        val isPillCodeMode = executionMode != ExecutionMode.PLAN
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.Center,
@@ -8146,25 +8319,48 @@ private fun ChatTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
                 Row(modifier = Modifier.padding(3.dp)) {
-                    TextButton(
-                        onClick = onOpenCode,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                    ) {
-                        Text("Code", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = PocketGreen,
-                    ) {
-                        Text(
-                            "Chat",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF061400),
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                        )
+                    if (isPillCodeMode) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = PocketGreen,
+                        ) {
+                            Text(
+                                "Code",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF061400),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                            )
+                        }
+                        TextButton(
+                            onClick = { onSelectExecutionMode(ExecutionMode.PLAN) },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                        ) {
+                            Text("Chat", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        TextButton(
+                            onClick = { onSelectExecutionMode(ExecutionMode.CODE) },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                        ) {
+                            Text("Code", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = PocketGreen,
+                        ) {
+                            Text(
+                                "Chat",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF061400),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -8203,6 +8399,20 @@ private fun ChatTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
+                            Button(
+                                onClick = onNewProject,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    "+ New project",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                             @OptIn(ExperimentalLayoutApi::class)
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -8225,7 +8435,7 @@ private fun ChatTab(
                             // explanation, with the real current mode,
                             // project, branch and model — not example values.
                             ModeExplanationCard(
-                                isCodeMode = executionMode == ExecutionMode.BUILD,
+                                isCodeMode = executionMode != ExecutionMode.PLAN,
                                 projectName = projectName,
                                 branch = branch,
                                 agentKind = agentKind,
@@ -8633,7 +8843,7 @@ private fun ChatTab(
                                 Box(contentAlignment = Alignment.CenterStart) {
                                     if (prompt.isEmpty()) {
                                         Text(
-                                            text = if (executionMode == ExecutionMode.BUILD) "Ask Conzyx to code..." else "Ask Conzyx...",
+                                            text = if (executionMode != ExecutionMode.PLAN) "Ask Conzyx to code..." else "Ask Conzyx...",
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontSize = 15.sp,
                                             maxLines = 1,
@@ -8655,10 +8865,10 @@ private fun ChatTab(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        // Phase 5: the voice commands list lives here, next
-                        // to the mic that accepts them.
+                        // Phase 5: the voice commands list lives on the
+                        // Voice screen, next to the mic that accepts them.
                         IconButton(
-                            onClick = { showVoiceCommands = true },
+                            onClick = onOpenVoice,
                             modifier = Modifier.size(40.dp).align(if (inputLineCount > 1) Alignment.Bottom else Alignment.CenterVertically),
                         ) {
                             Icon(

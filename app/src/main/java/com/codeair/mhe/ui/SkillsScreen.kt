@@ -116,6 +116,15 @@ import org.json.JSONObject
 // Green (#7ED957) lives ONLY on primary CTA buttons, nowhere else:
 // status chips, headers and decorative elements stay white/grey.
 @Composable
+/** Template cards show the title-case name ("GitHub Workflow Engine"), never the slug. */
+private fun templateDisplayName(slug: String): String = slug.split("-").joinToString(" ") { word ->
+    when (word) {
+        "github" -> "GitHub"
+        "mcp" -> "MCP"
+        else -> word.replaceFirstChar(Char::titlecase)
+    }
+}
+
 private fun pocketCtaColors() = ButtonDefaults.buttonColors(
     containerColor = PocketGreen,
     contentColor = Color.Black,
@@ -545,7 +554,7 @@ fun SkillsScreen(
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(template.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(templateDisplayName(template.name), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(template.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 Surface(

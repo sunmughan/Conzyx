@@ -3,6 +3,7 @@ package com.codeair.mhe.git.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1642,12 +1643,35 @@ private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, Str
                         Text(issue.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(4.dp))
-                    // No labels are loaded for issues (GitHubIssue carries none),
-                    // so only the real state, author and comment count are shown.
                     Text(
                         "by ${issue.user} • ${issue.comments} comments" + if (issue.createdAt.isNotBlank()) " • ${issue.createdAt}" else "",
                         fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
                     )
+                    if (issue.labels.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            issue.labels.forEach { label ->
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                ) {
+                                    Text(
+                                        label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (issue.body.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(issue.body, fontSize = 11.5.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1768,6 +1792,10 @@ private fun ActionsSection(runs: List<GitHubWorkflowRun>) {
         if (runs.isEmpty()) {
             item {
                 Text("No workflow runs loaded for this repo.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        } else {
+            item {
+                Text("Latest workflow runs", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false)
             }
         }
 

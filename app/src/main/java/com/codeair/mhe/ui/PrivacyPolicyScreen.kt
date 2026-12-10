@@ -126,6 +126,37 @@ For privacy questions or requests, open an issue in the Conzyx repository:
 https://github.com/sunmughan/Conzyx/issues
 """
 
+const val TERMS_OF_USE_MARKDOWN = """# Conzyx Terms of Use
+
+**Effective date:** December 10, 2026
+
+## What Conzyx is
+
+Conzyx is a local-first Android development workspace. You use it to build and manage your own software projects from your device.
+
+## Your code stays yours
+
+Projects, files, prompts and checkpoints you create in Conzyx belong to you. Conzyx does not claim ownership of your work.
+
+## What you agree to
+
+- Use Conzyx only for work you have the right to do: your own projects, or projects you are authorised to change.
+- Do not use Conzyx to break into systems, accounts or devices you do not own or are not authorised to test.
+- Only run code and install dependencies you trust. Commands and agent runs act on your device with the permissions you grant.
+
+## AI providers and other services
+
+When you connect an AI provider, GitHub, or another external service, that service's own terms govern what it does with the content you send it. Conzyx does not control those services.
+
+## No warranty
+
+Conzyx is provided as-is, without warranty of any kind. Agent runs, terminal commands and builds can change or delete files in your projects; checkpoints exist so you can roll back, and you are responsible for keeping your own backups of work that matters.
+
+## Changes
+
+These terms may change as Conzyx changes. Material changes will be reflected by updating the effective date above.
+"""
+
 @Composable
 private fun PrivacyShortLine(title: String, body: String) {
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -139,6 +170,7 @@ private fun PrivacyShortLine(title: String, body: String) {
 fun PrivacyPolicyScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showTerms: Boolean = false,
 ) {
     BackHandler(onBack = onBack)
 
@@ -148,7 +180,7 @@ fun PrivacyPolicyScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Privacy Policy",
+                        text = if (showTerms) "Terms of use" else "Privacy Policy",
                         fontWeight = FontWeight.SemiBold,
                     )
                 },
@@ -178,42 +210,60 @@ fun PrivacyPolicyScreen(
         ) {
             // The design's short lines (10.35), above the full text.
             Text(
-                text = "How Conzyx handles your data, in short lines.",
+                text = if (showTerms) "The short version of the Conzyx terms."
+                else "How Conzyx handles your data, in short lines.",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(8.dp))
-            PrivacyShortLine(
-                title = "Your code",
-                body = "Project files are used only to run the tasks you start.",
-            )
-            PrivacyShortLine(
-                title = "Secrets",
-                body = "MCP keys and tokens are encrypted and never shown in output.",
-            )
-            PrivacyShortLine(
-                title = "Checkpoints",
-                body = "Stored for your projects, deleted when the project is deleted.",
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            // Real links, above the static text: the published policy
-            // opens in the browser. Account deletion is in-app (see the
-            // policy's Retention section); there is no deletion URL.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Published policy:",
-                    style = MaterialTheme.typography.bodyMedium,
+            if (showTerms) {
+                PrivacyShortLine(
+                    title = "Your code",
+                    body = "Your projects, files and checkpoints belong to you.",
                 )
-                TextButton(onClick = { uriHandler.openUri(CONZYX_PRIVACY_POLICY_URL) }) {
-                    Text(text = "telegra.ph/Conzyx-Privacy-Policy-10-23")
-                }
+                PrivacyShortLine(
+                    title = "Use it lawfully",
+                    body = "Only work on projects you own or are authorised to change.",
+                )
+                PrivacyShortLine(
+                    title = "No warranty",
+                    body = "Conzyx is provided as-is; keep your own backups of work that matters.",
+                )
+            } else {
+                PrivacyShortLine(
+                    title = "Your code",
+                    body = "Project files are used only to run the tasks you start.",
+                )
+                PrivacyShortLine(
+                    title = "Secrets",
+                    body = "MCP keys and tokens are encrypted and never shown in output.",
+                )
+                PrivacyShortLine(
+                    title = "Checkpoints",
+                    body = "Stored for your projects, deleted when the project is deleted.",
+                )
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            if (!showTerms) {
+                // Real links, above the static text: the published policy
+                // opens in the browser. Account deletion is in-app (see the
+                // policy's Retention section); there is no deletion URL.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Published policy:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(onClick = { uriHandler.openUri(CONZYX_PRIVACY_POLICY_URL) }) {
+                        Text(text = "telegra.ph/Conzyx-Privacy-Policy-10-23")
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
             MarkdownText(
-                markdown = PRIVACY_POLICY_MARKDOWN.trimIndent(),
+                markdown = if (showTerms) TERMS_OF_USE_MARKDOWN.trimIndent() else PRIVACY_POLICY_MARKDOWN.trimIndent(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(32.dp))

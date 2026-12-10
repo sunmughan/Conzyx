@@ -321,6 +321,9 @@ class TerminalCoordinator(
                 persistTerminalState(project.id)
                 refreshProjectFiles()
             }
+            // Offline CI: the recorded check run has finished, whatever its
+            // result; the bundle screen reports it Done instead of Live.
+            runCatching { AppPreferences(host.appContext).offlineCheckRunning = false }
             projectTerminalProcess = null
             projectTerminalProjectId = null
             projectTerminalStopRequested = false

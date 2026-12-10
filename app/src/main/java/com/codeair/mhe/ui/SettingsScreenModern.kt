@@ -205,6 +205,7 @@ fun SettingsScreen(
     onToggleAutoUpdateToolsAndSkills: (Boolean) -> Unit = {},
     onUpdateAllToolsAndSkills: () -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit = {},
+    onOpenTermsOfUse: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     authViewModel: AuthViewModel? = null,
     onNavigateToAuth: () -> Unit = {},
@@ -924,33 +925,9 @@ fun SettingsScreen(
                 }
             }
 
-            // No Integrations section existed: this is the Settings →
-            // Integrations → Voice row the Voice screen is opened from.
-            item {
-                SettingsAccordion(
-                    title = "Integrations",
-                    subtitle = "Voice · Mic commands on this device",
-                    icon = Icons.Default.Mic,
-                    expanded = expanded == SettingsSection.INTEGRATIONS,
-                    onClick = { toggle(SettingsSection.INTEGRATIONS) },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenVoice() },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Voice", fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, softWrap = false)
-                            Text("Mic commands on this device", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
+            // Deleted 2026-12-10: a second "Integrations" accordion lived
+            // here with the same expanded state as the real one above; the
+            // Voice row already exists inside that accordion.
 
             item {
                 val installedCount = state.installedDevStacks.count { it != DevStack.WEB }
@@ -1691,6 +1668,35 @@ fun SettingsScreen(
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "View privacy policy",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenTermsOfUse() }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Default.Description,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Terms of use", fontWeight = FontWeight.Medium)
+                        Text(
+                            "What you can do with Conzyx, and what it does not promise",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "View terms of use",
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -37,6 +37,7 @@ data class GitHubIssue(
     val htmlUrl: String,
     val createdAt: String = "",
     val body: String = "",
+    val labels: List<String> = emptyList(),
 )
 
 data class GitHubPullRequest(
@@ -164,6 +165,11 @@ open class GitHubClient {
                         htmlUrl = item.optString("html_url", ""),
                         createdAt = item.optString("created_at", ""),
                         body = item.optString("body", ""),
+                        labels = item.optJSONArray("labels")?.let { array ->
+                            (0 until array.length()).mapNotNull { index ->
+                                array.optJSONObject(index)?.optString("name")?.takeIf { it.isNotBlank() }
+                            }
+                        }.orEmpty(),
                     )
                 )
             }

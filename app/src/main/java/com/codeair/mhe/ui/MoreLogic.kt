@@ -77,18 +77,22 @@ data class OfflineBundleStep(
 )
 
 /**
- * Maps real, checkable facts onto the four bundle steps. Steps 3-4 stay
- * PENDING with an honest label until an offline check run is actually
- * recorded: no local offline check runner exists yet, so no numbers are
- * invented for them. The 68.8 MB core runtime size is the figure the app
- * itself already reports for the bundled core runtime.
+ * Maps real, checkable facts onto the four bundle steps. Steps 3-4 report
+ * the last real offline check run and report saved by the app (see
+ * MainViewModel.runOfflineChecks / saveOfflineCheckReport); until one is
+ * recorded they stay PENDING with an honest label — no numbers invented.
+ * The 68.8 MB core runtime size is the figure the app itself already
+ * reports for the bundled core runtime.
  */
 fun offlineBundleSteps(
     fileCount: Int?,
     offlineBundlesBakedIn: Boolean,
     runtimeSetupComplete: Boolean,
-    checksRun: Boolean = false,
-    reportSaved: Boolean = false,
+    lastCheckAtMillis: Long = 0L,
+    lastCheckCommand: String = "",
+    checksRunning: Boolean = false,
+    lastReportAtMillis: Long = 0L,
+    nowMillis: Long = System.currentTimeMillis(),
 ): List<OfflineBundleStep> = listOf(
     OfflineBundleStep(
         number = 1,
@@ -113,14 +117,22 @@ fun offlineBundleSteps(
     OfflineBundleStep(
         number = 3,
         title = "Run offline checks",
-        detail = if (checksRun) "Tests with network off" else "No offline check run recorded yet",
-        state = if (checksRun) BundleStepState.DONE else BundleStepState.PENDING,
+        detail = when {
+            checksRunning -> "Running ${lastCheckCommand.ifBlank { "tests" }} with network off"
+            lastCheckAtMillis > 0L -> "${lastCheckCommand.ifBlank { "Tests" }} · ${relativeTimeLabel(nowMillis, lastCheckAtMillis)}"
+            else -> "No offline check run recorded yet"
+        },
+        state = when {
+            checksRunning -> BundleStepState.IN_PROGRESS
+            lastCheckAtMillis > 0L -> BundleStepState.DONE
+            else -> BundleStepState.PENDING
+        },
     ),
     OfflineBundleStep(
         number = 4,
         title = "Save report",
-        detail = if (reportSaved) "Attached to the run" else "No report saved yet",
-        state = if (reportSaved) BundleStepState.DONE else BundleStepState.PENDING,
+        detail = if (lastReportAtMillis > 0L) "Saved ${relativeTimeLabel(nowMillis, lastReportAtMillis)}" else "No report saved yet",
+        state = if (lastReportAtMillis > 0L) BundleStepState.DONE else BundleStepState.PENDING,
     ),
 )
 

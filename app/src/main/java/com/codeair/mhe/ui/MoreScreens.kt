@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -340,7 +341,14 @@ fun MoreSearchScreen(
 // ---- 3. Offline CI bundle --------------------------------------------------
 
 @Composable
-fun OfflineCiBundleScreen(steps: List<OfflineBundleStep>, onBack: () -> Unit) {
+fun OfflineCiBundleScreen(
+    steps: List<OfflineBundleStep>,
+    onBack: () -> Unit,
+    canRunChecks: Boolean = false,
+    onRunChecks: () -> Unit = {},
+    canSaveReport: Boolean = false,
+    onSaveReport: () -> Unit = {},
+) {
     MoreScaffold(title = "Offline CI bundle", onBack = onBack) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
@@ -390,6 +398,34 @@ fun OfflineCiBundleScreen(steps: List<OfflineBundleStep>, onBack: () -> Unit) {
                         maxLines = 1,
                         softWrap = false,
                     )
+                }
+            }
+            item {
+                // Steps 3-4 are real actions, not placeholders: Run checks
+                // executes the project's detected test command in the
+                // terminal and records the run; Save report writes it to a
+                // file in the project.
+                Button(
+                    onClick = onRunChecks,
+                    enabled = canRunChecks,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                ) {
+                    Text("Run offline checks", maxLines = 1, softWrap = false)
+                }
+                if (!canRunChecks) {
+                    Text(
+                        "Open a project with a test command to run checks.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSaveReport,
+                    enabled = canSaveReport,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                ) {
+                    Text("Save report", maxLines = 1, softWrap = false)
                 }
             }
             item {

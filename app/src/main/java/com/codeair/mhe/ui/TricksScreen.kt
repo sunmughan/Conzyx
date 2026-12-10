@@ -511,13 +511,11 @@ fun TricksScreen() {
                     route = "detail"
                 },
                 onTryTrick = { trick ->
-                    // Only the daily report runs locally today; the other
-                    // templates are armed recipes, so trying one opens it.
-                    if (trick.template == TrickTemplate.DAILY_REPORT) runDailyReport(trick)
-                    else {
-                        detailId = trick.id
-                        route = "detail"
-                    }
+                    // Every template runs the same local runner (the detail
+                    // screen's "Run this trick" already does); opening the
+                    // detail instead left Try it dead for Repo watcher and
+                    // Auto reply.
+                    runDailyReport(trick)
                 },
                 onToggle = { trick, enabled -> updateTrick(trick.copy(enabled = enabled)) },
                 onBuild = { route = "build" },

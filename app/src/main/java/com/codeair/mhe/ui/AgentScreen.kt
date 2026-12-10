@@ -895,7 +895,39 @@ fun AgentScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // ── 1. Compact 3-Way Segmented Engine Selector ──
+            // ── 1. Role agents list (HTML §4): the role list leads the
+            // screen, as in the design; the provider selector below picks
+            // the engine the roles run on. One row per role preset with a
+            // Ready / Idle badge, a search field, and a "+" that adds a
+            // custom role preset.
+            item {
+                AgentListSection(
+                    state = state,
+                    roles = filterRoleAgents(allRoles, roleSearch),
+                    searchQuery = roleSearch,
+                    onSearch = { roleSearch = it },
+                    onAddRole = { showAddRole = true },
+                    onView = { role -> viewedRoleId = role.id },
+                    onRunRole = onRunRole,
+                    onInstallAgent = onInstallAgent,
+                    onRemoveRole = onRemoveRole,
+                    viewedRole = viewedRole,
+                    activeRoleId = viewedRoleId,
+                )
+            }
+            if (showAddRole) {
+                item {
+                    AddRoleDialog(
+                        onDismiss = { showAddRole = false },
+                        onAdd = { name, description, provider, instructions ->
+                            onAddRole(name, description, provider, instructions)
+                            showAddRole = false
+                        },
+                    )
+                }
+            }
+
+            // ── 1b. Compact 3-Way Segmented Engine Selector ──
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Surface(
@@ -1203,35 +1235,6 @@ fun AgentScreen(
                             )
                         }
                     }
-                }
-            }
-
-            // ── 1b. Role agents list (HTML §4): one row per role preset
-            // with a Ready / Idle badge driven by its real provider, a
-            // search field, and a "+" that adds a custom role preset.
-            // The tabs above stay the provider selector.
-            item {
-                AgentListSection(
-                    state = state,
-                    roles = filterRoleAgents(allRoles, roleSearch),
-                    searchQuery = roleSearch,
-                    onSearch = { roleSearch = it },
-                    onAddRole = { showAddRole = true },
-                    onView = { role -> viewedRoleId = role.id },
-                    onRunRole = onRunRole,
-                    onInstallAgent = onInstallAgent,
-                    onRemoveRole = onRemoveRole,
-                )
-            }
-            if (showAddRole) {
-                item {
-                    AddRoleDialog(
-                        onDismiss = { showAddRole = false },
-                        onAdd = { name, description, provider, instructions ->
-                            onAddRole(name, description, provider, instructions)
-                            showAddRole = false
-                        },
-                    )
                 }
             }
 
@@ -1554,6 +1557,8 @@ private fun AgentListSection(
     onRunRole: (RoleAgent) -> Unit,
     onInstallAgent: (AgentKind) -> Unit,
     onRemoveRole: (String) -> Unit,
+    viewedRole: RoleAgent? = null,
+    activeRoleId: String? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1565,7 +1570,7 @@ private fun AgentListSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Agents", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
                 Text(
-                    "${roles.size} roles",
+                    "${roles.size} installed",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1584,6 +1589,23 @@ private fun AgentListSection(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             )
+            // HTML §4: one "Run an agent" button runs the viewed role.
+            val runTarget = viewedRole ?: roles.firstOrNull()
+            Button(
+                onClick = { runTarget?.let { onRunRole(it) } },
+                enabled = runTarget != null,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                Text(
+                    "Run an agent",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
             if (roles.isEmpty()) {
                 Text(
                     "No agents match \"$searchQuery\".",
@@ -1614,7 +1636,7 @@ private fun AgentListSection(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             Spacer(Modifier.width(8.dp))
-                            RoleStatusBadge(role, state)
+                            RoleStatusBadge(role, state, activeRoleId = activeRoleId)
                         }
                         Text(
                             role.description,
@@ -2325,16 +2347,19 @@ private fun TeamStatusSection(
     }
 }
 
-/** Ready / Idle / Not installed badge for one role, from its real provider's install state. */
+/** Ready / Idle / Not installed badge for one role, from its real provider's install state.
+ * Only the active (viewed) role reads Ready — the others share the same
+ * engine but are idle until run, as in the design (Builder Ready, rest Idle). */
 @Composable
-private fun RoleStatusBadge(role: RoleAgent, state: AppUiState) {
+private fun RoleStatusBadge(role: RoleAgent, state: AppUiState, activeRoleId: String? = null) {
     val provider = role.provider ?: state.agentKind
     val installed = provider == AgentKind.CUSTOM || provider == state.agentKind ||
         state.installedAgentVersions.containsKey(provider)
     val (label, ready) = when {
-        provider == state.agentKind -> "Ready" to true
-        installed -> "Idle" to false
-        else -> "Not installed" to false
+        !installed -> "Not installed" to false
+        activeRoleId != null && role.id == activeRoleId -> "Ready" to true
+        activeRoleId == null && provider == state.agentKind -> "Ready" to true
+        else -> "Idle" to false
     }
     Surface(
         shape = RoundedCornerShape(50),

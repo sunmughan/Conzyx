@@ -261,6 +261,23 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getLong("last_trick_streak_reminder_day", -1L)
         set(value) { preferences.edit().putLong("last_trick_streak_reminder_day", value).commit() }
 
+    /** Offline CI bundle (More → Offline CI): the last real check run, so
+     * steps 3–4 report what actually ran instead of permanent placeholders. */
+    var offlineCheckAtMillis: Long
+        get() = preferences.getLong("offline_check_at_millis", 0L)
+        set(value) { preferences.edit().putLong("offline_check_at_millis", value).commit() }
+
+    var offlineCheckCommand: String
+        get() = preferences.getString("offline_check_command", "") ?: ""
+        set(value) { preferences.edit().putString("offline_check_command", value).commit() }
+
+    var offlineCheckRunning: Boolean
+        get() = preferences.getBoolean("offline_check_running", false)
+        set(value) { preferences.edit().putBoolean("offline_check_running", value).commit() }
+
+    var offlineReportAtMillis: Long
+        get() = preferences.getLong("offline_report_at_millis", 0L)
+        set(value) { preferences.edit().putLong("offline_report_at_millis", value).commit() }
 
     fun saveProvider(profile: ProviderProfile, agent: AgentKind? = null) {
         val editor = preferences.edit()
