@@ -33,6 +33,8 @@ data class BlueprintProjectStructure(
     val checkpointFiles: List<String> = emptyList(),
     val workflowFiles: List<String> = emptyList(),
     val testFiles: List<String> = emptyList(),
+    /** Total snapshots in the project checkpoint store; 0 when none exist. */
+    val checkpointCount: Int = 0,
 )
 
 /** Display label for a picked provider, matching the generated-output screen. */
@@ -81,8 +83,8 @@ fun generateBlueprintPlan(
             "list" in words -> " with a list"
             else -> ""
         }
-        if (existing != null) "Update $existing to add the $title screen$detail."
-        else "Add $title screen$detail (ui/$fileName)."
+        if (existing != null) "Update the $title screen$detail."
+        else "Add $title screen$detail."
     } else {
         val target = relevant.firstOrNull()
             ?: "$projectName${if (branch.isNotBlank()) ", $branch branch" else ""}"
@@ -93,6 +95,10 @@ fun generateBlueprintPlan(
     // (one meta.json per snapshot); anything else wires into the closest
     // real file, or the app navigation and state when there is none.
     val wireStep = when {
+        // The latest checkpoint is the Nth snapshot, so "checkpoint N" is
+        // the real number; with no snapshots yet, name the format instead.
+        mentionsCheckpoint && structure.checkpointCount > 0 ->
+            "Wire restore to checkpoint ${structure.checkpointCount} format."
         mentionsCheckpoint -> "Wire restore to the checkpoint snapshot format (meta.json per snapshot)."
         relevant.firstOrNull() != null -> "Wire it into ${relevant.first()}."
         else -> "Wire it into the app navigation and state."
@@ -196,12 +202,12 @@ fun scanBlueprintProjectStructure(workspaceRoot: File, checkpointsDir: File? = n
     if (workspaceRoot.isDirectory) walk(workspaceRoot, 0)
     // The app's own checkpoint store lives outside the workspace: one
     // meta.json per snapshot, which is the format the plan wires into.
-    checkpointsDir?.takeIf { it.isDirectory }?.listFiles()
-        ?.filter { it.isDirectory }
-        ?.sortedBy { it.name }
-        ?.take(5)
-        ?.forEach { checkpoints += "checkpoints/${it.name}/meta.json" }
-    return BlueprintProjectStructure(screens, checkpoints, workflows, tests)
+    // The total snapshot count is the latest checkpoint's real number.
+    val snapshotDirs = checkpointsDir?.takeIf { it.isDirectory }?.listFiles()
+        ?.filter { it.isDirectory } ?: emptyList()
+    snapshotDirs.sortedBy { it.name }.take(5)
+        .forEach { checkpoints += "checkpoints/${it.name}/meta.json" }
+    return BlueprintProjectStructure(screens, checkpoints, workflows, tests, checkpointCount = snapshotDirs.size)
 }
 
 private fun isCodeFile(name: String): Boolean =

@@ -1,5 +1,6 @@
 package com.codeair.mhe.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,8 +46,7 @@ import com.codeair.mhe.ui.theme.PocketGreen
  * takes the real goal text plus the real project, and generates a plan
  * from them. The output shows the real inputs, the numbered plan, and
  * buttons to run the plan or edit the inputs. A saved generation is
- * shown on reopen; "No blueprint generated yet" appears only when
- * nothing has ever been generated.
+ * shown on reopen; an empty setup state is just the setup phone.
  */
 @Composable
 fun BlueprintScreen(
@@ -70,6 +71,8 @@ fun BlueprintScreen(
     }
     var goal by rememberSaveable { mutableStateOf(generation?.input?.goal.orEmpty()) }
     var showOutput by rememberSaveable { mutableStateOf(generation != null) }
+    var validationHint by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     LaunchedEffect(generation) { if (generation != null) showOutput = true }
 
     // A saved GitHub-MCP choice outlives a removed server: fall back to
@@ -79,8 +82,9 @@ fun BlueprintScreen(
     } else {
         provider
     }
-    val canContinue = effectiveProvider != BlueprintProviderChoice.NONE &&
-        goal.isNotBlank() && projectName.isNotBlank()
+    // Enabled whenever a provider other than "No provider" is picked;
+    // goal/project are validated on tap instead of disabling the button.
+    val canContinue = effectiveProvider != BlueprintProviderChoice.NONE
 
     Column(
         modifier
@@ -104,13 +108,6 @@ fun BlueprintScreen(
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (generation == null) {
-                Text(
-                    text = "No blueprint generated yet.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -121,22 +118,28 @@ fun BlueprintScreen(
                     ProviderRow(
                         title = "Conzyx Agent",
                         subtitle = "Built in, ready to use",
-                        detail = "Using ${currentProfile.kind.title} · ${currentProfile.model}",
+                        detail = null,
                         selected = effectiveProvider == BlueprintProviderChoice.CONZYX_AGENT,
                         enabled = true,
                         onClick = { provider = BlueprintProviderChoice.CONZYX_AGENT },
                     )
                     ProviderRow(
                         title = "GitHub MCP tools",
-                        subtitle = if (githubMcpAvailable) {
-                            "Adds repo context to the output"
-                        } else {
-                            "Not installed — install GitHub MCP in Skills to add repo context"
-                        },
+                        subtitle = "Adds repo context to the output",
                         detail = null,
                         selected = effectiveProvider == BlueprintProviderChoice.WITH_GITHUB_MCP,
-                        enabled = githubMcpAvailable,
-                        onClick = { provider = BlueprintProviderChoice.WITH_GITHUB_MCP },
+                        enabled = true,
+                        onClick = {
+                            if (githubMcpAvailable) {
+                                provider = BlueprintProviderChoice.WITH_GITHUB_MCP
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Not installed — install GitHub MCP in Skills to add repo context",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
                     )
                     ProviderRow(
                         title = "No provider",
@@ -149,23 +152,30 @@ fun BlueprintScreen(
                     )
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Project",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = projectName.ifBlank { "No project open" },
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Project",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = projectName.ifBlank { "No project open" },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             OutlinedTextField(
                 value = goal,
@@ -178,15 +188,17 @@ fun BlueprintScreen(
                 shape = RoundedCornerShape(12.dp),
                 colors = searchFieldColors(),
             )
-            if (projectName.isBlank()) {
-                Text(
-                    text = "Open a project to generate a blueprint.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             Button(
-                onClick = { onGenerate(goal.trim(), effectiveProvider) },
+                onClick = {
+                    when {
+                        goal.isBlank() -> validationHint = "Enter a goal for the blueprint first."
+                        projectName.isBlank() -> validationHint = "Open a project to generate a blueprint."
+                        else -> {
+                            validationHint = null
+                            onGenerate(goal.trim(), effectiveProvider)
+                        }
+                    }
+                },
                 enabled = canContinue,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -196,6 +208,13 @@ fun BlueprintScreen(
                 ),
             ) {
                 Text("Continue", maxLines = 1, softWrap = false)
+            }
+            validationHint?.let {
+                Text(
+                    text = it,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         } else {
             // ── Phone 2: Blueprint output ──

@@ -1,7 +1,9 @@
 package com.codeair.mhe.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -54,8 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -221,6 +225,17 @@ fun MoreSearchScreen(
         contentSearching = false
     }
     val nowMillis = remember { System.currentTimeMillis() }
+    // Latest checkpoint per project, from the real snapshot index on disk.
+    val context = LocalContext.current
+    var checkpointByProject by remember { mutableStateOf<Map<String, CheckpointSummary>>(emptyMap()) }
+    LaunchedEffect(projects) {
+        val filesDir = context.filesDir
+        checkpointByProject = withContext(Dispatchers.IO) {
+            projects.mapNotNull { project ->
+                latestCheckpointInfo(filesDir, project.id)?.let { project.id to it }
+            }.toMap()
+        }
+    }
     val groups = remember(query, projects, chats, skills, contentSearch) {
         groupMoreSearch(query, projects, chats, contentSearch?.matches.orEmpty(), skills)
     }
@@ -259,9 +274,12 @@ fun MoreSearchScreen(
                 if (groups.projects.isNotEmpty()) {
                     item { MoreGroupHeader("Projects") }
                     items(groups.projects, key = { "project_${it.id}" }) { project ->
+                        val checkpoint = checkpointByProject[project.id]
                         MoreRow(
                             title = project.name,
-                            subtitle = "Updated ${relativeTimeLabel(nowMillis, project.updatedAtMillis)}",
+                            subtitle = checkpoint?.let {
+                                "Checkpoint ${it.count}, ${relativeTimeLabel(nowMillis, it.latestMillis)}"
+                            } ?: "Updated ${relativeTimeLabel(nowMillis, project.updatedAtMillis)}",
                             icon = Icons.Default.Folder,
                         ) { onOpenProject(project) }
                         Spacer(Modifier.height(6.dp))
@@ -293,9 +311,15 @@ fun MoreSearchScreen(
                                     Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(Modifier.width(6.dp))
                                     Text(path, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text("${matches.size} hit${if (matches.size == 1) "" else "s"}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Text(matches.first().lineContent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${groups.contentHits} content hits across the project",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -363,41 +387,61 @@ fun OfflineCiBundleScreen(
                 )
             }
             items(steps, key = { it.number }) { step ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.size(32.dp),
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                            if (step.state == BundleStepState.DONE) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
-                            } else {
-                                Text("${step.number}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (step.state == BundleStepState.DONE) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                                } else {
+                                    Text("${step.number}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                }
                             }
                         }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(step.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(step.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        // State as a badge chip: orange Live, ✓ for done,
+                        // dark number badge while pending.
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (step.state == BundleStepState.IN_PROGRESS) Color(0xFFF79009) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = if (step.state == BundleStepState.IN_PROGRESS) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        ) {
+                            Text(
+                                text = when (step.state) {
+                                    BundleStepState.DONE -> "✓"
+                                    BundleStepState.IN_PROGRESS -> "Live"
+                                    BundleStepState.PENDING -> "${step.number}"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (step.state == BundleStepState.IN_PROGRESS) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(step.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        Text(step.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    // No real pack progress is tracked, so an in-progress
+                    // step gets an indeterminate bar, never a made-up %.
+                    if (step.state == BundleStepState.IN_PROGRESS) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().padding(start = 44.dp, top = 8.dp),
+                            color = Color(0xFFF79009),
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        )
                     }
-                    Text(
-                        text = when (step.state) {
-                            BundleStepState.DONE -> "Done"
-                            BundleStepState.IN_PROGRESS -> "Live"
-                            BundleStepState.PENDING -> "Pending"
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
                 }
             }
             item {
@@ -409,6 +453,7 @@ fun OfflineCiBundleScreen(
                     onClick = onRunChecks,
                     enabled = canRunChecks,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                 ) {
                     Text("Run offline checks", maxLines = 1, softWrap = false)
                 }
@@ -470,7 +515,6 @@ fun SmartNotificationsScreen(
                 }
             } else {
                 item {
-                    MoreGroupHeader("Run summary")
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -479,11 +523,16 @@ fun SmartNotificationsScreen(
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(runTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Run summary", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 if (runTimeLabel != null) {
                                     Text(runTimeLabel, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                                 }
                             }
+                            Text(runTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             if (runDetail != null) {
                                 Text(runDetail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
                             }
@@ -496,7 +545,6 @@ fun SmartNotificationsScreen(
             }
             if (needsYouTitle != null) {
                 item {
-                    MoreGroupHeader("Needs you")
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -505,21 +553,29 @@ fun SmartNotificationsScreen(
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(needsYouTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Needs you", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 if (needsYouTimeLabel != null) {
                                     Text(needsYouTimeLabel, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                                 }
                             }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(needsYouTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            }
                             if (needsYouDetail != null) {
                                 Text(needsYouDetail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
                             }
-                            Button(
-                                onClick = onOpenRun,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
-                            ) {
-                                Text("Open run", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                                Button(
+                                    onClick = onOpenRun,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                                ) {
+                                    Text("Open run", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
@@ -555,12 +611,34 @@ fun SecurityGatewayScreen(rows: List<GatewayCheckRow>, blockedCount: Int, onBack
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             item {
-                Text(
-                    "Every agent tool call passes one security check before it runs.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(56.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                    Text(
+                        "Security gateway",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        "Every agent tool call passes one security check before it runs.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
             items(rows, key = { it.title }) { row ->
                 Row(
@@ -572,29 +650,31 @@ fun SecurityGatewayScreen(rows: List<GatewayCheckRow>, blockedCount: Int, onBack
                         Text(row.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = row.verdict,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = when (row.verdict) {
-                            "Blocked" -> MaterialTheme.colorScheme.error
-                            "Pass" -> MaterialTheme.colorScheme.onSurface
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    // Verdict as a badge chip: orange for Blocked, dark for Pass.
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (row.verdict == "Blocked") Color(0xFFF79009) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = if (row.verdict == "Blocked") null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Text(
+                            text = row.verdict,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (row.verdict == "Blocked") Color.Black else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
             item {
-                if (blockedCount > 0) {
-                    Text(
-                        "$blockedCount blocked call${if (blockedCount == 1) "" else "s"} in the audit log.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
+                Text(
+                    "$blockedCount blocked call${if (blockedCount == 1) "" else "s"} in the audit log.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
                 MoreFooter("Blocked calls show the reason here and in the run trace, so nothing fails quietly.")
             }
         }

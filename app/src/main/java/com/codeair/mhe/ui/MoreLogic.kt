@@ -9,7 +9,9 @@ import com.codeair.mhe.security.AuditDecision
 import com.codeair.mhe.security.PermissionCategory
 import com.codeair.mhe.security.SecurityAuditEntry
 import com.codeair.mhe.workspace.SearchMatch
+import java.io.File
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
 
 /**
  * Pure logic for the More screens (search, offline CI bundle, smart
@@ -63,6 +65,23 @@ fun relativeTimeLabel(nowMillis: Long, timestampMillis: Long): String {
         TimeUnit.MILLISECONDS.toHours(diff) < 24 -> "${TimeUnit.MILLISECONDS.toHours(diff)} hr ago"
         else -> "today"
     }
+}
+
+/** Latest checkpoint for a project: total snapshot count + newest time. Null when none exist. */
+data class CheckpointSummary(val count: Int, val latestMillis: Long)
+
+fun latestCheckpointInfo(filesDir: File, projectId: String): CheckpointSummary? {
+    val file = File(filesDir, "checkpoints/$projectId/snapshots/checkpoints_index.json")
+    if (!file.isFile) return null
+    return runCatching {
+        val arr = JSONArray(file.readText())
+        if (arr.length() == 0) return null
+        var latest = 0L
+        for (i in 0 until arr.length()) {
+            latest = maxOf(latest, arr.getJSONObject(i).optLong("timestamp", 0L))
+        }
+        CheckpointSummary(arr.length(), latest)
+    }.getOrNull()
 }
 
 // ---- Offline CI bundle -----------------------------------------------------
@@ -194,7 +213,7 @@ fun gatewayRows(
     val shell = latestEntryFor(entries, setOf(PermissionCategory.SHELL_EXEC))
     return listOf(
         GatewayCheckRow(
-            title = "File edit",
+            title = "File edit in Conzyx",
             detail = fileEdit?.reason?.takeIf { it.isNotBlank() }
                 ?: fileEdit?.target?.takeIf { it.isNotBlank() }
                 ?: "No file edits checked yet",

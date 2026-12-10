@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Lock
@@ -34,11 +36,12 @@ import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -57,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.data.AppPreferences
+import com.codeair.mhe.network.GitHubClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -243,7 +248,7 @@ class TricksStore(private val context: Context) {
             Trick(
                 id = "trick-auto-reply",
                 name = "Auto reply trick",
-                description = "Replies to new messages with your saved greeting while you are away.",
+                description = "Replies to new issues and adds labels",
                 template = TrickTemplate.AUTO_REPLY,
                 enabled = true,
                 runs = 0,
@@ -252,7 +257,7 @@ class TricksStore(private val context: Context) {
             Trick(
                 id = "trick-repo-watcher",
                 name = "Repo watcher trick",
-                description = "Watches a repo you pick and tells you when it changes.",
+                description = "Flags failing workflows right away",
                 template = TrickTemplate.REPO_WATCHER,
                 enabled = true,
                 runs = 0,
@@ -261,7 +266,7 @@ class TricksStore(private val context: Context) {
             Trick(
                 id = "trick-daily-report",
                 name = "Daily report trick",
-                description = "Builds a short report of your projects for today.",
+                description = "Sends a morning summary of runs",
                 template = TrickTemplate.DAILY_REPORT,
                 enabled = true,
                 runs = 0,
@@ -301,12 +306,96 @@ internal fun weekDays(): List<Long> {
 
 internal val weekDayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
 
+internal val weekDayNames = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+/** Streak celebration as a full screen, matching the design: orange
+ * gradient card, big streak number, weekday chips with day names and a
+ * ✓ under done days, real progress toward Trick Master, green Continue. */
+@Composable
+private fun StreakCelebrationScreen(
+    streak: Int,
+    tricksBuilt: Int,
+    runDays: Set<Long>,
+    onContinue: () -> Unit,
+) {
+    val days = weekDays()
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .background(
+                    brush = Brush.linearGradient(listOf(Color(0xFFFF9A3D), Color(0xFFF79009))),
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("🔥 TRICK STREAK", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                Text("$streak", fontSize = 84.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                Text("$streak Day Trick Streak!", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                Text(
+                    "You built a trick with Conzyx $streak ${if (streak == 1) "day" else "days"} in a row.",
+                    fontSize = 13.sp,
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    days.forEachIndexed { index, day ->
+                        val ran = day in runDays
+                        Column(
+                            Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(weekDayNames[index], fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                            Box(
+                                modifier = Modifier.size(30.dp)
+                                    .background(
+                                        color = Color.White.copy(alpha = if (ran) 0.35f else 0.15f),
+                                        shape = RoundedCornerShape(8.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (ran) Text("✓", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text("Tricks built $tricksBuilt of 25 for Trick Master", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        LinearProgressIndicator(
+            progress = { (tricksBuilt / 25f).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xFFF79009),
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        Button(
+            onClick = onContinue,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+        ) {
+            Text("Continue", maxLines = 1, softWrap = false)
+        }
+        Text(
+            if (tricksBuilt < 25) "Next badge: Trick Master at 25 tricks built." else "Trick Master earned.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 private fun formatDate(millis: Long): String =
     SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(millis))
 
 @Composable
 fun TricksScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val store = remember { TricksStore(context) }
     var tricks by remember { mutableStateOf(store.loadTricks()) }
     var runDays by remember { mutableStateOf(store.loadRunDays()) }
@@ -315,6 +404,7 @@ fun TricksScreen() {
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var celebrationStreak by remember { mutableStateOf<Int?>(null) }
     var reportText by remember { mutableStateOf<String?>(null) }
+    var reportTitle by remember { mutableStateOf("Daily report") }
 
     fun refresh() {
         tricks = store.loadTricks()
@@ -339,69 +429,55 @@ fun TricksScreen() {
         }
         store.recordRunDay(today)
         updateTrick(trick.copy(runs = trick.runs + 1))
+        reportTitle = "Daily report"
         reportText = lines
         if (isNewStreakDay) celebrationStreak = currentStreak(store.loadRunDays())
     }
 
-    BackHandler(enabled = route != "list") { route = "list" }
-
-    celebrationStreak?.let { streak ->
-        val days = weekDays()
-        val today = epochDay(System.currentTimeMillis())
-        AlertDialog(
-            onDismissRequest = { celebrationStreak = null },
-            title = { Text("🔥 TRICK STREAK", maxLines = 1, softWrap = false) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("$streak Day Trick Streak!", fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    Text("You built a trick with Conzyx $streak ${if (streak == 1) "day" else "days"} in a row.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        days.forEachIndexed { index, day ->
-                            val ran = day in runDays
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .background(
-                                        color = if (ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(9.dp),
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (day == today && !ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        shape = RoundedCornerShape(9.dp),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    weekDayLetters[index],
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (ran) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+    // Repo watcher "Try it": a real on-demand check of the trick's repo
+    // workflows (unauthenticated, so public repos only). With no repo
+    // picked there is nothing to check — open the detail instead.
+    fun checkRepoWatcher(trick: Trick) {
+        val repo = trick.target.trim()
+        if (repo.isBlank() || !repo.contains("/")) {
+            detailId = trick.id
+            route = "detail"
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val today = epochDay(System.currentTimeMillis())
+            val isNewStreakDay = today !in store.loadRunDays()
+            val result = runCatching { GitHubClient().listWorkflowRuns("", repo) }.getOrNull()
+            val text = when {
+                result == null -> "Could not reach GitHub for $repo. Check the repo name and network, then try again."
+                result.isEmpty() -> "No workflow runs found for $repo."
+                else -> {
+                    val failing = result.filter { it.conclusion == "failure" }
+                    val latest = result.maxByOrNull { it.runNumber }
+                    buildString {
+                        append("Repo watcher — $repo\n")
+                        latest?.let {
+                            append("Latest run: ${it.name} — ${it.status}${it.conclusion?.let { c -> ", $c" } ?: ""}\n")
                         }
+                        append("Failing runs: ${failing.size} of ${result.size}")
                     }
-                    Text("Tricks built ${tricks.size} of 25 for Trick Master", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (tricks.size < 25) "Next badge: Trick Master at 25 tricks built." else "Trick Master earned.",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { celebrationStreak = null }) {
-                    Text("Continue", maxLines = 1, softWrap = false)
-                }
-            },
-        )
+            }
+            store.recordRunDay(today)
+            updateTrick(trick.copy(runs = trick.runs + 1))
+            reportTitle = "Repo watcher"
+            reportText = text
+            if (isNewStreakDay) celebrationStreak = currentStreak(store.loadRunDays())
+        }
     }
+
+    BackHandler(enabled = celebrationStreak != null) { celebrationStreak = null }
+    BackHandler(enabled = celebrationStreak == null && route != "list") { route = "list" }
 
     reportText?.let { text ->
         AlertDialog(
             onDismissRequest = { reportText = null },
-            title = { Text("Daily report", maxLines = 1, softWrap = false) },
+            title = { Text(reportTitle, maxLines = 1, softWrap = false) },
             text = { Text(text) },
             confirmButton = {
                 TextButton(
@@ -423,7 +499,15 @@ fun TricksScreen() {
         )
     }
 
-    when (route) {
+    // Streak celebration is a full screen, replacing the list while shown.
+    if (celebrationStreak != null) {
+        StreakCelebrationScreen(
+            streak = celebrationStreak!!,
+            tricksBuilt = tricks.size,
+            runDays = runDays,
+            onContinue = { celebrationStreak = null },
+        )
+    } else when (route) {
         "detail" -> {
             val trick = tricks.firstOrNull { it.id == detailId }
             if (trick == null) {
@@ -461,9 +545,9 @@ fun TricksScreen() {
                                 template = template,
                                 target = target.trim(),
                                 description = when (template) {
-                                    TrickTemplate.DAILY_REPORT -> "Builds a short report of your projects for today."
-                                    TrickTemplate.REPO_WATCHER -> "Watches ${target.ifBlank { "a repo you pick" }} and tells you when it changes."
-                                    TrickTemplate.AUTO_REPLY -> "Replies to new messages with your saved greeting while you are away."
+                                    TrickTemplate.DAILY_REPORT -> "Sends a morning summary of runs"
+                                    TrickTemplate.REPO_WATCHER -> "Flags failing workflows right away"
+                                    TrickTemplate.AUTO_REPLY -> "Replies to new issues and adds labels"
                                 },
                             ),
                         )
@@ -482,9 +566,9 @@ fun TricksScreen() {
                         description = if (steps.isNotEmpty()) {
                             "Saved from a chat that worked."
                         } else when (template) {
-                            TrickTemplate.DAILY_REPORT -> "Builds a short report of your projects for today."
-                            TrickTemplate.REPO_WATCHER -> "Watches ${target.ifBlank { "a repo you pick" }} and tells you when it changes."
-                            TrickTemplate.AUTO_REPLY -> "Replies to new messages with your saved greeting while you are away."
+                            TrickTemplate.DAILY_REPORT -> "Sends a morning summary of runs"
+                            TrickTemplate.REPO_WATCHER -> "Flags failing workflows right away"
+                            TrickTemplate.AUTO_REPLY -> "Replies to new issues and adds labels"
                         },
                         template = template,
                         enabled = true,
@@ -497,6 +581,14 @@ fun TricksScreen() {
                     )
                     store.saveTricks(tricks + created)
                     refresh()
+                    // Building on a consecutive day is what the streak
+                    // celebrates, so it fires here, not only on a report run.
+                    val today = epochDay(System.currentTimeMillis())
+                    if (today !in runDays) {
+                        store.recordRunDay(today)
+                        refresh()
+                        celebrationStreak = currentStreak(store.loadRunDays())
+                    }
                     route = "list"
                 },
             )
@@ -511,13 +603,19 @@ fun TricksScreen() {
                     route = "detail"
                 },
                 onTryTrick = { trick ->
-                    // Every template runs the same local runner (the detail
-                    // screen's "Run this trick" already does); opening the
-                    // detail instead left Try it dead for Repo watcher and
-                    // Auto reply.
-                    runDailyReport(trick)
+                    // "Try it" runs the tapped trick's own action: the daily
+                    // report builds a report, the repo watcher checks the
+                    // repo's workflows now. Auto reply has no safe on-demand
+                    // run, so it opens the detail instead.
+                    when (trick.template) {
+                        TrickTemplate.DAILY_REPORT -> runDailyReport(trick)
+                        TrickTemplate.REPO_WATCHER -> checkRepoWatcher(trick)
+                        TrickTemplate.AUTO_REPLY -> {
+                            detailId = trick.id
+                            route = "detail"
+                        }
+                    }
                 },
-                onToggle = { trick, enabled -> updateTrick(trick.copy(enabled = enabled)) },
                 onBuild = { route = "build" },
             )
         }
@@ -531,21 +629,22 @@ private fun TricksListScreen(
     projectCount: Int,
     onOpenTrick: (String) -> Unit,
     onTryTrick: (Trick) -> Unit,
-    onToggle: (Trick, Boolean) -> Unit,
     onBuild: () -> Unit,
 ) {
     val streak = currentStreak(runDays)
-    val enabledTricks = tricks.filter { it.enabled }
-    val trickOfTheDay = if (enabledTricks.isEmpty()) null else {
-        val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-        enabledTricks[dayOfYear % enabledTricks.size]
-    }
+    // Trick of the day is pinned to the Repo watcher trick, not rotated.
+    val trickOfTheDay = tricks.firstOrNull { it.template == TrickTemplate.REPO_WATCHER }
     val days = weekDays()
     val today = epochDay(System.currentTimeMillis())
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("My Tricks", maxLines = 1, softWrap = false) },
+            actions = {
+                IconButton(onClick = onBuild) {
+                    Icon(Icons.Default.Add, contentDescription = "Build a new trick", tint = PocketGreen)
+                }
+            },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
         )
         LazyColumn(
@@ -554,51 +653,56 @@ private fun TricksListScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Bolt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("🔥 $streak ${if (streak == 1) "day" else "days"} streak", fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                Text("Build again tomorrow", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("Tricks built — ${tricks.size}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                                Text("Across $projectCount ${if (projectCount == 1) "project" else "projects"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                            }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Tricks built", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Text("${tricks.size}", fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text("Across $projectCount ${if (projectCount == 1) "project" else "projects"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            days.forEachIndexed { index, day ->
-                                val ran = day in runDays
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(34.dp)
-                                        .background(
-                                            color = if (ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                            shape = RoundedCornerShape(9.dp),
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (day == today && !ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                            shape = RoundedCornerShape(9.dp),
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        weekDayLetters[index],
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (ran) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Trick streak", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            Text("🔥 $streak ${if (streak == 1) "day" else "days"}", fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text("Build again tomorrow", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    days.forEachIndexed { index, day ->
+                        val ran = day in runDays
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .background(
+                                    color = if (ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(9.dp),
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (day == today && !ran) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = RoundedCornerShape(9.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                weekDayLetters[index],
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (ran) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -615,10 +719,30 @@ private fun TricksListScreen(
                             Text("Trick of the day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                             Spacer(Modifier.height(4.dp))
                             Text(trick.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            Text(trick.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "Watches your repo and flags failing workflows the moment they break.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Spacer(Modifier.height(10.dp))
-                            TextButton(onClick = { onTryTrick(trick) }) {
-                                Text("Try it", maxLines = 1, softWrap = false)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.clickable { onTryTrick(trick) },
+                                ) {
+                                    Text(
+                                        "Try it",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
@@ -628,6 +752,7 @@ private fun TricksListScreen(
             item {
                 val badges = trickBadgeStates(tricks.size, streak)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Trick badges", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         badges.take(2).forEach { badge ->
                             TrickBadge(badge, modifier = Modifier.weight(1f))
@@ -664,18 +789,19 @@ private fun TricksListScreen(
                         Column(Modifier.weight(1f)) {
                             Text(trick.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             Text(trick.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${trick.runs} runs", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Switch(
-                                checked = trick.enabled,
-                                onCheckedChange = { onToggle(trick, it) },
-                            )
+                        // Badge only: enable/disable lives on the detail
+                        // screen's Active toggle.
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        ) {
                             Text(
                                 if (trick.enabled) "Live" else "Paused",
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -689,8 +815,9 @@ private fun TricksListScreen(
                     onClick = onBuild,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                 ) {
-                    Text("Build a trick", maxLines = 1, softWrap = false)
+                    Text("Build a new trick", maxLines = 1, softWrap = false)
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -709,6 +836,22 @@ private fun TrickBadge(badge: TrickBadgeState, modifier: Modifier = Modifier) {
             Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (badge.earned) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                border = if (badge.earned) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Text(
+                    if (badge.earned) "Earned" else "Locked",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (badge.earned) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!badge.earned) {
                     Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
@@ -731,14 +874,6 @@ private fun TrickBadge(badge: TrickBadgeState, modifier: Modifier = Modifier) {
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                if (badge.earned) "Earned" else "Locked",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (badge.earned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
             )
         }
     }
@@ -775,7 +910,25 @@ private fun TrickDetailScreen(
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text(trick.name, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Trick detail", maxLines = 1, softWrap = false)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Text(
+                            if (trick.enabled) "Live" else "Off",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -807,18 +960,26 @@ private fun TrickDetailScreen(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Text(trick.description, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (trick.template == TrickTemplate.AUTO_REPLY) {
+                                "Replies to new GitHub issues with a first response and labels, so nothing waits unanswered."
+                            } else {
+                                trick.description
+                            },
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(10.dp))
-                        // Live badge (10.34): live means enabled and armed.
+                        // Live badge is neutral grey, not green.
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = if (trick.enabled) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         ) {
                             Text(
                                 if (trick.enabled) "Live" else "Off",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
-                                color = if (trick.enabled) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 maxLines = 1,
                                 softWrap = false,
@@ -834,15 +995,24 @@ private fun TrickDetailScreen(
                 Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("How it works", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        val trigger = when (trick.template) {
-                            TrickTemplate.DAILY_REPORT -> "You run it from Tricks"
-                            TrickTemplate.REPO_WATCHER -> "Repo ${trick.target.ifBlank { "you pick" }} changes"
-                            TrickTemplate.AUTO_REPLY -> "A new message arrives while you are away"
+                        val trigger = trick.trigger.ifBlank {
+                            when (trick.template) {
+                                TrickTemplate.DAILY_REPORT -> "You run it from Tricks"
+                                TrickTemplate.REPO_WATCHER -> "Repo ${trick.target.ifBlank { "you pick" }} changes"
+                                TrickTemplate.AUTO_REPLY -> "New issue opened in Conzyx"
+                            }
                         }
-                        val action = when (trick.template) {
-                            TrickTemplate.DAILY_REPORT -> "Builds a short report of your projects for today"
-                            TrickTemplate.REPO_WATCHER -> "Tells you when the repo changes"
-                            TrickTemplate.AUTO_REPLY -> "Replies with your saved greeting"
+                        val action = trick.action.ifBlank {
+                            when (trick.template) {
+                                TrickTemplate.DAILY_REPORT -> "Builds a short report of your projects for today"
+                                TrickTemplate.REPO_WATCHER -> "Tells you when the repo changes"
+                                TrickTemplate.AUTO_REPLY -> "Posts a reply and adds a label"
+                            }
+                        }
+                        val builtWith = if (trick.template == TrickTemplate.AUTO_REPLY) {
+                            "GitHub MCP and Builder agent"
+                        } else {
+                            "${trick.template.label} template, runs on this device"
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Trigger", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
@@ -855,24 +1025,46 @@ private fun TrickDetailScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Built with", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                             Text(
-                                "${trick.template.label} template, runs on this device",
+                                builtWith,
                                 fontSize = 14.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(start = 8.dp),
                             )
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text("Runs so far", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                            // No error counter is stored for tricks, so none
-                            // is claimed — only the real run count.
-                            Text(
-                                if (trick.runs == 0) "No runs yet" else "${trick.runs} runs",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // No error counter is stored for tricks, so
+                                // none is claimed — only the real run count.
+                                Text(
+                                    if (trick.runs == 0) "No runs yet" else "${trick.runs} runs",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                if (trick.enabled) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    ) {
+                                        Text(
+                                            "Active",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -936,16 +1128,21 @@ private fun TrickDetailScreen(
                         onClick = onRun,
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(vertical = 12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                     ) {
                         Text("Run this trick", maxLines = 1, softWrap = false)
                     }
                 }
             }
             item {
-                OutlinedButton(
+                Button(
                     onClick = onEdit,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
                 ) {
                     Text("Edit trick", maxLines = 1, softWrap = false)
                 }
@@ -970,8 +1167,8 @@ private fun TrickDetailScreen(
 private fun BuildTrickScreen(
     onBack: () -> Unit,
     onCreate: (name: String, template: TrickTemplate, target: String, trigger: String, action: String, steps: List<String>) -> Unit,
-    initialName: String = "",
-    initialTemplate: TrickTemplate = TrickTemplate.DAILY_REPORT,
+    initialName: String = "PR summary trick",
+    initialTemplate: TrickTemplate = TrickTemplate.REPO_WATCHER,
     initialTarget: String = "",
     submitLabel: String = "Save trick",
 ) {
@@ -982,6 +1179,7 @@ private fun BuildTrickScreen(
     var trigger by rememberSaveable { mutableStateOf(initialTriggerForTemplate(initialTemplate)) }
     var action by rememberSaveable { mutableStateOf(initialActionForTemplate(initialTemplate)) }
     var target by rememberSaveable { mutableStateOf(initialTarget) }
+    var saveHint by rememberSaveable { mutableStateOf<String?>(null) }
     var pastChats by remember { mutableStateOf<List<PastChat>>(emptyList()) }
     var selectedChat by remember { mutableStateOf<PastChat?>(null) }
     var selectedChatSteps by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -997,6 +1195,11 @@ private fun BuildTrickScreen(
                     PastChat(project.id, project.name, chat.id, chat.title, chat.updatedAtMillis)
                 }
             }.sortedByDescending { it.updatedAtMillis }.take(20)
+        }
+        // Repo field starts with the current project: the most recently
+        // used project, from the chats just loaded.
+        if (target.isBlank()) {
+            pastChats.firstOrNull()?.let { target = it.projectName }
         }
     }
 
@@ -1134,7 +1337,9 @@ private fun BuildTrickScreen(
                     modifier = Modifier.fillMaxWidth().clickable { startFrom = "chat" },
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = startFrom == "chat", onClick = { startFrom = "chat" })
+                        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            if (startFrom == "chat") Text("✓", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text("A chat that worked", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
@@ -1150,7 +1355,9 @@ private fun BuildTrickScreen(
                     modifier = Modifier.fillMaxWidth().clickable { startFrom = "blank" },
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = startFrom == "blank", onClick = { startFrom = "blank" })
+                        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            if (startFrom == "blank") Text("✓", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Blank trick", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
@@ -1244,20 +1451,32 @@ private fun BuildTrickScreen(
             item {
                 Button(
                     onClick = {
-                        onCreate(
-                            name,
-                            templateForTriggerAction(trigger, action),
-                            target,
-                            trigger,
-                            action,
-                            if (startFrom == "chat") selectedChatSteps else emptyList(),
-                        )
+                        // Enabled by default; validate on tap instead.
+                        when {
+                            name.isBlank() -> saveHint = "Enter a trick name first."
+                            startFrom == "chat" && selectedChat == null -> saveHint = "Choose a chat first, or start from a blank trick."
+                            else -> {
+                                saveHint = null
+                                onCreate(
+                                    name,
+                                    templateForTriggerAction(trigger, action),
+                                    target,
+                                    trigger,
+                                    action,
+                                    if (startFrom == "chat") selectedChatSteps else emptyList(),
+                                )
+                            }
+                        }
                     },
-                    enabled = name.isNotBlank() && (startFrom == "blank" || selectedChat != null),
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
                 ) {
                     Text(submitLabel, maxLines = 1, softWrap = false)
+                }
+                saveHint?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(

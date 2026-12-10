@@ -12,24 +12,29 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -153,6 +158,16 @@ fun VoiceScreen(
             modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Green mic action (the top bar lives in PocketDevApp, outside
+            // this file): opens ShowStatus, which starts listening.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                IconButton(
+                    onClick = { showStatus = true },
+                    modifier = Modifier.background(PocketGreen, CircleShape).size(40.dp),
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = "Listen", tint = Color.Black)
+                }
+            }
             Text(
                 "Say the wake phrase, then one of these. Commands work in chat, terminal and agent runs.",
                 fontSize = 13.sp,
@@ -250,6 +265,8 @@ private fun ShowStatusScreen(
             launchRecognizer(context, speechLauncher)
         }
     }
+    // ShowStatus opens in the listening state: start listening on entry.
+    LaunchedEffect(Unit) { startListening() }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
@@ -258,8 +275,35 @@ private fun ShowStatusScreen(
         TextButton(onClick = onBack, modifier = Modifier.align(Alignment.Start)) {
             Text("‹ Back to commands", maxLines = 1, softWrap = false)
         }
-        Text("ShowStatus", fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, softWrap = false)
-        Text("Voice", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+        // Waveform avatar, as the design shows it.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(64.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(32.dp))
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("ShowStatus", fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, softWrap = false)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Text(
+                    "Voice",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
         Text(
             when {
                 !listeningAvailable -> "Listening is unavailable on this device — tap a command instead."
@@ -324,15 +368,14 @@ private fun ShowStatusScreen(
                 if (runState.isRunning) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = Color(0xFFF79009),
                     ) {
-                        Text("Live", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+                        Text("Live", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
                     }
                 }
             }
         }
-        OutlinedButton(
+        Button(
             onClick = {
                 // Stops our TTS and the listening state. The system
                 // recognizer activity, once open, is dismissed by the user.
@@ -341,6 +384,10 @@ private fun ShowStatusScreen(
             },
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
         ) {
             Text("Stop listening", maxLines = 1, softWrap = false)
         }
