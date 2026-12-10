@@ -60,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -261,19 +262,58 @@ fun GitHubStudioScreen(
                         }
                         // §6.1: the real account, the real repo count, the
                         // real live state — never a hardcoded "sunmughan / 12".
-                        Text(
-                            text = when {
-                                githubLogin.isNullOrBlank() -> "Not connected to GitHub"
-                                repositoriesLoading -> "Connected as $githubLogin — Loading repositories…"
-                                githubAuthStatus == GitHubAuthStatus.CONNECTED ->
-                                    "Connected as $githubLogin — ${repositories.size} repos accessible — Live"
-                                else -> "Connected as $githubLogin — ${repositories.size} repos accessible"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        // The avatar initial and the Live badge live on this
+                        // connection row, as in the HTML.
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (!githubLogin.isNullOrBlank()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = PocketGreen,
+                                    modifier = Modifier.size(18.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            githubLogin.first().uppercaseChar().toString(),
+                                            color = Color.Black,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = when {
+                                    githubLogin.isNullOrBlank() -> "Not connected to GitHub"
+                                    repositoriesLoading -> "Connected as $githubLogin — Loading repositories…"
+                                    else -> "Connected as $githubLogin — ${repositories.size} repos accessible"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (githubAuthStatus == GitHubAuthStatus.CONNECTED) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = PocketGreen
+                                ) {
+                                    Text(
+                                        "Live",
+                                        color = Color.Black,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 },
                 navigationIcon = {
@@ -323,6 +363,18 @@ fun GitHubStudioScreen(
                     }
                 }
             } else {
+            // G1: the Studio home screen shows the latest runs above the
+            // tab row (the full list stays under the Workflows tab).
+            if (GitStudioTab.entries[selectedTab] == GitStudioTab.REPOS && workflowRuns.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Latest workflow runs", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false)
+                    workflowRuns.take(3).forEach { run -> WorkflowRunRow(run) }
+                }
+            }
+
             PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 edgePadding = 12.dp
@@ -331,7 +383,29 @@ fun GitHubStudioScreen(
                     Tab(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        text = { Text(tab.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(tab.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (tab == GitStudioTab.PULL_REQUESTS) {
+                                    // G9: the real open-PR count on the tab.
+                                    val openCount = pullRequests.count { it.state == "open" }
+                                    Spacer(Modifier.width(4.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            "$openCount open",
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         icon = { Icon(tab.icon, contentDescription = tab.title, modifier = Modifier.size(16.dp)) }
                     )
                 }
@@ -770,6 +844,7 @@ private fun BranchesTab(
     onPull: () -> Unit
 ) {
     var newBranchName by rememberSaveable { mutableStateOf("") }
+    var showNewBranch by rememberSaveable { mutableStateOf(false) }
     var branchQuery by rememberSaveable { mutableStateOf("") }
     var selectedBranchForAction by remember { mutableStateOf<GitBranchInfo?>(null) }
     var showPushConfirm by remember { mutableStateOf(false) }
@@ -803,39 +878,6 @@ private fun BranchesTab(
                     Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Push", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = newBranchName,
-                        onValueChange = { newBranchName = it },
-                        label = { Text("New branch name") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (newBranchName.isNotBlank()) {
-                                onCreateBranch(newBranchName.trim())
-                                newBranchName = ""
-                            }
-                        },
-                        enabled = newBranchName.isNotBlank()
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                    }
                 }
             }
         }
@@ -886,6 +928,8 @@ private fun BranchesTab(
                             if (isCurrent) {
                                 Spacer(Modifier.width(6.dp))
                                 Text("(current)", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Default.Check, contentDescription = "Current branch", tint = PocketGreen, modifier = Modifier.size(14.dp))
                             }
                         }
                         if (!branch.latestCommitSubject.isNullOrBlank()) {
@@ -904,6 +948,55 @@ private fun BranchesTab(
                             Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                         }
                     }
+                }
+            }
+        }
+
+        // G11: creation lives at the bottom behind a dark "+ New branch"
+        // button; the same inline field logic as before, just moved down.
+        item {
+            if (showNewBranch) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = newBranchName,
+                            onValueChange = { newBranchName = it },
+                            label = { Text("New branch name") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (newBranchName.isNotBlank()) {
+                                    onCreateBranch(newBranchName.trim())
+                                    newBranchName = ""
+                                    showNewBranch = false
+                                }
+                            },
+                            enabled = newBranchName.isNotBlank()
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                        }
+                    }
+                }
+            } else {
+                Button(
+                    onClick = { showNewBranch = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("+ New branch", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1171,12 +1264,29 @@ private fun ReposSection(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                 )
                             }
+                            // G3: dark branch badge at the row end; the
+                            // branch leaves the subtitle (the badge is it).
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    repository.defaultBranch,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                         Text(
                             listOfNotNull(
+                                if (repository.private) "Private" else "Public",
                                 repository.language.takeIf { it.isNotBlank() },
                                 "updated ${relativeTimeFromGithubIso(repository.updatedAt)}",
-                                repository.defaultBranch,
                             ).joinToString(" · "),
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
                         )
@@ -1486,7 +1596,7 @@ private fun DirectGitHubImportScreen(
 
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = linkPushes, onCheckedChange = { linkPushes = it })
+                        Switch(checked = linkPushes, onCheckedChange = { linkPushes = it })
                         Column {
                             Text("Link future pushes", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             Text(
@@ -1524,7 +1634,20 @@ private fun DirectGitHubImportScreen(
                                     if (p.language.isNotBlank()) {
                                         Text("Language: ${p.language}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Text("Ready", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PocketGreen)
+                                    // G4: Ready is a badge chip, not green text.
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = PocketGreen
+                                    ) {
+                                        Text(
+                                            "Ready",
+                                            color = Color.Black,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                                 else -> Text("Select a branch to preview the import.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -1605,11 +1728,37 @@ private fun IssuesSection(issues: List<GitHubIssue>, onCreateIssue: (String, Str
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // G10: creation is inline on the sheet — a title field plus a
+        // green "Create issue" button that posts directly. The dialog
+        // below is now unreachable (nothing opens it any more); it is
+        // left in place, unused, per the fix brief.
         item {
-            Button(onClick = { showCreateDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("New Issue", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { newTitle = it },
+                    label = { Text("New issue title", maxLines = 1) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+                Button(
+                    onClick = {
+                        if (newTitle.isNotBlank()) {
+                            onCreateIssue(newTitle, "")
+                            newTitle = ""
+                        }
+                    },
+                    enabled = newTitle.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Create issue", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    "Issues post to the linked GitHub repo with your account.",
+                    fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -1734,13 +1883,22 @@ private fun PullRequestsSection(
                         Text(pr.body, fontSize = 11.5.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (stats != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (stats.additions != null && stats.deletions != null) {
-                                Text(
-                                    "+${stats.additions}, −${stats.deletions}",
-                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace, maxLines = 1,
-                                )
+                                // G9: the diff is a dark badge, not plain text.
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        "+${stats.additions}, −${stats.deletions}",
+                                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                             val checksText = when {
                                 stats.merged -> "Merged"
@@ -1751,15 +1909,37 @@ private fun PullRequestsSection(
                                 else -> null
                             }
                             if (checksText != null) {
-                                Text(checksText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                // G9: "Checks pass" is a green badge.
+                                val (checksBg, checksFg) = when {
+                                    stats.merged -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurface
+                                    stats.checksState == "success" -> PocketGreen to Color.Black
+                                    stats.checksState == "pending" -> PocketOrange to Color.Black
+                                    stats.checksState == "failure" || stats.checksState == "error" -> MaterialTheme.colorScheme.error to Color.White
+                                    else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurface
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = checksBg
+                                ) {
+                                    Text(
+                                        checksText,
+                                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                        color = checksFg,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         if (pr.htmlUrl.isNotBlank()) {
-                            OutlinedButton(
+                            // G9: small filled "Open PR" button, not outlined.
+                            Button(
                                 onClick = { onOpenUrl(pr.htmlUrl) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Open PR", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1801,50 +1981,82 @@ private fun ActionsSection(runs: List<GitHubWorkflowRun>) {
         }
 
         items(runs, key = { it.id }) { run ->
-            // Pass uses the orange accent, never green; Fail uses error.
-            val badgeLabel = when (run.conclusion) {
-                "success" -> "Pass"
-                "failure", "cancelled" -> "Fail"
-                else -> "Running"
+            WorkflowRunRow(run)
+        }
+    }
+}
+
+/**
+ * One workflow run row (G1/G2): green Pass badge, Fail stays error, and
+ * the subtitle is "Run <n> passed, <duration>" from the run's real
+ * created/updated timestamps — never a hardcoded example.
+ */
+@Composable
+private fun WorkflowRunRow(run: GitHubWorkflowRun) {
+    val badgeLabel = when (run.conclusion) {
+        "success" -> "Pass"
+        "failure", "cancelled" -> "Fail"
+        else -> "Running"
+    }
+    val badgeBg = when (run.conclusion) {
+        "success" -> PocketGreen
+        "failure", "cancelled" -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val duration = formatWorkflowRunDuration(run)
+    val subtitle = when (run.conclusion) {
+        "success" -> "Run ${run.runNumber} passed" + (duration?.let { ", $it" } ?: "")
+        "failure", "cancelled" -> "Run ${run.runNumber} failed" + (duration?.let { ", $it" } ?: "")
+        else -> "Run ${run.runNumber} " + when (run.status) {
+            "in_progress" -> "running"
+            "queued" -> "queued"
+            else -> run.status
+        }
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (run.conclusion == "success") Icons.Default.CheckCircle else Icons.Default.Error,
+                contentDescription = null,
+                tint = if (run.conclusion == "success") PocketGreen else MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("${run.name} #${run.runNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
-            val badgeBg = when (run.conclusion) {
-                "success" -> PocketOrange
-                "failure", "cancelled" -> MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Card(
-                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = badgeBg
             ) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        if (run.conclusion == "success") Icons.Default.CheckCircle else Icons.Default.Error,
-                        contentDescription = null,
-                        tint = if (run.conclusion == "success") PocketOrange else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("${run.name} #${run.runNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
-                        Text("${run.event} on ${run.headBranch} • ${run.status} (${run.conclusion ?: "running"})", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = badgeBg
-                    ) {
-                        Text(
-                            badgeLabel,
-                            color = if (badgeBg == PocketOrange) Color.Black else Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
+                Text(
+                    badgeLabel,
+                    color = if (badgeBg == PocketGreen) Color.Black else Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
             }
         }
+    }
+}
+
+/** "1m 12s" from a run's real created/updated timestamps; null when either is missing or unparseable. */
+private fun formatWorkflowRunDuration(run: GitHubWorkflowRun): String? {
+    val start = runCatching { java.time.Instant.parse(run.createdAt) }.getOrNull() ?: return null
+    val end = runCatching { java.time.Instant.parse(run.updatedAt) }.getOrNull() ?: return null
+    val seconds = java.time.Duration.between(start, end).seconds
+    if (seconds < 0) return null
+    return when {
+        seconds < 60 -> "${seconds}s"
+        seconds < 3600 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
     }
 }
 

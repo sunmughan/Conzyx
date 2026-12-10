@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -25,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeair.mhe.model.WorkspaceEntry
 import com.codeair.mhe.ui.coordinators.isGitPushConfirmationRequired
+import com.codeair.mhe.ui.theme.PocketGreen
 
 /**
  * Context action menu for file tree items.
@@ -358,10 +361,19 @@ fun DeleteEntryDialog(
 
 /**
  * Dialog to move a file or folder to a new path.
+ *
+ * G7: the destination is a "Move to" folder-picker list — the project
+ * root plus the real sibling folders the caller passes in
+ * ([siblingFolders], project-root-relative paths of the directories
+ * sharing the entry's parent; "" is the project root). The caller must
+ * exclude the entry itself and its descendants, so a folder can never
+ * be moved into itself. Until the caller passes the list, only the
+ * project root row shows.
  */
 @Composable
 fun MoveEntryDialog(
     entry: WorkspaceEntry,
+    siblingFolders: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit,
 ) {
@@ -380,15 +392,25 @@ fun MoveEntryDialog(
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = targetPath,
-                    onValueChange = { targetPath = it.trim() },
-                    singleLine = true,
-                    label = { Text("Target folder (relative path)") },
-                    placeholder = { Text("Project root") },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Text("Move to", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                val destinations = listOf("" to "Project root") + siblingFolders.map { it to it }
+                destinations.forEach { (folder, label) ->
+                    val selected = targetPath.trim('/') == folder.trim('/')
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        onClick = { targetPath = folder },
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it.trim() },
@@ -405,12 +427,13 @@ fun MoveEntryDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 onClick = { onConfirm(targetPath, newName) },
                 enabled = newName.isNotBlank() &&
                     (targetPath.trim('/') != entry.path.substringBeforeLast('/', "") || newName != entry.name),
+                colors = ButtonDefaults.buttonColors(containerColor = PocketGreen, contentColor = Color.Black),
             ) {
-                Text("Move")
+                Text(if (entry.isDirectory) "Move folder" else "Move file")
             }
         },
         dismissButton = {

@@ -44,6 +44,7 @@ fun CodingToolbar(
     onUndo: (() -> Unit)? = null,
     onRedo: (() -> Unit)? = null,
     onFold: (() -> Unit)? = null,
+    onFoldAll: (() -> Unit)? = null,
     onFind: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
     canSave: Boolean = false,
@@ -81,6 +82,9 @@ fun CodingToolbar(
             }
             if (onFold != null) {
                 ToolbarButton(label = "Fold", description = "Fold block at cursor", onClick = onFold)
+            }
+            if (onFoldAll != null) {
+                ToolbarButton(label = "Fold all", description = "Fold all blocks", onClick = onFoldAll)
             }
             if (onFind != null) {
                 ToolbarButton(label = "Find", description = "Find in file", onClick = onFind)

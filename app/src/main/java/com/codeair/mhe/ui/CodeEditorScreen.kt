@@ -1514,11 +1514,28 @@ fun CodeEditorScreen(
             }
         }
             if (searchOpen) {
-                // Match count for the "Find in file" bar (case-insensitive,
-                // non-overlapping). Empty query shows no count.
-                val matchCount = if (find.isBlank()) 0 else {
-                    value.text.lowercase(java.util.Locale.ROOT)
-                        .split(find.lowercase(java.util.Locale.ROOT)).size - 1
+                // E2: every match offset (case-insensitive, non-overlapping,
+                // inside the searched range when "Sel" is on), so the bar
+                // can show the current position ("4 of 9") and list hits.
+                // Empty query shows no count.
+                val matchOffsets = if (find.isBlank()) emptyList() else buildList {
+                    val range = if (searchInSelection) selectionRangeAtSearch else null
+                    val minIdx = range?.min ?: 0
+                    val maxIdx = range?.max ?: value.text.length
+                    var idx = value.text.indexOf(find, startIndex = minIdx, ignoreCase = true)
+                    while (idx >= 0 && idx + find.length <= maxIdx) {
+                        add(idx)
+                        idx = value.text.indexOf(find, startIndex = idx + find.length, ignoreCase = true)
+                    }
+                }
+                val matchCount = matchOffsets.size
+                // The match at the cursor, else the next one after it, else
+                // the first (find wraps, so the position wraps too).
+                val currentMatchIndex = when {
+                    matchOffsets.isEmpty() -> -1
+                    else -> matchOffsets.indexOfFirst { it == value.selection.start }.takeIf { it >= 0 }
+                        ?: matchOffsets.indexOfFirst { it > value.selection.start }.takeIf { it >= 0 }
+                        ?: 0
                 }
                 val matchCountText = if (find.isBlank()) "" else {
                     if (matchCount == 0) "No matches" else "$matchCount match${if (matchCount == 1) "" else "es"}"
@@ -1544,6 +1561,24 @@ fun CodeEditorScreen(
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
                                 label = { Text(if (searchInSelection) "Find in selection" else "Find in file") },
+                                // E2: the current position badge, inside the field.
+                                trailingIcon = {
+                                    if (matchOffsets.isNotEmpty()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant
+                                        ) {
+                                            Text(
+                                                "${currentMatchIndex + 1} of ${matchOffsets.size}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                },
                             )
                             IconButton(
                                 onClick = {
@@ -1618,6 +1653,51 @@ fun CodeEditorScreen(
                                 Text("Replace all $matchCount", maxLines = 1, softWrap = false)
                             }
                         }
+                        // E2: tappable hits list with line numbers; a tap
+                        // jumps the cursor to that match.
+                        if (matchOffsets.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                matchOffsets.take(100).forEachIndexed { index, offset ->
+                                    val lineNumber = value.text.substring(0, offset).count { it == '\n' } + 1
+                                    val lineStart = value.text.lastIndexOf('\n', offset - 1).let { if (it >= 0) it + 1 else 0 }
+                                    val lineEnd = value.text.indexOf('\n', offset).let { if (it >= 0) it else value.text.length }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { selectMatch(offset) }.padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "line $lineNumber",
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = if (index == currentMatchIndex) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (index == currentMatchIndex) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.width(56.dp),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Text(
+                                            value.text.substring(lineStart, lineEnd).trim(),
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                if (matchOffsets.size > 100) {
+                                    Text(
+                                        "+${matchOffsets.size - 100} more matches — refine the query to see them.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1631,7 +1711,7 @@ fun CodeEditorScreen(
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Text(
-                        "Files over 1 MB open read only to keep the editor fast.",
+                        "File limit note: Files over 1 MB open read only to keep the editor fast.",
                         Modifier.padding(11.dp),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1868,6 +1948,15 @@ fun CodeEditorScreen(
                 }
             }
 
+            // E1: the HTML's explanatory row, below the code block.
+            Text(
+                "Tap a line to edit / Hierarchy is tappable, parent blocks fold together",
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+            )
+
             if (!readOnly && completions.isNotEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -1924,6 +2013,7 @@ fun CodeEditorScreen(
                     onUndo = ::undoEdit,
                     onRedo = ::redoEdit,
                     onFold = { toggleFoldAtCursor() },
+                    onFoldAll = { activeFolds = foldableRanges.toSet() },
                     onFind = { searchOpen = true },
                     onSave = { handleSaveShortcut() },
                     canSave = dirty,
