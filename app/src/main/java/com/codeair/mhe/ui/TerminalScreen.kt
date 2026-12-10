@@ -109,6 +109,7 @@ fun TerminalScreen(
     onInterrupt: (() -> Unit)? = null,
     onClear: () -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     themeMode: AppThemeMode,
     title: String = "Terminal",
     // Subtitle shows the real app version (BuildConfig.VERSION_NAME) and
@@ -218,66 +219,12 @@ fun TerminalScreen(
         contentWindowInsets = if (compactHeader) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         topBar = {
             if (!compactHeader) {
-                TopAppBar(
-                    modifier = Modifier.padding(top = 8.dp),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .background(
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                        shape = RoundedCornerShape(9.dp),
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
-                                        shape = RoundedCornerShape(9.dp),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Terminal,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-                                Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = PocketGreen,
-                            ) {
-                                Text(
-                                    "Conzyx",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0D0D0D),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    maxLines = 1,
-                                )
-                            }
-                        }
+                ConzyxHeader(
+                    onMenuClick = onOpenDrawer,
+                    menuItems = buildList {
+                        add(HeaderMenuItem("Search terminal output") { searchOpen = !searchOpen })
+                        if (showThemeAction) add(HeaderMenuItem("Toggle theme") { onToggleTheme() })
                     },
-                    actions = {
-                        IconButton(onClick = { searchOpen = !searchOpen }) {
-                            Icon(Icons.Default.Search, contentDescription = "Search terminal output")
-                        }
-                        if (showThemeAction) {
-                            IconButton(onClick = onToggleTheme) {
-                                Icon(
-                                    if (themeMode == AppThemeMode.DARK) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                    contentDescription = "Toggle theme",
-                                )
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
             }
         },

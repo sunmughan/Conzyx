@@ -160,6 +160,7 @@ fun GitHubStudioScreen(
     connectedRepo: String?,
     rawDiffOutput: String,
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     onRefresh: () -> Unit,
     onStageFile: (String) -> Unit,
     onStageAll: () -> Unit,
@@ -211,7 +212,8 @@ fun GitHubStudioScreen(
         val fileDiffs = remember(rawDiffOutput) { GitDiffParser.parse(rawDiffOutput) }
         GitDiffViewer(
             fileDiffs = fileDiffs,
-            onClose = { viewingDiff = false }
+            onClose = { viewingDiff = false },
+            onOpenDrawer = onOpenDrawer,
         )
         return
     }
@@ -230,6 +232,7 @@ fun GitHubStudioScreen(
                 onImportGitHubRepo(repo, branch, linkPushes)
             },
             onBack = { showImport = false },
+            onOpenDrawer = onOpenDrawer,
         )
         return
     }
@@ -237,99 +240,13 @@ fun GitHubStudioScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("GitHub Studio", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            if (statusInfo.isGitRepo) {
-                                Spacer(Modifier.width(6.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = PocketOrange.copy(alpha = 0.15f),
-                                    modifier = Modifier.border(1.dp, PocketOrange.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
-                                ) {
-                                    Text(
-                                        statusInfo.currentBranch,
-                                        color = PocketOrange,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                        }
-                        // §6.1: the real account, the real repo count, the
-                        // real live state — never a hardcoded "sunmughan / 12".
-                        // The avatar initial and the Live badge live on this
-                        // connection row, as in the HTML.
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (!githubLogin.isNullOrBlank()) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = PocketGreen,
-                                    modifier = Modifier.size(18.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            githubLogin.first().uppercaseChar().toString(),
-                                            color = Color.Black,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(
-                                text = when {
-                                    githubLogin.isNullOrBlank() -> "Not connected to GitHub"
-                                    repositoriesLoading -> "Connected as $githubLogin — Loading repositories…"
-                                    else -> "Connected as $githubLogin — ${repositories.size} repos accessible"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            if (githubAuthStatus == GitHubAuthStatus.CONNECTED) {
-                                Spacer(Modifier.width(6.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = PocketGreen
-                                ) {
-                                    Text(
-                                        "Live",
-                                        color = Color.Black,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { viewingDiff = true }) {
-                        Icon(Icons.Default.Code, contentDescription = "View Diff")
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("View diff") { viewingDiff = true },
+                    HeaderMenuItem("Refresh") { onRefresh() },
+                    HeaderMenuItem("Back") { onBack() },
+                ),
             )
         }
     ) { paddingValues ->
@@ -1429,6 +1346,7 @@ private fun DirectGitHubImportScreen(
     onFetchPreview: suspend (String, String) -> RepoImportPreview?,
     onImport: (GitHubRepository, String, Boolean) -> Unit,
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
     var repoQuery by rememberSaveable { mutableStateOf("") }
     var selectedRepo by remember { mutableStateOf<GitHubRepository?>(initialRepo) }
@@ -1473,14 +1391,11 @@ private fun DirectGitHubImportScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Import repo", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
+                ),
             )
         }
     ) { padding ->

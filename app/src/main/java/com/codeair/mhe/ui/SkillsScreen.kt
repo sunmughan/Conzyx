@@ -239,6 +239,8 @@ fun SkillsScreen(
     onTestRemoteMcp: suspend (McpServerInfo, Map<String, String>) -> String = { _, _ -> "Remote test is not connected yet" },
     onMcpToolRequiresConfirm: (String, String) -> Boolean = { _, _ -> false },
     activeProjectId: String? = null,
+    onOpenDrawer: () -> Unit = {},
+    onNewChat: () -> Unit = {},
 ) {
     var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     LaunchedEffect(openMcpTab) {
@@ -330,79 +332,22 @@ fun SkillsScreen(
     Scaffold(
         topBar = {
             Column {
-                TopAppBar(
-                    title = {
-                        // Sub-screen titles (HTML phones); the list keeps
-                        // "Skills" / "MCP servers" with no subtitle (SK-1).
-                        val toolsServer = mcpToolsServer
-                        val detailServer = mcpDetailServer
-                        when {
-                            detailSkill != null -> Text("Skill detail", fontWeight = FontWeight.Bold)
-                            showFolders -> Text("Skill folders", fontWeight = FontWeight.Bold)
-                            toolsServer != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("MCP tools", fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.width(6.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        mcpDisplayName(toolsServer),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                            detailServer != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(mcpDisplayName(detailServer), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.width(6.dp))
-                                val isLive = mcpServerStates[detailServer.id] == McpSessionState.RUNNING
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        if (isLive) "Live" else "Off",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            showRemoteMcp -> Text("Remote MCP", fontWeight = FontWeight.Bold)
-                            selectedTab == 0 -> Text("Skills", fontWeight = FontWeight.Bold)
-                            else -> Text("MCP servers", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    navigationIcon = {
-                        if (inSubScreen) {
-                            IconButton(onClick = { goBack() }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                            }
-                        }
-                    },
-                    actions = {
-                        // SK-15 / MC-13: the "+" is green on both tabs. On
-                        // the folders screen it adds a folder; on the MCP
-                        // list it opens the Remote MCP screen. The advanced
-                        // custom-server dialog stays behind "Add Custom".
+                ConzyxHeader(
+                    onMenuClick = onOpenDrawer,
+                    menuItems = buildList {
+                        if (inSubScreen) add(HeaderMenuItem("Back") { goBack() })
                         if (selectedTab == 0 && detailSkill == null) {
-                            IconButton(onClick = { if (showFolders) showAddFolderDialog = true else showAddSkillDialog = true }) {
-                                Icon(
-                                    Icons.Default.Add,
-                                    contentDescription = if (showFolders) "Add folder" else "Add skill",
-                                    tint = PocketGreen,
-                                )
-                            }
+                            add(
+                                HeaderMenuItem(if (showFolders) "Add folder" else "Add skill") {
+                                    if (showFolders) showAddFolderDialog = true else showAddSkillDialog = true
+                                },
+                            )
                         }
                         if (selectedTab == 1 && mcpDetailServer == null && mcpToolsServer == null && !showRemoteMcp) {
-                            IconButton(onClick = { showRemoteMcp = true }) {
-                                Icon(Icons.Default.Add, contentDescription = "Add Remote MCP", tint = PocketGreen)
-                            }
+                            add(HeaderMenuItem("Add Remote MCP") { showRemoteMcp = true })
                         }
-                    }
+                        add(HeaderMenuItem("New chat") { onNewChat() })
+                    },
                 )
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(

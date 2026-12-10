@@ -394,7 +394,7 @@ private fun formatDate(millis: Long): String =
     SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(millis))
 
 @Composable
-fun TricksScreen() {
+fun TricksScreen(onOpenDrawer: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { TricksStore(context) }
@@ -516,6 +516,7 @@ fun TricksScreen() {
             } else {
                 TrickDetailScreen(
                     trick = trick,
+                    onOpenDrawer = onOpenDrawer,
                     onBack = { route = "list" },
                     onToggle = { enabled -> updateTrick(trick.copy(enabled = enabled)) },
                     onRun = { runDailyReport(trick) },
@@ -535,6 +536,7 @@ fun TricksScreen() {
             } else {
                 BuildTrickScreen(
                     onBack = { route = "detail" },
+                    onOpenDrawer = onOpenDrawer,
                     initialName = trick.name,
                     initialTemplate = trick.template,
                     initialTarget = trick.target,
@@ -560,6 +562,7 @@ fun TricksScreen() {
         "build" -> {
             BuildTrickScreen(
                 onBack = { route = "list" },
+                onOpenDrawer = onOpenDrawer,
                 onCreate = { name, template, target, trigger, action, steps ->
                     val created = Trick(
                         id = UUID.randomUUID().toString(),
@@ -597,6 +600,7 @@ fun TricksScreen() {
         else -> {
             TricksListScreen(
                 tricks = tricks,
+                onOpenDrawer = onOpenDrawer,
                 runDays = runDays,
                 projectCount = runCatching { AppPreferences(context).loadProjects().size }.getOrDefault(0),
                 onOpenTrick = { id ->
@@ -626,6 +630,7 @@ fun TricksScreen() {
 @Composable
 private fun TricksListScreen(
     tricks: List<Trick>,
+    onOpenDrawer: () -> Unit = {},
     runDays: Set<Long>,
     projectCount: Int,
     onOpenTrick: (String) -> Unit,
@@ -639,14 +644,11 @@ private fun TricksListScreen(
     val today = epochDay(System.currentTimeMillis())
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("My Tricks", maxLines = 1, softWrap = false) },
-            actions = {
-                IconButton(onClick = onBuild) {
-                    Icon(Icons.Default.Add, contentDescription = "Build a new trick", tint = PocketGreen)
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        ConzyxHeader(
+            onMenuClick = onOpenDrawer,
+            menuItems = listOf(
+                HeaderMenuItem("Build a new trick") { onBuild() },
+            ),
         )
         LazyColumn(
             Modifier.weight(1f),
@@ -883,6 +885,7 @@ private fun TrickBadge(badge: TrickBadgeState, modifier: Modifier = Modifier) {
 @Composable
 private fun TrickDetailScreen(
     trick: Trick,
+    onOpenDrawer: () -> Unit = {},
     onBack: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onRun: () -> Unit,
@@ -910,32 +913,14 @@ private fun TrickDetailScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Trick detail", maxLines = 1, softWrap = false)
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    ) {
-                        Text(
-                            if (trick.enabled) "Live" else "Off",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        ConzyxHeader(
+            onMenuClick = onOpenDrawer,
+            menuItems = listOf(
+                HeaderMenuItem("Back") { onBack() },
+                HeaderMenuItem("Edit trick") { onEdit() },
+                HeaderMenuItem("Run now") { onRun() },
+                HeaderMenuItem("Delete trick") { onDelete() },
+            ),
         )
         LazyColumn(
             Modifier.weight(1f),
@@ -1167,6 +1152,7 @@ private fun TrickDetailScreen(
 @Composable
 private fun BuildTrickScreen(
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     onCreate: (name: String, template: TrickTemplate, target: String, trigger: String, action: String, steps: List<String>) -> Unit,
     initialName: String = "PR summary trick",
     initialTemplate: TrickTemplate = TrickTemplate.REPO_WATCHER,
@@ -1298,14 +1284,11 @@ private fun BuildTrickScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(if (initialName.isNotBlank()) "Edit trick" else "Build a trick", maxLines = 1, softWrap = false) },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        ConzyxHeader(
+            onMenuClick = onOpenDrawer,
+            menuItems = listOf(
+                HeaderMenuItem("Back") { onBack() },
+            ),
         )
         LazyColumn(
             Modifier.weight(1f),

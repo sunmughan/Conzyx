@@ -144,6 +144,7 @@ fun CodeEditorScreen(
     onCloseAllTabs: () -> Unit = {},
     onClose: () -> Unit,
     onSave: suspend (String) -> Boolean,
+    onOpenDrawer: () -> Unit = {},
     workspaceDir: File? = null,
     onNavigateToFileLine: ((String, Int) -> Unit)? = null,
     // Milestone 2 — persistent buffer wiring. All defaulted so existing call
@@ -215,7 +216,6 @@ fun CodeEditorScreen(
         }
     }
     var searchOpen by rememberSaveable(filePath) { mutableStateOf(false) }
-    var menuOpen by rememberSaveable(filePath) { mutableStateOf(false) }
     var wordWrap by rememberSaveable(filePath) { mutableStateOf(true) }
     var outlineOpen by rememberSaveable(filePath) { mutableStateOf(false) }
     var goToLineOpen by rememberSaveable(filePath) { mutableStateOf(false) }
@@ -1234,185 +1234,62 @@ fun CodeEditorScreen(
     // The parent owns navigation; the editor owns dirty-state confirmation.
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(filePath.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(filePath, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = { if (dirty && !readOnly) showDiscardDialog = true else onClose() },
-                        enabled = !saving,
-                    ) { Icon(Icons.Default.Close, "Close editor") }
-                },
-                actions = {
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = buildList {
                     if (dirty && !readOnly) {
-                        IconButton(
-                            enabled = !saving,
-                            onClick = {
-                                val textToSave = value.text
-                                scope.launch {
-                                    saving = true
-                                    if (onSave(textToSave)) savedText = textToSave
-                                    saving = false
-                                }
-                            },
-                        ) {
-                            if (saving) {
-                                CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.Save, "Save file", tint = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-                    IconButton(onClick = { searchOpen = !searchOpen }) {
-                        Icon(Icons.Default.Search, "Find and replace")
-                    }
-                    IconButton(onClick = { splitScreenOpen = !splitScreenOpen }) {
-                        Icon(
-                            Icons.Default.VerticalSplit,
-                            contentDescription = "Toggle split editor",
-                            tint = if (splitScreenOpen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { menuOpen = !menuOpen }) {
-                        Icon(Icons.Default.MoreVert, "Editor actions")
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Command palette") },
-                            onClick = {
-                                menuOpen = false
-                                commandPaletteOpen = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Diagnostics (${diagnostics.size})") },
-                            onClick = {
-                                menuOpen = false
-                                diagnosticsOpen = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Go to definition") },
-                            onClick = {
-                                menuOpen = false
-                                goToDefinition()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Find references") },
-                            onClick = {
-                                menuOpen = false
-                                findReferencesForSymbol()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Undo rename") },
-                            onClick = {
-                                menuOpen = false
-                                scope.launch {
-                                    if (!onUndoRename()) {
-                                        onShowToast("Nothing to undo: no rename has been applied.")
+                        add(
+                            HeaderMenuItem(
+                                "Save file",
+                                onClick = {
+                                    val textToSave = value.text
+                                    scope.launch {
+                                        saving = true
+                                        if (onSave(textToSave)) savedText = textToSave
+                                        saving = false
                                     }
-                                }
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Find implementations") },
-                            onClick = {
-                                menuOpen = false
-                                findImplementationsForSymbol()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Call hierarchy") },
-                            onClick = {
-                                menuOpen = false
-                                showCallHierarchyForSymbol()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Fold/unfold block") },
-                            onClick = {
-                                menuOpen = false
-                                toggleFoldAtCursor()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Fold all blocks (${foldableRanges.size})") },
-                            onClick = {
-                                menuOpen = false
-                                activeFolds = foldableRanges.toSet()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Unfold all blocks") },
-                            onClick = {
-                                menuOpen = false
-                                activeFolds = emptySet()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (splitScreenOpen) "Close split editor" else "Split editor (Portrait stacked)") },
-                            onClick = {
-                                splitScreenOpen = !splitScreenOpen
-                                menuOpen = false
-                            },
-                        )
-                        if (workspaceDir != null) {
-                            DropdownMenuItem(
-                                text = { Text("Project search & replace") },
-                                onClick = {
-                                    menuOpen = false
-                                    globalSearchOpen = true
                                 },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(if (wordWrap) "Word wrap: On" else "Word wrap: Off") },
-                            onClick = { wordWrap = !wordWrap; menuOpen = false },
+                                enabled = !saving,
+                            ),
                         )
-                        DropdownMenuItem(
-                            text = { Text("Symbol outline") },
-                            onClick = {
-                                menuOpen = false
-                                outlineOpen = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Go to line") },
-                            onClick = {
-                                menuOpen = false
-                                goToLineOpen = true
-                            },
-                        )
-                        if (openTabs.size > 1) {
-                            DropdownMenuItem(
-                                text = { Text("Close other tabs") },
-                                onClick = {
-                                    menuOpen = false
-                                    onCloseOtherTabs(filePath)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Close all tabs") },
-                                onClick = {
-                                    menuOpen = false
-                                    onCloseAllTabs()
-                                },
-                            )
-                        }
                     }
+                    add(HeaderMenuItem("Find and replace") { searchOpen = !searchOpen })
+                    add(HeaderMenuItem(if (splitScreenOpen) "Close split editor" else "Split editor") { splitScreenOpen = !splitScreenOpen })
+                    add(HeaderMenuItem("Command palette") { commandPaletteOpen = true })
+                    add(HeaderMenuItem("Diagnostics (${diagnostics.size})") { diagnosticsOpen = true })
+                    add(HeaderMenuItem("Go to definition") { goToDefinition() })
+                    add(HeaderMenuItem("Find references") { findReferencesForSymbol() })
+                    add(
+                        HeaderMenuItem("Undo rename") {
+                            scope.launch {
+                                if (!onUndoRename()) {
+                                    onShowToast("Nothing to undo: no rename has been applied.")
+                                }
+                            }
+                        },
+                    )
+                    add(HeaderMenuItem("Find implementations") { findImplementationsForSymbol() })
+                    add(HeaderMenuItem("Call hierarchy") { showCallHierarchyForSymbol() })
+                    add(HeaderMenuItem("Fold/unfold block") { toggleFoldAtCursor() })
+                    add(HeaderMenuItem("Fold all blocks (${foldableRanges.size})") { activeFolds = foldableRanges.toSet() })
+                    add(HeaderMenuItem("Unfold all blocks") { activeFolds = emptySet() })
+                    if (workspaceDir != null) {
+                        add(HeaderMenuItem("Project search & replace") { globalSearchOpen = true })
+                    }
+                    add(HeaderMenuItem(if (wordWrap) "Word wrap: On" else "Word wrap: Off") { wordWrap = !wordWrap })
+                    add(HeaderMenuItem("Symbol outline") { outlineOpen = true })
+                    add(HeaderMenuItem("Go to line") { goToLineOpen = true })
+                    if (openTabs.size > 1) {
+                        add(HeaderMenuItem("Close other tabs") { onCloseOtherTabs(filePath) })
+                        add(HeaderMenuItem("Close all tabs") { onCloseAllTabs() })
+                    }
+                    add(
+                        HeaderMenuItem("Close editor") {
+                            if (dirty && !readOnly) showDiscardDialog = true else onClose()
+                        },
+                    )
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
+                isWorking = saving,
             )
         },
     ) { padding ->

@@ -1,0 +1,22 @@
+{:entries [
+  {:name "build", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 71, :coverage nil, :crap nil}
+  {:name "build_component", :namespace "scripts.runtime-bundles.build-cpp-php-from-ubuntu-ports", :complexity 39, :coverage nil, :crap nil}
+  {:name "resolve", :namespace "scripts.runtime-bundles.build-cpp-php-from-ubuntu-ports", :complexity 14, :coverage nil, :crap nil}
+  {:name "resolve", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 14, :coverage nil, :crap nil}
+  {:name "copy_entry", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 8, :coverage nil, :crap nil}
+  {:name "parse_packages", :namespace "scripts.runtime-bundles.build-cpp-php-from-ubuntu-ports", :complexity 7, :coverage nil, :crap nil}
+  {:name "parse_packages", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 6, :coverage nil, :crap nil}
+  {:name "main", :namespace "scripts.runtime-bundles.create_deterministic_tar", :complexity 6, :coverage nil, :crap nil}
+  {:name "split_alternatives", :namespace "scripts.runtime-bundles.build-cpp-php-from-ubuntu-ports", :complexity 4, :coverage nil, :crap nil}
+  {:name "split_alternatives", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 4, :coverage nil, :crap nil}
+  {:name "is_elf", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 2, :coverage nil, :crap nil}
+  {:name "fetch", :namespace "scripts.runtime-bundles.build-cpp-php-from-ubuntu-ports", :complexity 1, :coverage nil, :crap nil}
+  {:name "main", :namespace "scripts.runtime-bundles.build-cpp-php-from-ubuntu-ports", :complexity 1, :coverage nil, :crap nil}
+  {:name "strip_dep", :namespace "scripts.runtime-bundles.build-cpp-php-from-ubuntu-ports", :complexity 1, :coverage nil, :crap nil}
+  {:name "fetch", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 1, :coverage nil, :crap nil}
+  {:name "is_top_level_lib", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 1, :coverage nil, :crap nil}
+  {:name "main", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 1, :coverage nil, :crap nil}
+  {:name "readelf", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 1, :coverage nil, :crap nil}
+  {:name "strip_dep", :namespace "scripts.runtime-bundles.build-php84-from-ondrej", :complexity 1, :coverage nil, :crap nil}
+  {:name "normalized", :namespace "scripts.runtime-bundles.create_deterministic_tar", :complexity 1, :coverage nil, :crap nil}
+]}

@@ -217,6 +217,8 @@ fun SettingsScreen(
     onReplayAppTour: () -> Unit = {},
     onOpenTricks: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
+    onNewChat: () -> Unit = {},
     onConnectGitHub: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
     onOpenMeta: () -> Unit = {},
@@ -308,51 +310,15 @@ fun SettingsScreen(
             // The About / Smart notifications screens bring their own
             // top bar; hide the Settings one while either is showing.
             if (!showAbout && !showSmartNotifications) {
-            TopAppBar(
-                modifier = Modifier.padding(top = 8.dp),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(9.dp),
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outline,
-                                    shape = RoundedCornerShape(9.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy((-1).dp),
-                        ) {
-                            Text(
-                                "Settings",
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleLarge,
-                                lineHeight = 23.sp,
-                            )
-                            Text(
-                                "Preferences & Configuration",
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("New chat") { onNewChat() },
+                    HeaderMenuItem("Replay app tour") { onReplayAppTour() },
+                    HeaderMenuItem("Diagnostics") { onOpenDiagnostics() },
+                    HeaderMenuItem("Privacy Policy") { onOpenPrivacyPolicy() },
+                    HeaderMenuItem("Terms of use") { onOpenTermsOfUse() },
+                ),
             )
             }
         },
@@ -361,6 +327,7 @@ fun SettingsScreen(
             AboutScreen(
                 onBack = { showAbout = false },
                 onOpenLicenses = { showLicenses = true },
+                onOpenDrawer = onOpenDrawer,
             )
         } else if (showSmartNotifications) {
             // No run data is passed in from Settings: the screen shows its
@@ -2498,19 +2465,18 @@ private fun SettingsLegalRow(title: String, subtitle: String, onClick: () -> Uni
 private fun AboutScreen(
     onBack: () -> Unit,
     onOpenLicenses: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
     val context = LocalContext.current
     BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("About", fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
+                    HeaderMenuItem("Licenses") { onOpenLicenses() },
+                ),
             )
         },
     ) { padding ->

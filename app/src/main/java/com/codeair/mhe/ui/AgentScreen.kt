@@ -279,6 +279,8 @@ fun AgentScreen(
     onSaveGeminiApiKey: (String) -> Unit = {},
     onClearGeminiApiKey: () -> Unit = {},
     onSetGeminiApiModel: (String) -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
+    onNewChat: () -> Unit = {},
 ) {
     LaunchedEffect(Unit) { onRefreshInstalledAgents() }
     val scope = rememberCoroutineScope()
@@ -406,28 +408,6 @@ fun AgentScreen(
                 }
             }
             isDiscovering = false
-        }
-    }
-
-    // ── Live connection status calculations ──
-    val isAntigravity = state.agentKind == AgentKind.ANTIGRAVITY
-    val antigravityTesting = isAntigravity && state.apiPingStatus == ApiPingStatus.PINGING
-    val antigravityHelloFailed = isAntigravity && state.apiPingStatus == ApiPingStatus.FAILED
-    val pillLoading = antigravityTesting || (!isAntigravity && state.apiPingStatus == ApiPingStatus.PINGING)
-
-    val (dot, label, pillBg) = if (isAntigravity) {
-        when {
-            antigravityTesting -> Triple(PocketOrange, "Testing…", PocketOrange.copy(alpha = 0.13f))
-            state.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN || antigravityHelloFailed ->
-                Triple(MaterialTheme.colorScheme.error, "Attention", MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
-            else -> Triple(MaterialTheme.colorScheme.onSurface, "Online", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f))
-        }
-    } else {
-        when (state.apiPingStatus) {
-            ApiPingStatus.OK -> Triple(MaterialTheme.colorScheme.onSurface, "Online", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f))
-            ApiPingStatus.FAILED -> Triple(MaterialTheme.colorScheme.error, "Attention", MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
-            ApiPingStatus.PINGING -> Triple(PocketOrange, "Testing…", PocketOrange.copy(alpha = 0.13f))
-            ApiPingStatus.IDLE -> Triple(MaterialTheme.colorScheme.onSurfaceVariant, "Not tested", MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
         }
     }
 
@@ -849,67 +829,14 @@ fun AgentScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                modifier = Modifier.padding(top = 4.dp),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.SmartToy,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy((-1).dp),
-                        ) {
-                            Text(
-                                "AI Agent",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                lineHeight = 21.sp,
-                            )
-                            Text(
-                                if (isAntigravity) {
-                                    "Antigravity · ${formatAntigravityModelName(state.antigravityModel)}"
-                                } else {
-                                    "${state.agentKind.title} · ${model.ifBlank { selectedKind.title }}"
-                                },
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    // Top Bar Live Status Pill
-                    Surface(
-                        color = pillBg,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, dot.copy(alpha = 0.35f)),
-                    ) {
-                        Box(
-                            Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(Modifier.size(7.dp).background(dot, CircleShape))
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("New chat") { onNewChat() },
+                    HeaderMenuItem("Open project chat") { onOpenProjectChat() },
+                    HeaderMenuItem("Project settings") { onOpenProjectSettings() },
+                ),
+                isWorking = state.isRunning,
             )
         },
     ) { padding ->

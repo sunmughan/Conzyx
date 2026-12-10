@@ -40,7 +40,6 @@ class ProjectsCoordinator(
     private val refreshProjectFiles: () -> Unit,
 ) {
     fun createQuickProject() {
-        val busy = host.state().isRunning || host.state().projectTerminalRunning
         val identity = generateQuickChatIdentity(host.state().projects.mapTo(mutableSetOf()) { it.slug })
         val project = Project(
             name = identity.displayName,
@@ -54,12 +53,9 @@ class ProjectsCoordinator(
         preferences.saveProjectChats(project.id, listOf(firstChat))
         host.updateState { it.copy(projects = listOf(project) + it.projects) }
         preferences.saveProjects(host.state().projects)
-        if (busy) {
-            host.updateState {
-                it.copy(toastMessage = "${project.name} created. The current task continues in the background; open it when ready.")
-            }
-            return
-        }
+        // A new chat always opens fresh, even while another task runs:
+        // openProject stashes the running chat, which keeps running in
+        // the background; the user never lands back in the old project.
         openProject(project)
     }
 

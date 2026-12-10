@@ -199,6 +199,7 @@ fun PrivacyPolicyScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     showTerms: Boolean = false,
+    onOpenDrawer: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     // "Terms of use" row (SE-22) opens the terms inside this screen; the
@@ -211,24 +212,10 @@ fun PrivacyPolicyScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (termsShown) "Terms of use" else "Privacy Policy",
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
                 ),
             )
         },

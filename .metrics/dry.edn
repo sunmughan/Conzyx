@@ -1,0 +1,14 @@
+{:candidates [
+ {:score 1.0
+  :language "python"
+  :left {:file "scripts/runtime-bundles/build-cpp-php-from-ubuntu-ports.py", :start-line 60, :end-line 63}
+  :right {:file "scripts/runtime-bundles/build-php84-from-ondrej.py", :start-line 74, :end-line 77}
+  :left-nodes 94
+  :right-nodes 94}
+ {:score 0.918918918919
+  :language "python"
+  :left {:file "scripts/runtime-bundles/build-cpp-php-from-ubuntu-ports.py", :start-line 102, :end-line 138}
+  :right {:file "scripts/runtime-bundles/build-php84-from-ondrej.py", :start-line 112, :end-line 146}
+  :left-nodes 394
+  :right-nodes 388}
+]}

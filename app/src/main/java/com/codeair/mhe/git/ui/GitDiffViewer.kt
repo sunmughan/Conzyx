@@ -60,40 +60,20 @@ import com.codeair.mhe.git.model.GitFileDiff
 fun GitDiffViewer(
     fileDiffs: List<GitFileDiff>,
     onClose: () -> Unit,
-    title: String = "Diff Viewer"
+    title: String = "Diff Viewer",
+    onOpenDrawer: () -> Unit = {},
 ) {
     val expandedStates = remember { mutableStateMapOf<String, Boolean>() }
     var showOnlyChanges by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        val totalAdd = fileDiffs.sumOf { it.additions }
-                        val totalDel = fileDiffs.sumOf { it.deletions }
-                        Text(
-                            "${fileDiffs.size} files changed • +$totalAdd / -$totalDel lines",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    FilterChip(
-                        selected = showOnlyChanges,
-                        onClick = { showOnlyChanges = !showOnlyChanges },
-                        label = { Text("Only Changes", fontSize = 11.sp) },
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onClose() },
+                    HeaderMenuItem(if (showOnlyChanges) "Only changes: On" else "Only changes: Off") { showOnlyChanges = !showOnlyChanges },
+                ),
             )
         }
     ) { paddingValues ->

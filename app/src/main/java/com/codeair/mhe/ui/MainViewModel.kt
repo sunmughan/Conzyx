@@ -2693,6 +2693,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissionPolicies()
     }
 
+    /** Leave the workspace for a root screen; the project stays active so
+     * it can be reopened from Projects or Recents. */
+    fun hideWorkspace() {
+        _state.update { it.copy(workspaceVisible = false) }
+    }
+
     fun closeProject() {
         preferences.lastActiveProjectId = null
         val active = _state.value.activeProject
@@ -2946,19 +2952,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val current = _state.value
         if (current.isRunning || current.projectTerminalRunning) {
-            // Create and persist the project without replacing the workspace state
-            // owned by the currently running agent/terminal session.
+            // A new project always opens fresh, even while another task
+            // runs: openProject stashes the running chat, which keeps
+            // running in the background; the user never lands back in
+            // the old project.
             File(getApplication<Application>().filesDir, "workspaces/${project.id}").mkdirs()
             val firstChat = ProjectChat(title = "New chat")
             preferences.saveProjectChats(project.id, listOf(firstChat))
             val projects = listOf(project) + current.projects
             preferences.saveProjects(projects)
-            _state.update {
-                it.copy(
-                    projects = projects,
-                    toastMessage = "${project.name} created. The current task continues in the background.",
-                )
-            }
+            _state.update { it.copy(projects = projects) }
+            openProject(project)
             return
         }
 

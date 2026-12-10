@@ -39,6 +39,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -395,6 +398,17 @@ fun PocketDevApp(
     // (e.g. GitHub Studio) survives the switch from the root screens to
     // the workspace; WorkspaceScreen consumes it once.
     var requestedWorkspaceTab by rememberSaveable { mutableStateOf<WorkspaceTab?>(null) }
+    // Drawer (Freebuff layout): one drawer for every screen, hoisted here
+    // (not in RootScreenHost) so the workspace and overlays open the same
+    // menu as the root screens. The quick terminal, Blueprint and More hub
+    // states live here for the same reason.
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+    var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
+    var showBlueprint by rememberSaveable { mutableStateOf(false) }
+    var showMoreHub by rememberSaveable { mutableStateOf(false) }
+    var moreScreen by rememberSaveable { mutableStateOf<MoreDestination?>(null) }
+    var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
     // Gap fix (drawer 2.13): real per-day time in the app. Foreground time
     // accumulates into DailyUsageStore; the drawer badge reads this value.
     val dailyUsageStore = remember { DailyUsageStore(context) }
@@ -470,21 +484,93 @@ fun PocketDevApp(
                 rootScreen = RootScreen.PROJECTS
             },
             onBack = { navigator.closeOverlay() },
+            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
         )
         return
     }
 
+    if (showGlobalSearch) {
+        val projectsDir = java.io.File(context.filesDir, "projects")
+        GlobalSearchDialog(
+            workspaceDir = projectsDir,
+            onDismiss = { showGlobalSearch = false },
+            onNavigateToMatch = { path, _ ->
+                showGlobalSearch = false
+                val relative = runCatching { java.io.File(path).relativeTo(projectsDir).path }.getOrNull()
+                val projectId = relative?.substringBefore(java.io.File.separator)?.takeIf { it.isNotBlank() }
+                state.projects.firstOrNull { it.id == projectId }?.let { viewModel.openProject(it) }
+            },
+        )
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ConzyxDrawer(
+                currentScreen = rootScreen,
+                onNavigate = { destination ->
+                    viewModel.hideWorkspace()
+                    rootScreen = destination
+                },
+                onOpenTerminal = { showQuickTerminal = true },
+                onOpenBlueprint = { showBlueprint = true },
+                onOpenVoice = { showVoice = true },
+                onOpenMore = { showMoreHub = true },
+                // Gap fix (drawer 2.10): GitHub opens GitHub Studio in
+                // the active project's workspace; without a project it
+                // cannot open, so it says so instead of faking it.
+                onOpenGitHub = {
+                    val project = state.activeProject
+                    if (project != null) {
+                        requestedWorkspaceTab = WorkspaceTab.STUDIO
+                        viewModel.openProject(project)
+                    } else {
+                        viewModel.showToast("Open a project first to use GitHub Studio")
+                        viewModel.hideWorkspace()
+                        rootScreen = RootScreen.PROJECTS
+                    }
+                },
+                onOpenMetaBridge = {
+                    val project = state.activeProject
+                    if (project == null) {
+                        viewModel.showToast("Open a project first to use the Meta bridge")
+                    } else {
+                        viewModel.requestMetaDialog()
+                        viewModel.openProject(project)
+                    }
+                },
+                onOpenRecent = { session ->
+                    val project = state.projects.firstOrNull { it.id == session.projectId }
+                    if (project != null) {
+                        viewModel.openProject(project)
+                        if (session.chatId.isNotBlank()) viewModel.switchChat(session.chatId)
+                    }
+                },
+                dailyHoursText = formatDailyHours(dailyMillis),
+                liveMcpCount = state.mcpServers.count {
+                    viewModel.mcpToolRegistry.serverState(it.id) == McpSessionState.RUNNING
+                },
+                recents = state.sessionHistory,
+                executionMode = state.executionMode,
+                onSelectExecutionMode = viewModel::setExecutionMode,
+                onCompose = { viewModel.createQuickProject() },
+                onSearch = { showGlobalSearch = true },
+                activeProject = state.activeProject,
+                onRequestWorkspaceTab = { requestedWorkspaceTab = it },
+                onClose = { drawerScope.launch { drawerState.close() } },
+            )
+        },
+    ) {
     if (showVoice) {
         // Voice: the six built-in commands + ShowStatus, over the real
         // run state. Actions run through the real ViewModel paths.
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = { Text("Voice commands", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                    navigationIcon = {
-                        IconButton(onClick = { showVoice = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                ConzyxHeader(
+                    onMenuClick = { drawerScope.launch { drawerState.open() } },
+                    menuItems = listOf(
+                        HeaderMenuItem("Back") { showVoice = false },
+                    ),
                 )
             },
         ) { padding ->
@@ -636,8 +722,14 @@ fun PocketDevApp(
             onBack = viewModel::closeReadOnlyProject,
             onSwitchChat = viewModel::switchReadOnlyChat,
             onContinueHere = viewModel::activateReadOnlyProject,
+            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
         )
-        state.activeProject != null && state.workspaceVisible -> WorkspaceScreen(
+        state.activeProject != null && state.workspaceVisible -> AnimatedVisibility(
+            visible = true,
+            enter = fadeIn(animationSpec = tween(220)) + slideInHorizontally(animationSpec = tween(220)) { it / 4 },
+            label = "workspace",
+        ) {
+            WorkspaceScreen(
             state = state,
             onBack = viewModel::closeProject,
             onSend = viewModel::sendPrompt,
@@ -723,6 +815,7 @@ fun PocketDevApp(
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
             onOpenSkills = { rootScreen = RootScreen.SKILLS },
             onOpenVoice = { showVoice = true },
+            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
             onNewProject = {
                 viewModel.closeProject()
                 projectCreateRequested = true
@@ -731,7 +824,8 @@ fun PocketDevApp(
             viewModel = viewModel,
             initialWorkspaceTab = requestedWorkspaceTab,
             onWorkspaceTabConsumed = { requestedWorkspaceTab = null },
-        )
+            )
+        }
         else -> RootScreenHost(
             state = state,
             viewModel = viewModel,
@@ -750,7 +844,17 @@ fun PocketDevApp(
             onNavigateToAuth = { showAuthModal = true },
             onOpenDiagnostics = { navigator.openDiagnostics() },
             onOpenAllProjects = { navigator.openAllProjects() },
+            showQuickTerminal = showQuickTerminal,
+            onQuickTerminalChange = { showQuickTerminal = it },
+            showBlueprint = showBlueprint,
+            onBlueprintChange = { showBlueprint = it },
+            showMoreHub = showMoreHub,
+            onMoreHubChange = { showMoreHub = it },
+            moreScreen = moreScreen,
+            onMoreScreenChange = { moreScreen = it },
+            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
         )
+    }
     }
 }
 
@@ -2591,6 +2695,60 @@ private fun formatMegabytes(bytes: Long): String = "%.1f MB".format(bytes / 1_04
 // count badge, Daily hours from real per-day usage, real trick streak with
 // week strip and subtitle, Trick of the day, and Recents from sessionHistory.
 @Composable
+/** One item inside a screen's three-dot menu. */
+data class HeaderMenuItem(val label: String, val onClick: () -> Unit, val enabled: Boolean = true)
+
+/**
+ * The clean header on every screen (Freebuff layout): hamburger left,
+ * empty middle, one three-dot right. Every other header action lives
+ * inside the three-dot menu. [isWorking] keeps the existing
+ * working-state spinner next to the three-dot while the agent runs.
+ */
+@Composable
+fun ConzyxHeader(
+    onMenuClick: () -> Unit,
+    menuItems: List<HeaderMenuItem>,
+    isWorking: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Row(
+        modifier = modifier.fillMaxWidth().statusBarsPadding().height(48.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onMenuClick, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Default.Menu, contentDescription = "Open menu")
+        }
+        Spacer(Modifier.weight(1f))
+        if (isWorking) {
+            CircularProgressIndicator(
+                Modifier.padding(end = 4.dp).size(18.dp),
+                strokeWidth = 2.dp,
+            )
+        }
+        Box {
+            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More options")
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                menuItems.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(item.label, maxLines = 1, softWrap = false) },
+                        onClick = {
+                            menuExpanded = false
+                            item.onClick()
+                        },
+                        enabled = item.enabled,
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun ConzyxDrawer(
     currentScreen: RootScreen,
     onNavigate: (RootScreen) -> Unit,
@@ -2599,10 +2757,17 @@ private fun ConzyxDrawer(
     onOpenVoice: () -> Unit = {},
     onOpenMore: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
+    onOpenMetaBridge: () -> Unit = {},
     onOpenRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
     dailyHoursText: String = "0 min",
     liveMcpCount: Int = 0,
     recents: List<com.codeair.mhe.session.PersistedAgentSession> = emptyList(),
+    executionMode: ExecutionMode = ExecutionMode.UNIFIED,
+    onSelectExecutionMode: (ExecutionMode) -> Unit = {},
+    onCompose: () -> Unit = {},
+    onSearch: () -> Unit = {},
+    activeProject: com.codeair.mhe.model.Project? = null,
+    onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2613,8 +2778,9 @@ private fun ConzyxDrawer(
     val week = weekDays()
     val trickOfDay = tricks.firstOrNull { it.enabled } ?: tricks.firstOrNull()
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
+        Column(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2656,11 +2822,66 @@ private fun ConzyxDrawer(
             DrawerNavItem("MCP", Icons.Default.Hub, currentScreen == RootScreen.MCP, badge = "$liveMcpCount live") { onNavigate(RootScreen.MCP); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false, chevron = true) { onOpenTerminal(); onClose() }
             DrawerNavItem("GitHub", Icons.Default.Code, false, chevron = true) { onOpenGitHub(); onClose() }
-            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString(), subtitle = "${tricks.size} tricks built") { onNavigate(RootScreen.TRICKS); onClose() }
+            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS, chevron = true) { onNavigate(RootScreen.SETTINGS); onClose() }
+            DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false, chevron = true) { onOpenMetaBridge(); onClose() }
             DrawerNavItem("Blueprint", Icons.Default.Description, false) { onOpenBlueprint(); onClose() }
             DrawerNavItem("Voice", Icons.Default.Mic, false) { onOpenVoice(); onClose() }
-            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS, chevron = true) { onNavigate(RootScreen.SETTINGS); onClose() }
             DrawerNavItem("More", Icons.Default.MoreHoriz, false) { onOpenMore(); onClose() }
+            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString(), subtitle = "${tricks.size} tricks built") { onNavigate(RootScreen.TRICKS); onClose() }
+            if (recents.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Recents",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                )
+                recents.take(2).forEach { session ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenRecent(session); onClose() }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                session.initialPrompt.ifBlank { session.projectTitle },
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${session.projectTitle}, ${relativeTimeAgo(session.updatedAt)}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            DrawerNavItem("New chat", Icons.Default.Add, false) { onCompose(); onClose() }
+            if (activeProject != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Workspace",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                )
+                DrawerNavItem(WorkspaceTab.CHAT.label, WorkspaceTab.CHAT.icon, false) { onRequestWorkspaceTab(WorkspaceTab.CHAT); onClose() }
+                DrawerNavItem(WorkspaceTab.FILES.label, WorkspaceTab.FILES.icon, false) { onRequestWorkspaceTab(WorkspaceTab.FILES); onClose() }
+                DrawerNavItem(WorkspaceTab.STUDIO.label, WorkspaceTab.STUDIO.icon, false) { onRequestWorkspaceTab(WorkspaceTab.STUDIO); onClose() }
+                DrawerNavItem(WorkspaceTab.PREVIEW.label, WorkspaceTab.PREVIEW.icon, false) { onRequestWorkspaceTab(WorkspaceTab.PREVIEW); onClose() }
+                DrawerNavItem(WorkspaceTab.COMMAND.label, WorkspaceTab.COMMAND.icon, false) { onRequestWorkspaceTab(WorkspaceTab.COMMAND); onClose() }
+                DrawerNavItem(WorkspaceTab.CHANGES.label, WorkspaceTab.CHANGES.icon, false) { onRequestWorkspaceTab(WorkspaceTab.CHANGES); onClose() }
+                DrawerNavItem(WorkspaceTab.TERMINAL.label, WorkspaceTab.TERMINAL.icon, false) { onRequestWorkspaceTab(WorkspaceTab.TERMINAL); onClose() }
+                DrawerNavItem("Automation", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
+            }
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Spacer(Modifier.height(8.dp))
@@ -2669,6 +2890,10 @@ private fun ConzyxDrawer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Daily hours", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Surface(shape = RoundedCornerShape(10.dp), color = PocketGreen) {
+                    Text("IN", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061400), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+                }
+                Spacer(Modifier.width(6.dp))
                 Surface(shape = RoundedCornerShape(10.dp), color = PocketGreen) {
                     Text(dailyHoursText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061400), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
                 }
@@ -2727,41 +2952,54 @@ private fun ConzyxDrawer(
                     }
                 }
             }
-            if (recents.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Recents",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
-                )
-                recents.take(2).forEach { session ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .clickable { onOpenRecent(session); onClose() }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                session.initialPrompt.ifBlank { session.projectTitle },
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "${session.projectTitle}, ${relativeTimeAgo(session.updatedAt)}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+        }
+        // Bottom bar: Code/Chat toggle, compose, search, settings.
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Row {
+                    val isCodeMode = executionMode != ExecutionMode.PLAN
+                    Text(
+                        "Code",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isCodeMode) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { onSelectExecutionMode(ExecutionMode.CODE) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .background(if (isCodeMode) PocketGreen else Color.Transparent, RoundedCornerShape(20.dp)),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        "Chat",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (!isCodeMode) Color(0xFF061400) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { onSelectExecutionMode(ExecutionMode.PLAN) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .background(if (!isCodeMode) PocketGreen else Color.Transparent, RoundedCornerShape(20.dp)),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { onCompose(); onClose() }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Edit, contentDescription = "New chat", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = { onSearch(); onClose() }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Search, contentDescription = "Search", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = { onNavigate(RootScreen.SETTINGS); onClose() }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Settings, contentDescription = "Settings", modifier = Modifier.size(20.dp))
+            }
+        }
         }
     }
 }
@@ -2825,23 +3063,27 @@ private fun RootScreenHost(
     onOpenVoice: () -> Unit = {},
     projectCreateRequested: Boolean = false,
     onProjectCreateRequestedChange: (Boolean) -> Unit = {},
+    // Hoisted to the app root with the drawer, so the workspace and
+    // overlays open the same menu as the root screens.
+    showQuickTerminal: Boolean = false,
+    onQuickTerminalChange: (Boolean) -> Unit = {},
+    showBlueprint: Boolean = false,
+    onBlueprintChange: (Boolean) -> Unit = {},
+    showMoreHub: Boolean = false,
+    onMoreHubChange: (Boolean) -> Unit = {},
+    moreScreen: MoreDestination? = null,
+    onMoreScreenChange: (MoreDestination?) -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
 ) {
-    var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showTermsOfUse by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
-    var showBlueprint by rememberSaveable { mutableStateOf(false) }
-    var showMoreHub by rememberSaveable { mutableStateOf(false) }
-    var moreScreen by rememberSaveable { mutableStateOf<MoreDestination?>(null) }
     // Gap fix (drawer 2.8): set when the drawer MCP item is tapped; the
     // Skills screen opens its MCP tab once, then the flag is cleared.
     var openMcpTab by rememberSaveable { mutableStateOf(false) }
     // Skills tab requested from Settings → Integrations (MCP row = tab 1).
     var skillsTabRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(screen) { if (screen != RootScreen.SKILLS) skillsTabRequest = 0 }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val drawerScope = rememberCoroutineScope()
-    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val terminalLines by viewModel.terminalLines.collectAsStateWithLifecycle()
     val isTerminalRunning by viewModel.isTerminalRunning.collectAsStateWithLifecycle()
     val terminalLiveOutput by viewModel.terminalLiveOutput.collectAsStateWithLifecycle()
@@ -2851,6 +3093,7 @@ private fun RootScreenHost(
         PrivacyPolicyScreen(
             onBack = { showPrivacyPolicy = false; showTermsOfUse = false },
             showTerms = showTermsOfUse,
+            onOpenDrawer = onOpenDrawer,
         )
     } else if (showBlueprint) {
         // Blueprint: provider setup + generated output, both from real state.
@@ -2862,12 +3105,11 @@ private fun RootScreenHost(
         }
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = { Text("Blueprint", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                    navigationIcon = {
-                        IconButton(onClick = { showBlueprint = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                ConzyxHeader(
+                    onMenuClick = onOpenDrawer,
+                    menuItems = listOf(
+                        HeaderMenuItem("Back") { onBlueprintChange(false) },
+                    ),
                 )
             },
         ) { padding ->
@@ -2882,7 +3124,7 @@ private fun RootScreenHost(
                     onRunPlan = {
                         viewModel.blueprintPlanPrompt()?.let { prompt ->
                             viewModel.sendPrompt(prompt)
-                            showBlueprint = false
+                            onBlueprintChange(false)
                             onSelectScreen(RootScreen.AGENT)
                         }
                     },
@@ -2901,32 +3143,33 @@ private fun RootScreenHost(
             when {
                 interrupted != null -> {
                     viewModel.resumeInterruptedSession()
-                    showMoreHub = false
-                    moreScreen = null
+                    onMoreHubChange(false)
+                    onMoreScreenChange(null)
                 }
                 approval != null -> {
                     // The approval card lives in the workspace chat.
-                    showMoreHub = false
-                    moreScreen = null
+                    onMoreHubChange(false)
+                    onMoreScreenChange(null)
                 }
                 latestSession != null -> {
                     state.projects.firstOrNull { it.id == latestSession.projectId }
                         ?.let { viewModel.openProject(it) }
-                    showMoreHub = false
-                    moreScreen = null
+                    onMoreHubChange(false)
+                    onMoreScreenChange(null)
                 }
             }
         }
         when (moreScreen) {
             null -> MoreHubScreen(
                 paletteAvailable = state.activeProject != null,
-                onOpen = { moreScreen = it },
+                onOpen = { onMoreScreenChange(it) },
                 onOpenPalette = {
                     state.activeProject?.let { viewModel.openProject(it) }
                     viewModel.requestPalette()
-                    showMoreHub = false
+                    onMoreHubChange(false)
                 },
-                onBack = { showMoreHub = false },
+                onBack = { onMoreHubChange(false) },
+                onOpenDrawer = onOpenDrawer,
             )
             MoreDestination.SEARCH -> MoreSearchScreen(
                 projects = state.projects,
@@ -2937,26 +3180,27 @@ private fun RootScreenHost(
                 onOpenFile = { path, line ->
                     state.activeProject?.let { viewModel.openProject(it) }
                     viewModel.openFileByPath(path, line)
-                    showMoreHub = false
-                    moreScreen = null
+                    onMoreHubChange(false)
+                    onMoreScreenChange(null)
                 },
                 onOpenChat = { chatId ->
                     state.activeProject?.let { viewModel.openProject(it) }
                     viewModel.switchChat(chatId)
-                    showMoreHub = false
-                    moreScreen = null
+                    onMoreHubChange(false)
+                    onMoreScreenChange(null)
                 },
                 onOpenProject = { project ->
                     viewModel.openProject(project)
-                    showMoreHub = false
-                    moreScreen = null
+                    onMoreHubChange(false)
+                    onMoreScreenChange(null)
                 },
                 onOpenSkills = {
-                    showMoreHub = false
-                    moreScreen = null
+                    onMoreHubChange(false)
+                    onMoreScreenChange(null)
                     onSelectScreen(RootScreen.SKILLS)
                 },
-                onBack = { moreScreen = null },
+                onBack = { onMoreScreenChange(null) },
+                onOpenDrawer = onOpenDrawer,
             )
             MoreDestination.OFFLINE_CI -> {
                 val offlinePrefs = remember { AppPreferences(context) }
@@ -2972,11 +3216,12 @@ private fun RootScreenHost(
                         checksRunning = offlinePrefs.offlineCheckRunning && state.projectTerminalRunning,
                         lastReportAtMillis = offlinePrefs.offlineReportAtMillis,
                     ),
-                    onBack = { moreScreen = null },
+                    onBack = { onMoreScreenChange(null) },
                     canRunChecks = offlineCheckCommand != null,
                     onRunChecks = { viewModel.showToast(viewModel.runOfflineChecks()) },
                     canSaveReport = offlinePrefs.offlineCheckAtMillis > 0L,
                     onSaveReport = { viewModel.showToast(viewModel.saveOfflineCheckReport()) },
+                    onOpenDrawer = onOpenDrawer,
                 )
             }
             MoreDestination.NOTIFICATIONS -> SmartNotificationsScreen(
@@ -2999,7 +3244,8 @@ private fun RootScreenHost(
                     else -> null
                 },
                 onOpenRun = openRun,
-                onBack = { moreScreen = null },
+                onBack = { onMoreScreenChange(null) },
+                onOpenDrawer = onOpenDrawer,
             )
             MoreDestination.SECURITY -> SecurityGatewayScreen(
                 rows = gatewayRows(state.securityAuditLogs, secretRedactionSelfCheck()),
@@ -3007,90 +3253,13 @@ private fun RootScreenHost(
                     it.decision == com.codeair.mhe.security.AuditDecision.DENIED ||
                         it.decision == com.codeair.mhe.security.AuditDecision.BLOCKED_DANGEROUS
                 },
-                onBack = { moreScreen = null },
+                onBack = { onMoreScreenChange(null) },
+                onOpenDrawer = onOpenDrawer,
             )
         }
     } else {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                ConzyxDrawer(
-                    currentScreen = screen,
-                    onNavigate = { destination ->
-                        when (destination) {
-                            // Home always shows the Home screen, even with
-                            // an active project; the project stays reachable
-                            // from Recents and the Projects tab.
-                            RootScreen.HOME -> onSelectScreen(RootScreen.HOME)
-                            else -> onSelectScreen(destination)
-                        }
-                    },
-                    onOpenTerminal = { showQuickTerminal = true },
-                    onOpenBlueprint = { showBlueprint = true },
-                    onOpenVoice = onOpenVoice,
-                    onOpenMore = { showMoreHub = true },
-                    // Gap fix (drawer 2.10): GitHub opens GitHub Studio in
-                    // the active project's workspace; without a project it
-                    // cannot open, so it says so instead of faking it.
-                    onOpenGitHub = {
-                        val project = state.activeProject
-                        if (project != null) {
-                            onRequestWorkspaceTab(WorkspaceTab.STUDIO)
-                            viewModel.openProject(project)
-                        } else {
-                            viewModel.showToast("Open a project first to use GitHub Studio")
-                            onSelectScreen(RootScreen.PROJECTS)
-                        }
-                    },
-                    onOpenRecent = { session ->
-                        val project = state.projects.firstOrNull { it.id == session.projectId }
-                        if (project != null) {
-                            viewModel.openProject(project)
-                            if (session.chatId.isNotBlank()) viewModel.switchChat(session.chatId)
-                        }
-                    },
-                    dailyHoursText = dailyHoursText,
-                    liveMcpCount = liveMcpCount,
-                    recents = state.sessionHistory,
-                    onClose = { drawerScope.launch { drawerState.close() } },
-                )
-            },
-        ) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-            if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                // Home is drawer-only (see RootScreen.HOME) and MCP is a
-                // drawer-only destination (§8.1): the bottom bar keeps the
-                // five real tabs.
-                RootScreen.entries.filter { it != RootScreen.HOME && it != RootScreen.MCP }.forEach { tab ->
-                    NavigationBarItem(
-                        selected = screen == tab,
-                        onClick = { onSelectScreen(tab) },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        ),
-                    )
-                }
-                // Quick terminal: an action, not a screen — opens the
-                // floating terminal sheet over whatever root tab is showing.
-                NavigationBarItem(
-                    selected = false,
-                    onClick = { showQuickTerminal = true },
-                    icon = { Icon(Icons.Default.Terminal, contentDescription = "Quick terminal") },
-                    label = { Text("Terminal", fontSize = 11.sp) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    ),
-                )
-            }
-        },
     ) { padding ->
         val authState = authViewModel?.authState?.collectAsStateWithLifecycle()?.value ?: AuthState.Unauthenticated
         val authUiState = authViewModel?.uiState?.collectAsStateWithLifecycle()?.value
@@ -3105,7 +3274,15 @@ private fun RootScreenHost(
         }
         Column(Modifier.fillMaxSize().padding(padding)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (screen) {
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(220)) + slideInHorizontally(animationSpec = tween(220)) { it / 4 }) togetherWith
+                        (fadeOut(animationSpec = tween(180)) + slideOutHorizontally(animationSpec = tween(220)) { -it / 4 })
+                },
+                label = "root screen",
+            ) { targetScreen ->
+            when (targetScreen) {
                 // Home is a real screen now (HTML §1): the empty state with
                 // "+ New project", chips and the composer. It is the launch
                 // screen and the drawer Home destination, even with an
@@ -3120,13 +3297,16 @@ private fun RootScreenHost(
                     } else {
                         state.provider.model
                     },
-                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                    onOpenDrawer = onOpenDrawer,
                     onNewProject = {
                         onProjectCreateRequestedChange(true)
                         onSelectScreen(RootScreen.PROJECTS)
                     },
                     onStartPrompt = { prompt -> viewModel.startQuickProjectWithPrompt(prompt) },
                     onOpenVoice = onOpenVoice,
+                    onNewChat = viewModel::createQuickProject,
+                    onToggleTheme = viewModel::toggleTheme,
+                    onOpenSettings = { onSelectScreen(RootScreen.SETTINGS) },
                 )
                 RootScreen.PROJECTS -> ProjectsScreen(
                     state = state,
@@ -3164,7 +3344,7 @@ private fun RootScreenHost(
                     onBackHome = { onSelectScreen(RootScreen.HOME) },
                     createRequested = projectCreateRequested,
                     onCreateRequestConsumed = { onProjectCreateRequestedChange(false) },
-                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                    onOpenDrawer = onOpenDrawer,
                 )
                 RootScreen.AGENT -> AgentScreen(
                     state = state,
@@ -3210,6 +3390,8 @@ private fun RootScreenHost(
                     onSaveGeminiApiKey = viewModel::saveGeminiApiKey,
                     onClearGeminiApiKey = viewModel::clearGeminiApiKey,
                     onSetGeminiApiModel = viewModel::setGeminiApiModel,
+                    onOpenDrawer = onOpenDrawer,
+                    onNewChat = viewModel::createQuickProject,
                 )
                 // §8.1: SKILLS and MCP share this screen; key() resets the
                 // tab state per destination so MCP always opens on its tab.
@@ -3279,9 +3461,11 @@ private fun RootScreenHost(
                     onTestRemoteMcp = viewModel::testRemoteMcp,
                     onMcpToolRequiresConfirm = viewModel::mcpToolRequiresConfirm,
                     activeProjectId = state.activeProject?.id,
+                    onOpenDrawer = onOpenDrawer,
+                    onNewChat = viewModel::createQuickProject,
                 )
                 }
-                RootScreen.TRICKS -> TricksScreen()
+                RootScreen.TRICKS -> TricksScreen(onOpenDrawer = onOpenDrawer)
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
                     onOpenTricks = { onSelectScreen(RootScreen.TRICKS) },
@@ -3352,19 +3536,22 @@ private fun RootScreenHost(
                     onTogglePermissionPolicy = viewModel::updatePermissionPolicy,
                     onClearSecurityAuditLogs = viewModel::clearSecurityAuditLogs,
                     onReplayAppTour = viewModel::replayAppTour,
+                    onOpenDrawer = onOpenDrawer,
+                    onNewChat = viewModel::createQuickProject,
                 )
+            }
             }
         }
     }
         }
-        }
     if (showQuickTerminal) {
         QuickTerminalSheet(
-            onDismiss = { showQuickTerminal = false },
+            onDismiss = { onQuickTerminalChange(false) },
         ) {
             TerminalScreen(
                 lines = terminalLines,
                 isRunning = isTerminalRunning,
+                onOpenDrawer = onOpenDrawer,
                 onRun = viewModel::runTerminalCommand,
                 onInput = viewModel::sendTerminalInput,
                 onInterrupt = viewModel::interruptTerminalCommand,
@@ -4435,6 +4622,9 @@ private fun HomeScreen(
     onNewProject: () -> Unit,
     onStartPrompt: (String) -> Unit,
     onOpenVoice: () -> Unit = {},
+    onNewChat: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     var prompt by rememberSaveable { mutableStateOf("") }
     var toolsOpen by rememberSaveable { mutableStateOf(false) }
@@ -4456,39 +4646,15 @@ private fun HomeScreen(
     }
     Scaffold(
         topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 48.dp, start = 18.dp, end = 18.dp, bottom = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onOpenDrawer, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Default.Menu, contentDescription = "Open menu")
-                    }
-                    BrandMark(compact = false)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Conzyx",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("S", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
-                        }
-                    }
-                }
-            }
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("New chat") { onNewChat() },
+                    HeaderMenuItem("Voice commands") { onOpenVoice() },
+                    HeaderMenuItem("Toggle theme") { onToggleTheme() },
+                    HeaderMenuItem("Settings") { onOpenSettings() },
+                ),
+            )
         },
     ) { padding ->
         Column(
@@ -4724,6 +4890,7 @@ private fun ProjectsScreen(
                 onOpen(detailProject)
                 onRequestWorkspaceTab(tab)
             },
+            onOpenDrawer = onOpenDrawer,
             onLoadGitHubStats = onLoadProjectGitHubStats,
             onProjectFileCounts = onProjectFileCounts,
             onListCheckpoints = onListCheckpoints,
@@ -4734,35 +4901,21 @@ private fun ProjectsScreen(
             projects = projects,
             onBack = { showRecents = false },
             onOpenProject = { project -> onOpen(project) },
+            onOpenDrawer = onOpenDrawer,
         )
     } else {
     Scaffold(
         topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 48.dp, start = 18.dp, end = 18.dp, bottom = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBackHome, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Home")
-                    }
-                    Text(
-                        text = "Projects",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { showGlobalSearch = true }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Default.Search, contentDescription = "Search projects")
-                    }
-                }
-            }
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back to Home") { onBackHome() },
+                    HeaderMenuItem("Search projects") { showGlobalSearch = true },
+                    HeaderMenuItem("New chat") { onCreateQuickProject() },
+                    HeaderMenuItem("Toggle theme") { onToggleTheme() },
+                    HeaderMenuItem("Settings") { onSettings() },
+                ),
+            )
         },
     ) { padding ->
         LazyColumn(
@@ -5813,6 +5966,7 @@ private fun ProjectDetailScreen(
     onBack: () -> Unit,
     onNewChat: () -> Unit,
     onOpenTab: (String) -> Unit,
+    onOpenDrawer: () -> Unit = {},
     onLoadGitHubStats: (Project, (ProjectGitHubStats) -> Unit) -> Unit,
     onProjectFileCounts: (String) -> Pair<Int, Int>,
     onListCheckpoints: (String) -> List<WorkspaceCheckpoint>,
@@ -5838,14 +5992,12 @@ private fun ProjectDetailScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(project.name, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
+                    HeaderMenuItem("New chat") { onNewChat() },
+                ),
             )
         },
     ) { padding ->
@@ -6012,6 +6164,7 @@ private fun RecentsScreen(
     projects: List<Project>,
     onBack: () -> Unit,
     onOpenProject: (Project) -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
@@ -6039,19 +6192,12 @@ private fun RecentsScreen(
     val order = listOf("Today", "Yesterday", "Earlier")
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Recents", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showGlobalSearch = true }) {
-                        Icon(Icons.Default.Search, contentDescription = "Search projects")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
+                    HeaderMenuItem("Search projects") { showGlobalSearch = true },
+                ),
             )
         },
     ) { padding ->
@@ -6126,6 +6272,7 @@ private fun ReadOnlyProjectScreen(
     onBack: () -> Unit,
     onSwitchChat: (String) -> Unit,
     onContinueHere: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val project = state.readOnlyProject ?: return
@@ -6154,26 +6301,12 @@ private fun ReadOnlyProjectScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(project.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "${activeChat?.title ?: "Chat"} · History",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Projects") }
-                },
-                actions = {
-                    IconButton(onClick = { showChats = true }) { Icon(Icons.Default.History, "Project chats") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
+                    HeaderMenuItem("Project chats") { showChats = true },
+                ),
             )
         },
     ) { padding ->
@@ -6284,6 +6417,7 @@ private fun WorkspaceScreen(
     onOpenSkills: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
     onNewProject: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
     workspaceDir: java.io.File? = null,
     onRollbackToBaseline: () -> Unit = {},
     onEngageEmergencyKillSwitch: () -> Unit = {},
@@ -6308,7 +6442,6 @@ private fun WorkspaceScreen(
 ) {
     val context = LocalContext.current
     val isAndroidProject = state.androidProjectDetected
-    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val bindFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
         onResult = { uri -> if (uri != null) onBindFolder(uri) },
@@ -6478,6 +6611,7 @@ private fun WorkspaceScreen(
         })
         CodeEditorScreen(
             filePath = state.openedFilePath,
+            onOpenDrawer = onOpenDrawer,
             content = state.openedFileContent,
             loading = state.fileContentLoading,
             openTabs = state.openEditorTabs.ifEmpty { listOf(state.openedFilePath) },
@@ -6648,68 +6782,18 @@ private fun WorkspaceScreen(
             }
         },
         topBar = {
-            if (selectedTab != WorkspaceTab.PREVIEW && selectedTab != WorkspaceTab.TERMINAL) {
-                Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.statusBarsPadding(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.combinedClickable(
-                                onClick = {
-                                    Toast.makeText(context, state.activeProject?.name.orEmpty(), Toast.LENGTH_LONG).show()
-                                },
-                                onLongClick = {
-                                    Toast.makeText(context, state.activeProject?.name.orEmpty(), Toast.LENGTH_LONG).show()
-                                },
-                            ),
-                        ) {
-                            Icon(
-                                Icons.Default.PhoneAndroid,
-                                contentDescription = "IDE",
-                                modifier = Modifier.size(19.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "IDE",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                            ) {
-                                Text(
-                                    "Agent",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            if (isAndroidProject) {
-                                IconButton(
+            if (selectedTab != WorkspaceTab.PREVIEW && selectedTab != WorkspaceTab.TERMINAL && selectedTab != WorkspaceTab.STUDIO) {
+                ConzyxHeader(
+                    onMenuClick = onOpenDrawer,
+                    menuItems = buildList {
+                        if (isAndroidProject) {
+                            add(
+                                HeaderMenuItem(
+                                    "Build and run Android app",
                                     onClick = {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                                            !context.packageManager.canRequestPackageInstalls()) {
+                                            !context.packageManager.canRequestPackageInstalls()
+                                        ) {
                                             unknownAppsLauncher.launch(
                                                 Intent(
                                                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -6721,86 +6805,15 @@ private fun WorkspaceScreen(
                                         }
                                     },
                                     enabled = !state.androidBuildRunning && !state.isRunning && !state.projectTerminalRunning,
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    if (state.androidBuildRunning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    else Icon(Icons.Default.PlayArrow, "Build and run Android app", modifier = Modifier.size(20.dp))
-                                }
-                            }
-                            IconButton(
-                                onClick = { selectedTab = WorkspaceTab.COMMAND },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(Icons.Default.Dashboard, "Command", modifier = Modifier.size(20.dp))
-                            }
-                            IconButton(
-                                onClick = { showChats = true },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(Icons.Default.History, "Project chats", modifier = Modifier.size(20.dp))
-                            }
-                            IconButton(
-                                onClick = { showCommandPalette = true },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(Icons.Default.MoreVert, "Command palette", modifier = Modifier.size(20.dp))
-                            }
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Projects", modifier = Modifier.size(20.dp))
-                            }
-                            if (state.isRunning) {
-                                CircularProgressIndicator(
-                                    Modifier.padding(start = 2.dp, end = 4.dp).size(18.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            }
+                                ),
+                            )
                         }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                // Bottom nav is Chat, Files, Studio, Browser, plus Meta Automation.
-                // Command moved to the top bar (left of History); Terminal
-                // lives in the command palette.
-                WorkspaceTab.entries.filter { it == WorkspaceTab.CHAT || it == WorkspaceTab.FILES || it == WorkspaceTab.STUDIO || it == WorkspaceTab.PREVIEW }.forEach { tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = {
-                            if (tab == WorkspaceTab.PREVIEW && agentDrive != null) {
-                                openLiveBrowserTab()
-                            } else {
-                                selectedTab = tab
-                                if (tab == WorkspaceTab.FILES) onRefreshFiles()
-                            }
-                        },
-                        icon = { Icon(tab.icon, tab.label) },
-                        label = { Text(tab.label, fontSize = 10.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        ),
-                    )
-                }
-                // Meta Automation is a dialog, not a workspace tab.
-                NavigationBarItem(
-                    selected = false,
-                    onClick = {
-                        metaAutomationViewModel.bind(state.activeProject?.slug, state.activeProject?.name)
-                        showMetaAutomation = true
+                        add(HeaderMenuItem("Command") { selectedTab = WorkspaceTab.COMMAND })
+                        add(HeaderMenuItem("Project chats") { showChats = true })
+                        add(HeaderMenuItem("Command palette") { showCommandPalette = true })
+                        add(HeaderMenuItem("Back to Projects") { onBack() })
                     },
-                    icon = { Icon(Icons.Default.SmartToy, "Meta Automation") },
-                    label = { Text("Automation", fontSize = 10.sp) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    ),
+                    isWorking = state.isRunning,
                 )
             }
         },
@@ -7035,6 +7048,7 @@ private fun WorkspaceScreen(
                     }
                     GitHubStudioScreen(
                         statusInfo = state.gitStatusInfo,
+                        onOpenDrawer = onOpenDrawer,
                         branches = state.gitBranches,
                         commits = state.gitCommits,
                         issues = state.gitIssues,
@@ -7088,6 +7102,7 @@ private fun WorkspaceScreen(
                 WorkspaceTab.TERMINAL -> TerminalScreen(
                     lines = state.projectTerminalLines,
                     isRunning = state.projectTerminalRunning,
+                    onOpenDrawer = onOpenDrawer,
                     onRun = onTerminalRun,
                     onInput = onTerminalInput,
                     onInterrupt = onTerminalInterrupt,
@@ -10405,16 +10420,16 @@ private fun AllProjectsScreen(
     onNewChat: (Project) -> Unit = {},
     onNewProject: () -> Unit = {},
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("All Projects (${projects.size})", fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
+                    HeaderMenuItem("New project") { onNewProject() },
+                ),
             )
         }
     ) { padding ->

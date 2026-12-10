@@ -82,23 +82,16 @@ private fun MoreScaffold(
     title: String,
     subtitle: String? = null,
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        if (subtitle != null) {
-                            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            ConzyxHeader(
+                onMenuClick = onOpenDrawer,
+                menuItems = listOf(
+                    HeaderMenuItem("Back") { onBack() },
+                ),
             )
         },
     ) { padding -> content(padding) }
@@ -164,8 +157,9 @@ fun MoreHubScreen(
     onOpen: (MoreDestination) -> Unit,
     onOpenPalette: () -> Unit,
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
-    MoreScaffold(title = "More", onBack = onBack) { padding ->
+    MoreScaffold(title = "More", onBack = onBack, onOpenDrawer = onOpenDrawer) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -208,6 +202,7 @@ fun MoreSearchScreen(
     onOpenProject: (project: Project) -> Unit,
     onOpenSkills: () -> Unit,
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var contentSearch by remember { mutableStateOf<SearchResult?>(null) }
@@ -241,7 +236,7 @@ fun MoreSearchScreen(
     }
     val fileGroups = remember(groups.files) { groups.files.groupBy { it.filePath } }
 
-    MoreScaffold(title = "Search", onBack = onBack) { padding ->
+    MoreScaffold(title = "Search", onBack = onBack, onOpenDrawer = onOpenDrawer) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
             OutlinedTextField(
                 value = query,
@@ -372,8 +367,9 @@ fun OfflineCiBundleScreen(
     onRunChecks: () -> Unit = {},
     canSaveReport: Boolean = false,
     onSaveReport: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
 ) {
-    MoreScaffold(title = "Offline CI bundle", onBack = onBack) { padding ->
+    MoreScaffold(title = "Offline CI bundle", onBack = onBack, onOpenDrawer = onOpenDrawer) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -493,13 +489,14 @@ fun SmartNotificationsScreen(
     needsYouTimeLabel: String?,
     onOpenRun: () -> Unit,
     onBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
     var groupSteps by rememberSaveable { mutableStateOf(prefs.groupStepUpdates) }
     val groupedLines = remember(runUpdates, groupSteps) { groupRunUpdates(runUpdates, groupSteps) }
 
-    MoreScaffold(title = "Smart notifications", onBack = onBack) { padding ->
+    MoreScaffold(title = "Smart notifications", onBack = onBack, onOpenDrawer = onOpenDrawer) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -604,8 +601,8 @@ fun SmartNotificationsScreen(
 // ---- 5. Security gateway ---------------------------------------------------
 
 @Composable
-fun SecurityGatewayScreen(rows: List<GatewayCheckRow>, blockedCount: Int, onBack: () -> Unit) {
-    MoreScaffold(title = "Security check", subtitle = "Security gateway", onBack = onBack) { padding ->
+fun SecurityGatewayScreen(rows: List<GatewayCheckRow>, blockedCount: Int, onBack: () -> Unit, onOpenDrawer: () -> Unit = {}) {
+    MoreScaffold(title = "Security check", subtitle = "Security gateway", onBack = onBack, onOpenDrawer = onOpenDrawer) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 24.dp),
