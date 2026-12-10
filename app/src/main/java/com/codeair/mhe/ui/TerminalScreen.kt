@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import com.codeair.mhe.BuildConfig
 import com.codeair.mhe.runtime.RuntimeInstaller
 import com.codeair.mhe.ui.theme.AppThemeMode
+import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,7 +110,7 @@ fun TerminalScreen(
     onClear: () -> Unit,
     onToggleTheme: () -> Unit,
     themeMode: AppThemeMode,
-    title: String = "Linux Terminal",
+    title: String = "Terminal",
     // Subtitle shows the real app version (BuildConfig.VERSION_NAME) and
     // the guest OS label derived from the bundled rootfs version
     // (RuntimeInstaller.GUEST_OS_LABEL), never hardcoded version strings.
@@ -152,7 +154,7 @@ fun TerminalScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val scope = rememberCoroutineScope()
-    val terminalPromptPath = if (promptPath == "/workspace") "~" else "~${promptPath.removePrefix("/workspace")}" 
+    val terminalPromptPath = if (promptPath == "/workspace") "~/conzyx" else "~/conzyx${promptPath.removePrefix("/workspace")}"
     val openTerminalKeyboard = {
         inputFocusRequester.requestFocus()
         scope.launch {
@@ -245,6 +247,20 @@ fun TerminalScreen(
                             Column {
                                 Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
                                 Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = PocketGreen,
+                            ) {
+                                Text(
+                                    "Conzyx",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0D0D0D),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    maxLines = 1,
+                                )
                             }
                         }
                     },
@@ -355,36 +371,46 @@ fun TerminalScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (onStop != null) {
-                    OutlinedButton(
+                    Button(
                         onClick = { showStopDialog = true },
                         enabled = isRunning,
                         modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (isRunning) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
                         ),
                         shape = RoundedCornerShape(10.dp),
                     ) {
                         Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
-                OutlinedButton(
+                Button(
                     onClick = onClear,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
-                OutlinedButton(
+                Button(
                     onClick = { showKeysMap = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     Text("Keys", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
+                // Deliberate extra, not in the HTML: the only path to the
+                // timestamped Output log phone.
                 OutlinedButton(
                     onClick = { showLog = true },
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
@@ -419,7 +445,13 @@ fun TerminalScreen(
                                 lineHeight = 18.sp,
                             )
                             Text(
-                                "On stop — Process ends, output stays, checkpoint is kept. Stopping never deletes files. You can rerun the same command right after.",
+                                "On stop — Process ends, output stays, checkpoint is kept.",
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Stopping never deletes files. You can rerun the same command right after.",
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -427,15 +459,27 @@ fun TerminalScreen(
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = {
-                            showStopDialog = false
-                            onStop?.invoke()
-                        }) {
-                            Text("Stop this command", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                        Button(
+                            onClick = {
+                                showStopDialog = false
+                                onStop?.invoke()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) {
+                            Text("Stop this command", maxLines = 1, softWrap = false)
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showStopDialog = false }) {
+                        Button(
+                            onClick = { showStopDialog = false },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) {
                             Text("Let it finish", maxLines = 1, softWrap = false)
                         }
                     },
@@ -460,6 +504,11 @@ fun TerminalScreen(
                     title = { Text("Keyboard map", maxLines = 1, softWrap = false) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Keys the on screen keyboard sends to the terminal.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             TerminalKeyMapRow("Ctrl+C", "Stop a running job") {
                                 if (isRunning) onInterrupt?.invoke() else commandInput = TextFieldValue()
                                 showKeysMap = false
@@ -513,13 +562,8 @@ fun TerminalScreen(
                                 }
                                 showKeysMap = false
                             }
-                            TerminalKeyMapRow("Down", "Next command") {
-                                if (historyIndex >= 0) {
-                                    historyIndex = (historyIndex + 1).takeIf { it < commandHistory.size } ?: -1
-                                    commandInput = TextFieldValue(commandHistory.getOrNull(historyIndex) ?: "", TextRange((commandHistory.getOrNull(historyIndex) ?: "").length))
-                                }
-                                showKeysMap = false
-                            }
+                            // No Down row (HTML §5.7): the ↓ key still moves
+                            // to the next command from the helper row below.
                             Text(
                                 "Keys edit the command line above or stop the running job. Commands run once, not in an interactive shell.",
                                 fontSize = 12.sp,
@@ -688,7 +732,7 @@ fun TerminalScreen(
                         // empty until the user types. A permanent prompt/cursor here
                         // changed the console height and made auto-scroll look like a
                         // full terminal refresh on every blink.
-                        val prefix = if (isRunning) "" else "conzyx@main:$terminalPromptPath# "
+                        val prefix = if (isRunning) "" else "conzyx@main $terminalPromptPath\$ "
                         val prefixVisualTransformation = remember(prefix, isDark) {
                             VisualTransformation { text ->
                                 val transformed = buildAnnotatedString {
@@ -940,7 +984,10 @@ private fun TerminalLogDialog(
         onDismissRequest = onDismiss,
         title = { Text("Output log", maxLines = 1, softWrap = false) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 if (lines.isEmpty() && currentCommand == null) {
                     Text(
                         "No terminal output yet.",
@@ -965,24 +1012,14 @@ private fun TerminalLogDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                "Exit ${line.exitCode}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (line.exitCode == 0) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.error,
-                                maxLines = 1,
-                            )
                         }
                         if (line.output.isNotBlank()) {
                             Text(
-                                line.output.trim().take(200),
+                                line.output.trim(),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -999,30 +1036,52 @@ private fun TerminalLogDialog(
                 }
                 if (liveOutput.isNotBlank()) {
                     Text(
-                        liveOutput.trim().take(200),
+                        liveOutput.trim(),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // One trailing exit-code line from the last finished
+                // command's real exit code.
+                lines.lastOrNull()?.let { last ->
+                    Text(
+                        "Exit code ${last.exitCode}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (last.exitCode == 0) PocketGreen else MaterialTheme.colorScheme.error,
+                        maxLines = 1,
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                clipboard.setText(AnnotatedString(logText))
-                onDismiss()
-            }) { Text("Copy log", maxLines = 1, softWrap = false) }
+            Button(
+                onClick = {
+                    clipboard.setText(AnnotatedString(logText))
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) { Text("Copy log", maxLines = 1, softWrap = false) }
         },
         dismissButton = {
             Row {
                 if (onShareLogToChat != null) {
-                    TextButton(onClick = {
-                        onShareLogToChat("Terminal log\n$logText")
-                        onDismiss()
-                    }) { Text("Share to chat", maxLines = 1, softWrap = false) }
+                    Button(
+                        onClick = {
+                            onShareLogToChat("Terminal log\n$logText")
+                            onDismiss()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PocketGreen,
+                            contentColor = Color(0xFF0D0D0D),
+                        ),
+                    ) { Text("Share to chat", maxLines = 1, softWrap = false) }
                 }
                 TextButton(onClick = onDismiss) { Text("Close", maxLines = 1, softWrap = false) }
             }
@@ -1102,7 +1161,7 @@ private fun TerminalCommandPrompt(promptPath: String, command: String, isDark: B
     val promptText = remember(promptPath, command, isDark) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = promptGreen, fontWeight = FontWeight.Bold)) {
-                append("conzyx@main:$promptPath# ")
+                append("conzyx@main $promptPath\$ ")
             }
             withStyle(SpanStyle(color = commandColor, fontWeight = FontWeight.SemiBold)) {
                 append(command)

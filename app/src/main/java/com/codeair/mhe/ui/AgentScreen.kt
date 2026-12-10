@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -117,6 +118,7 @@ import com.codeair.mhe.model.DSH_PROTOCOL_PROVIDERS
 import com.codeair.mhe.model.ProviderKind
 import com.codeair.mhe.model.ProviderProfile
 import com.codeair.mhe.model.RoleAgent
+import com.codeair.mhe.model.RoleTool
 import com.codeair.mhe.model.TeamStepStatus
 import com.codeair.mhe.model.builtinRoleAgents
 import com.codeair.mhe.model.filterRoleAgents
@@ -131,6 +133,7 @@ import com.codeair.mhe.network.DiscoveredModel
 import com.codeair.mhe.network.ModelDiscoveryResult
 import com.codeair.mhe.runtime.AntigravityAuthStatus
 import com.codeair.mhe.session.AgentSessionStatus
+import com.codeair.mhe.session.PersistedAgentSession
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
@@ -198,6 +201,24 @@ internal fun sessionRunLabel(status: AgentSessionStatus): String = when (status)
 }
 
 /**
+ * Recent-run subtitle (HTML §4): "Passed, 33s" for a finished run,
+ * "Stopped by user at 20s" for a user-cancelled one. No tools-used
+ * clause: past sessions persist no tool-call count, so none is claimed.
+ * Pure.
+ */
+internal fun recentRunSubtitle(session: PersistedAgentSession): String {
+    val elapsed = formatRunElapsed(session.startedAt, session.updatedAt)
+    return when (session.status) {
+        AgentSessionStatus.COMPLETED -> "Passed, $elapsed"
+        AgentSessionStatus.INTERRUPTED ->
+            if (session.summary?.contains("timed out", ignoreCase = true) == true) "Stopped, $elapsed"
+            else "Stopped by user at $elapsed"
+        AgentSessionStatus.FAILED -> "Failed, $elapsed"
+        AgentSessionStatus.RUNNING -> "Running, $elapsed"
+    }
+}
+
+/**
  * Dedicated Agent + AI connection hub.
  *
  * Replaces the old dashboard Terminal tab. Terminal is now a FAB
@@ -232,6 +253,10 @@ fun AgentScreen(
     onStartTeam: (String) -> Unit = {},
     onStopTeam: () -> Unit = {},
     onOpenTeamChat: () -> Unit = {},
+    // Opens the project chat where a pending approval waits for its
+    // answer. Defaults to the team-chat opener, which opens the same
+    // project workspace; wire a dedicated chat-tab opener when one exists.
+    onOpenProjectChat: () -> Unit = onOpenTeamChat,
     onOpenProjectSettings: () -> Unit = {},
     onInstallAgent: (AgentKind) -> Unit = {},
     onCancelAgentInstall: () -> Unit = {},
@@ -909,7 +934,6 @@ fun AgentScreen(
                     onAddRole = { showAddRole = true },
                     onView = { role -> viewedRoleId = role.id },
                     onRunRole = onRunRole,
-                    onInstallAgent = onInstallAgent,
                     onRemoveRole = onRemoveRole,
                     viewedRole = viewedRole,
                     activeRoleId = viewedRoleId,
@@ -1131,7 +1155,7 @@ fun AgentScreen(
                             blocked = state.terminalAccessBlocked,
                         )
                         when (runState) {
-                            AgentRunButtonState.IDLE, AgentRunButtonState.DONE -> Button(
+                            AgentRunButtonState.IDLE -> Button(
                                 onClick = { onRunAgent(viewedAgent) },
                                 enabled = state.agentInstalling == null,
                                 colors = ButtonDefaults.buttonColors(
@@ -1141,13 +1165,28 @@ fun AgentScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                if (runState == AgentRunButtonState.DONE) {
-                                    Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                }
                                 Text(
-                                    if (runState == AgentRunButtonState.DONE) "Run again"
-                                    else "Run ${viewedAgent.title}",
+                                    "Run agent",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            AgentRunButtonState.DONE -> Button(
+                                onClick = { onRunAgent(viewedAgent) },
+                                enabled = state.agentInstalling == null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Run again",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1176,22 +1215,23 @@ fun AgentScreen(
                                     formatRunElapsed(it, System.currentTimeMillis())
                                 }
                                 Text(
-                                    if (elapsed != null) "Working… $elapsed" else "Working…",
+                                    if (elapsed != null) "Working... $elapsed" else "Working...",
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            AgentRunButtonState.NEEDS_INPUT -> OutlinedButton(
-                                onClick = {},
-                                enabled = false,
-                                border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.7f)),
+                            AgentRunButtonState.NEEDS_INPUT -> Button(
+                                onClick = onOpenProjectChat,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
                                 Text(
-                                    "Needs input",
-                                    color = PocketOrange,
+                                    "Answer to continue",
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1201,8 +1241,8 @@ fun AgentScreen(
                             AgentRunButtonState.BLOCKED -> Button(
                                 onClick = onOpenProjectSettings,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = PocketOrange,
-                                    contentColor = Color(0xFF0D0D0D),
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError,
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
@@ -1216,10 +1256,22 @@ fun AgentScreen(
                                 )
                             }
                         }
+                        if (runState == AgentRunButtonState.RUNNING) {
+                            Spacer(Modifier.height(8.dp))
+                            val runSteps = state.liveProcess
+                            if (runSteps.isEmpty()) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { runSteps.count { it.isComplete }.toFloat() / runSteps.size },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                         if (runState == AgentRunButtonState.NEEDS_INPUT) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "The agent is waiting for your answer in the project chat.",
+                                "The agent is waiting for a branch choice before it edits files.",
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1555,7 +1607,6 @@ private fun AgentListSection(
     onAddRole: () -> Unit,
     onView: (RoleAgent) -> Unit,
     onRunRole: (RoleAgent) -> Unit,
-    onInstallAgent: (AgentKind) -> Unit,
     onRemoveRole: (String) -> Unit,
     viewedRole: RoleAgent? = null,
     activeRoleId: String? = null,
@@ -1589,23 +1640,6 @@ private fun AgentListSection(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             )
-            // HTML §4: one "Run an agent" button runs the viewed role.
-            val runTarget = viewedRole ?: roles.firstOrNull()
-            Button(
-                onClick = { runTarget?.let { onRunRole(it) } },
-                enabled = runTarget != null,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    "Run an agent",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
             if (roles.isEmpty()) {
                 Text(
                     "No agents match \"$searchQuery\".",
@@ -1615,15 +1649,13 @@ private fun AgentListSection(
             }
             roles.forEach { role ->
                 val provider = role.provider ?: state.agentKind
-                val installed = provider == AgentKind.CUSTOM || provider == state.agentKind ||
-                    state.installedAgentVersions.containsKey(provider)
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clickable { onView(role) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RoleLetterTile(role)
+                    RoleLetterTile(role, ready = isRoleReady(role, state, activeRoleId))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1659,21 +1691,28 @@ private fun AgentListSection(
                             Text("Remove", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                     }
-                    OutlinedButton(
-                        onClick = { if (installed) onRunRole(role) else onInstallAgent(provider) },
-                        enabled = state.agentInstalling == null,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    ) {
-                        Text(
-                            if (installed) "Run" else "Install",
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
+            }
+            // HTML §4: one green "Run an agent" button runs the viewed role, below the rows.
+            val runTarget = viewedRole ?: roles.firstOrNull()
+            Button(
+                onClick = { runTarget?.let { onRunRole(it) } },
+                enabled = runTarget != null,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PocketGreen,
+                    contentColor = Color(0xFF0D0D0D),
+                ),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                Text(
+                    "Run an agent",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
@@ -1791,11 +1830,11 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RoleLetterTile(viewedRole)
+                RoleLetterTile(viewedRole, ready = isRoleReady(viewedRole, state))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        viewedRole.name,
+                        "${viewedRole.name} agent",
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
                         maxLines = 1,
@@ -1830,20 +1869,28 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
                 )
             }
             Text("Can use", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Row(
+            // HTML §4 order (Terminal / GitHub / File editor / MCP tools /
+            // Checkpoints), all five always shown; unavailable ones are
+            // greyed out instead of omitted.
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                tools.forEach { tool ->
+                RoleTool.entries.forEach { tool ->
+                    val available = tool in tools
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (available) MaterialTheme.colorScheme.surfaceVariant
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     ) {
                         Text(
                             tool.label,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
+                            color = if (available) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             maxLines = 1,
                             softWrap = false,
@@ -1878,14 +1925,7 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                buildString {
-                                    append(session.projectTitle)
-                                    append(" · ")
-                                    append(formatRunElapsed(session.startedAt, session.updatedAt))
-                                    if (session.status == AgentSessionStatus.INTERRUPTED && !session.summary.isNullOrBlank()) {
-                                        append(" · ${session.summary}")
-                                    }
-                                },
+                                recentRunSubtitle(session),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1893,13 +1933,20 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            sessionRunLabel(session.status),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (session.status == AgentSessionStatus.RUNNING) PocketOrange
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                        StatusBadge(
+                            label = sessionRunLabel(session.status),
+                            background = when (session.status) {
+                                AgentSessionStatus.COMPLETED -> PocketGreen.copy(alpha = 0.14f)
+                                AgentSessionStatus.INTERRUPTED -> MaterialTheme.colorScheme.surfaceVariant
+                                AgentSessionStatus.FAILED -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                                AgentSessionStatus.RUNNING -> PocketOrange.copy(alpha = 0.14f)
+                            },
+                            textColor = when (session.status) {
+                                AgentSessionStatus.COMPLETED -> PocketGreen
+                                AgentSessionStatus.INTERRUPTED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                AgentSessionStatus.FAILED -> MaterialTheme.colorScheme.error
+                                AgentSessionStatus.RUNNING -> PocketOrange
+                            },
                         )
                     }
                 }
@@ -2028,31 +2075,53 @@ private fun AgentRunSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (steps.isEmpty()) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text(
                             "Starting…",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        steps.forEach { step -> AgentRunStepRow(step) }
+                        LinearProgressIndicator(
+                            progress = { doneSteps.toFloat() / steps.size },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        // The four named traces (HTML §4), each built from
+                        // the live run's real events; a group with no events
+                        // yet shows its pending line instead.
+                        val grouped = steps.groupBy { runTraceKindFor(it) }
+                        RunTraceKind.entries.forEach { kind ->
+                            AgentRunTraceGroup(kind, grouped[kind].orEmpty())
+                        }
+                        // Run-level events that fit none of the four traces
+                        // still render, so no real run event is hidden.
+                        grouped[null].orEmpty().forEach { step -> AgentRunStepRow(step) }
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        OutlinedButton(
+                        Button(
                             onClick = onStopRun,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Stop run", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Stop run", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(
+                        Button(
                             onClick = onRunInBackground,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Run in background", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Run in background", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Text(
@@ -2123,6 +2192,82 @@ private fun AgentRunSection(
     }
 }
 
+/** The four named traces on the HTML agent-run phone, in HTML order. */
+private enum class RunTraceKind(val title: String, val pending: String) {
+    THOUGHT("Thought", "No thoughts yet — waiting for the agent to think."),
+    TOOLS("Ran tools", "No tools run yet."),
+    FILES("Read repo files", "No repo files read yet."),
+    WORKFLOW("Ran GitHub workflow", "No GitHub workflow run yet."),
+}
+
+/**
+ * Which named trace a live run event belongs to, from the real event
+ * title/detail only. Read/Glob/Grep are repo reads; other tool runs are
+ * tool runs; anything mentioning a workflow is a workflow run; Think is
+ * thought. Null = a run-level event (approval, preview, finished) that
+ * fits none of the four traces. Pure.
+ */
+internal fun runTraceKindFor(item: com.codeair.mhe.model.ActivityItem): RunTraceKind? {
+    if (item.title == "Task completed" && item.detail.contains("finished successfully")) return null
+    val tool = when {
+        item.title.startsWith("Running ") -> item.title.removePrefix("Running ").substringBefore(" ")
+        item.title.endsWith(" completed") -> item.title.removeSuffix(" completed").substringBefore(" ")
+        else -> null
+    }
+    return when {
+        item.title == "Think" || item.title == "Understanding your request" -> RunTraceKind.THOUGHT
+        "${item.title} ${item.detail}".contains("workflow", ignoreCase = true) -> RunTraceKind.WORKFLOW
+        tool == "Read" || tool == "Glob" || tool == "Grep" -> RunTraceKind.FILES
+        tool != null || item.title == "Files changed" -> RunTraceKind.TOOLS
+        else -> null
+    }
+}
+
+/** One named trace group: its real events, or its pending line when the run has none of that type yet. */
+@Composable
+private fun AgentRunTraceGroup(kind: RunTraceKind, items: List<com.codeair.mhe.model.ActivityItem>) {
+    var expanded by rememberSaveable(kind.title) { mutableStateOf(items.isNotEmpty()) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (expanded) "▾" else "▸",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                kind.title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            Text(
+                if (items.isEmpty()) "Pending" else "${items.size}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else PocketGreen,
+                maxLines = 1,
+            )
+        }
+        if (expanded) {
+            if (items.isEmpty()) {
+                Text(
+                    kind.pending,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 18.dp),
+                )
+            } else {
+                items.forEach { step -> AgentRunStepRow(step) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AgentRunStepRow(step: com.codeair.mhe.model.ActivityItem) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2179,171 +2324,274 @@ private fun TeamStatusSection(
 ) {
     val team = state.teamRun
     var task by rememberSaveable { mutableStateOf("") }
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Team execution", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                Text(
-                    when {
-                        team?.active == true -> "Running"
-                        team != null -> "Finished"
-                        else -> "Not started"
-                    },
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (team?.active == true) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            if (team == null) {
-                Text(
-                    "Three agents work in order, each checks the last output.",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                teamRoleOrder().forEachIndexed { index, role ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RoleLetterTile(role)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(role.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
-                            Text(role.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        // ── Execution phone (HTML §4): the three roles in order with ↓
+        // arrows between them, shared context, red full-width Stop team.
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Team execution", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        when {
+                            team?.active == true -> "Running"
+                            team != null -> "Finished"
+                            else -> "Not started"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (team?.active == true) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                if (team == null) {
+                    Text(
+                        "Three agents work in order, each checks the last output.",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val previewRoles = teamRoleOrder()
+                    previewRoles.forEachIndexed { index, role ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RoleLetterTile(role)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(role.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
+                                Text(role.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
                         }
-                        if (index < teamRoleOrder().size - 1) {
-                            Text("↓", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (index < previewRoles.size - 1) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                                Text("↓", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                }
-                Text(
-                    "Shared context — Same repo, same checkpoint, one final commit",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                OutlinedTextField(
-                    value = task,
-                    onValueChange = { task = it },
-                    placeholder = { Text("Task for the team, e.g. ship the checkpoint list UI", fontSize = 13.sp, maxLines = 1) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                Button(
-                    onClick = { onStartTeam(task) },
-                    enabled = !state.isRunning && !state.terminalAccessBlocked,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PocketGreen,
-                        contentColor = Color(0xFF0D0D0D),
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("Start team", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-            } else {
-                Text(
-                    "Task: ${team.task}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                team.steps.forEach { step ->
-                    val role = builtinRoleAgents().firstOrNull { it.id == step.roleId }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (role != null) RoleLetterTile(role) else Spacer(Modifier.width(40.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                role?.name ?: step.roleId,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val detail = if (step.status == TeamStepStatus.LIVE && state.isRunning) {
-                                state.currentTaskRequest ?: step.detail
-                            } else step.detail
-                            if (detail.isNotBlank()) {
+                    Text(
+                        "Shared context — Same repo, same checkpoint, one final commit",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    OutlinedTextField(
+                        value = task,
+                        onValueChange = { task = it },
+                        placeholder = { Text("Task for the team, e.g. ship the checkpoint list UI", fontSize = 13.sp, maxLines = 1) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Button(
+                        onClick = { onStartTeam(task) },
+                        enabled = !state.isRunning && !state.terminalAccessBlocked,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PocketGreen,
+                            contentColor = Color(0xFF0D0D0D),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Start team", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                } else {
+                    Text(
+                        "Task: ${team.task}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    team.steps.forEachIndexed { index, step ->
+                        val role = builtinRoleAgents().firstOrNull { it.id == step.roleId }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (role != null) RoleLetterTile(role) else Spacer(Modifier.width(40.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    detail,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    role?.name ?: step.roleId,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val detail = if (step.status == TeamStepStatus.LIVE && state.isRunning) {
+                                    state.currentTaskRequest ?: step.detail
+                                } else step.detail
+                                if (detail.isNotBlank()) {
+                                    Text(
+                                        detail,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when (step.status) {
+                                    TeamStepStatus.QUEUED -> "Queued"
+                                    TeamStepStatus.LIVE -> "Live"
+                                    TeamStepStatus.DONE -> "Done"
+                                    TeamStepStatus.SKIPPED -> "Skipped"
+                                    TeamStepStatus.FAILED -> "Failed"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = when (step.status) {
+                                    TeamStepStatus.LIVE -> PocketOrange
+                                    TeamStepStatus.FAILED -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                        if (index < team.steps.size - 1) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                                Text("↓", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            when (step.status) {
-                                TeamStepStatus.QUEUED -> "Queued"
-                                TeamStepStatus.LIVE -> "Live"
-                                TeamStepStatus.DONE -> "Done"
-                                TeamStepStatus.SKIPPED -> "Skipped"
-                                TeamStepStatus.FAILED -> "Failed"
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when (step.status) {
-                                TeamStepStatus.LIVE -> PocketOrange
-                                TeamStepStatus.FAILED -> MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                        )
                     }
-                }
-                Text(
-                    "Shared context — Same repo, same checkpoint, one final commit",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                Text("Team log", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                if (team.log.isEmpty()) {
-                    Text("No team events yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    team.log.takeLast(6).forEach { entry ->
-                        Text(
-                            "${formatTeamLogTime(entry.timeMillis)} ${entry.text}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenTeamChat,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("Open team chat", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
+                    Text(
+                        "Shared context — Same repo, same checkpoint, one final commit",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     if (team.active) {
-                        OutlinedButton(
+                        Button(
                             onClick = onStopTeam,
-                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Stop team", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Stop team", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
         }
+        // ── Status phone (HTML §4): Done/Live/Queued/Skipped badges, real
+        // team progress, mono team log, dark full-width Open team chat.
+        // Only once a team exists.
+        if (team != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Team status", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    val doneSteps = team.steps.count { it.status == TeamStepStatus.DONE }
+                    LinearProgressIndicator(
+                        progress = { if (team.steps.isEmpty()) 0f else doneSteps.toFloat() / team.steps.size },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "$doneSteps of ${team.steps.size} steps done",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    team.steps.forEach { step ->
+                        val role = builtinRoleAgents().firstOrNull { it.id == step.roleId }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (role != null) RoleLetterTile(role) else Spacer(Modifier.width(40.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                role?.name ?: step.roleId,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TeamStepBadge(step.status)
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    Text("Team log", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    if (team.log.isEmpty()) {
+                        Text("No team events yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        team.log.takeLast(6).forEach { entry ->
+                            Text(
+                                "${formatTeamLogTime(entry.timeMillis)} ${entry.text}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onOpenTeamChat,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Open team chat", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Done/Live/Queued/Skipped badge for one team step, from its real status. */
+@Composable
+private fun TeamStepBadge(status: TeamStepStatus) {
+    val label = when (status) {
+        TeamStepStatus.QUEUED -> "Queued"
+        TeamStepStatus.LIVE -> "Live"
+        TeamStepStatus.DONE -> "Done"
+        TeamStepStatus.SKIPPED -> "Skipped"
+        TeamStepStatus.FAILED -> "Failed"
+    }
+    StatusBadge(
+        label = label,
+        background = when (status) {
+            TeamStepStatus.DONE -> PocketGreen.copy(alpha = 0.14f)
+            TeamStepStatus.LIVE -> PocketOrange.copy(alpha = 0.14f)
+            TeamStepStatus.FAILED -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+        textColor = when (status) {
+            TeamStepStatus.DONE -> PocketGreen
+            TeamStepStatus.LIVE -> PocketOrange
+            TeamStepStatus.FAILED -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    )
+}
+
+/** Small status badge (HTML §4): green Done, dark Stopped/Queued/Skipped, orange Live/Running, red Failed. */
+@Composable
+private fun StatusBadge(label: String, background: Color, textColor: Color) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = background,
+    ) {
+        Text(
+            label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            maxLines = 1,
+        )
     }
 }
 
@@ -2355,45 +2603,59 @@ private fun RoleStatusBadge(role: RoleAgent, state: AppUiState, activeRoleId: St
     val provider = role.provider ?: state.agentKind
     val installed = provider == AgentKind.CUSTOM || provider == state.agentKind ||
         state.installedAgentVersions.containsKey(provider)
-    val (label, ready) = when {
-        !installed -> "Not installed" to false
-        activeRoleId != null && role.id == activeRoleId -> "Ready" to true
-        activeRoleId == null && provider == state.agentKind -> "Ready" to true
-        else -> "Idle" to false
+    val ready = isRoleReady(role, state, activeRoleId)
+    val label = when {
+        !installed -> "Not installed"
+        ready -> "Ready"
+        else -> "Idle"
     }
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (ready) PocketOrange.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (ready) PocketGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
             1.dp,
-            if (ready) PocketOrange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline,
+            if (ready) PocketGreen.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline,
         ),
     ) {
         Text(
             label,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = if (ready) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (ready) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             maxLines = 1,
         )
     }
 }
 
-/** Letter tile in the artifact's list style (B / R / T / D / M). */
+/** A role reads Ready when its provider is really installed and it is the active role. */
+private fun isRoleReady(role: RoleAgent, state: AppUiState, activeRoleId: String? = null): Boolean {
+    val provider = role.provider ?: state.agentKind
+    val installed = provider == AgentKind.CUSTOM || provider == state.agentKind ||
+        state.installedAgentVersions.containsKey(provider)
+    return installed && (
+        (activeRoleId != null && role.id == activeRoleId) ||
+            (activeRoleId == null && provider == state.agentKind)
+        )
+}
+
+/** Letter tile in the artifact's list style (B / R / T / D / M); green for the ready role. */
 @Composable
-private fun RoleLetterTile(role: RoleAgent) {
+private fun RoleLetterTile(role: RoleAgent, ready: Boolean = false) {
     Box(
         Modifier
             .size(40.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+            .background(
+                if (ready) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(12.dp),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             role.initial,
             fontWeight = FontWeight.Bold,
             fontSize = 16.sp,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (ready) Color(0xFF0D0D0D) else MaterialTheme.colorScheme.onSurface,
         )
     }
 }
