@@ -536,7 +536,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val servers = mcpRegistry.listServers(projectId).filter { it.enabled }
             if (servers.isEmpty()) return "No MCP servers are configured for this project."
             return servers.joinToString("\n") { server ->
-                val tools = runCatching { mcpToolRegistry.discover(server.id, projectId) }
+                val tools = runCatching { mcpToolRegistry.discoverEnabled(server.id, projectId) }
                     .getOrElse { e -> return@joinToString "${server.id}: unavailable (${e.message?.take(200)})" }
                 if (tools.isEmpty()) "${server.id}: (no tools)"
                 else tools.joinToString("\n") { "${server.id}: ${it.name} — ${it.description}" }
@@ -676,7 +676,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val servers = mcpRegistry.listServers(projectId).filter { it.enabled }
             if (servers.isEmpty()) return "No MCP servers are configured for this project."
             return servers.joinToString("\n") { server ->
-                val tools = runCatching { mcpToolRegistry.discover(server.id, projectId) }
+                val tools = runCatching { mcpToolRegistry.discoverEnabled(server.id, projectId) }
                     .getOrElse { e -> return@joinToString "${server.id}: unavailable (${e.message?.take(200)})" }
                 if (tools.isEmpty()) "${server.id}: (no tools)"
                 else tools.joinToString("\n") { "${server.id}: ${it.name} \u2014 ${it.description}" }
@@ -1067,6 +1067,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toolRegistry = mcpToolRegistry,
             credentialStore = mcpCredentialStore,
             workspaceRootFor = { project -> projectWorkspaceRoot(project) },
+            // No-project Terminal MCP: the guest spawner binds the guest
+            // root home to /workspace, so the script goes there.
+            guestRootHomeFor = {
+                installer.installedRuntimeOrNull()?.let { java.io.File(it.rootfs, "root") }
+            },
         )
     init {
         AppCrashLogger.log("MainViewModel.init entered")
@@ -1625,6 +1630,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun restartMcpServer(server: com.codeair.mhe.mcp.McpServerInfo) =
         mcpCoordinator.restartMcpServer(server)
+
+    /** Explicit Start through the coordinator, so the Terminal MCP script is ensured first. */
+    suspend fun startMcpServer(serverId: String, projectId: String? = _state.value.activeProject?.id): com.codeair.mhe.mcp.McpServerStartResult =
+        mcpCoordinator.startMcpServer(serverId, projectId)
+
+    /** Real Stop: stops the session, leaves the server enabled. */
+    fun stopMcpServer(serverId: String) = mcpCoordinator.stopMcpServer(serverId)
+
+    /** Stores secrets for an already-installed server (e.g. the seeded GitHub token). */
+    fun saveMcpServerSecrets(serverId: String, secrets: Map<String, String>) =
+        mcpCoordinator.saveMcpServerSecrets(serverId, secrets)
+
+    /** Tools-screen toggle state, from the persisted policy. */
+    fun isMcpToolEnabled(serverId: String, toolName: String): Boolean =
+        mcpCoordinator.isMcpToolEnabled(serverId, toolName)
+
+    /** Tools-screen toggle write. */
+    fun setMcpToolEnabled(serverId: String, toolName: String, enabled: Boolean) =
+        mcpCoordinator.setMcpToolEnabled(serverId, toolName, enabled)
+
+    /** First-use approval for a custom server: lets its tools be discovered. */
+    fun allowMcpServer(serverId: String) =
+        mcpCoordinator.setMcpGlobalPermission(serverId, com.codeair.mhe.mcp.McpPermissionPolicy.ALLOW_ALWAYS)
 
     suspend fun testRemoteMcp(server: com.codeair.mhe.mcp.McpServerInfo, secrets: Map<String, String> = emptyMap()): String =
         mcpCoordinator.testRemoteMcp(server, secrets)

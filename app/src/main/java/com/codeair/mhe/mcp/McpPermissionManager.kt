@@ -183,6 +183,22 @@ class McpPermissionManager(
 
     fun getGlobalServerPolicy(serverId: String): McpPermissionPolicy? = globalServerPolicies[serverId]
 
+    fun getGlobalToolPolicy(serverId: String, toolName: String): McpPermissionPolicy? =
+        globalToolPolicies["$serverId:$toolName"]
+
+    fun getProjectToolPolicy(projectId: String, serverId: String, toolName: String): McpPermissionPolicy? =
+        projectToolPolicies[projectId]?.get("$serverId:$toolName")
+
+    /**
+     * Read-only deny check for discovery filtering: true only when the
+     * effective policy is DENY. Unlike [evaluate] it never consumes a
+     * one-time approval, so listing tools cannot spend a grant.
+     */
+    fun isToolDenied(server: McpServerInfo, toolName: String, projectId: String? = null): Boolean {
+        val decision = evaluatePolicy(server, toolName, projectId)
+        return !decision.allowed && !decision.requiresPrompt
+    }
+
     fun getProjectServerPolicy(projectId: String, serverId: String): McpPermissionPolicy? =
         projectServerPolicies[projectId]?.get(serverId)
 

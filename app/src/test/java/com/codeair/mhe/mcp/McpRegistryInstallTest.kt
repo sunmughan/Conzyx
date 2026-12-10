@@ -47,16 +47,18 @@ class McpRegistryInstallTest {
 
     @Test
     fun installFromTemplateRefusesSecretEnvOverrideInPlaintext() {
+        // brave-search carries a required secret but is not seeded, so
+        // absence after the refusal still proves nothing was installed.
         try {
             registry.installFromTemplate(
-                "github",
-                mapOf("GITHUB_PERSONAL_ACCESS_TOKEN" to "secret-value")
+                "brave-search",
+                mapOf("BRAVE_API_KEY" to "secret-value")
             )
             fail("Expected refusal to persist a secret env override")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message.orEmpty().contains("GITHUB_PERSONAL_ACCESS_TOKEN"))
+            assertTrue(e.message.orEmpty().contains("BRAVE_API_KEY"))
         }
-        assertNull(registry.getServer("github"))
+        assertNull(registry.getServer("brave-search"))
     }
 
     @Test

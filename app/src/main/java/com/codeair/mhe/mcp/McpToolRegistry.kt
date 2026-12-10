@@ -108,10 +108,13 @@ class McpToolRegistry(
     /**
      * Discovers tools via tools/list, honoring the discovery cache TTL.
      * @throws McpDeniedException when the server is disabled or denied by policy.
-     * @throws McpPromptRequiredException when the server still needs a
-     * first-use confirmation: discovery must not spawn the server process
-     * or resolve its credential-bearing environment before that prompt,
-     * exactly as callTool already refuses to do.
+     * @throws McpPromptRequiredException when a CUSTOM server still needs
+     * its first-use confirmation: discovery must not spawn the server
+     * process or resolve its credential-bearing environment before that
+     * prompt, exactly as callTool already refuses to do. Built-in servers
+     * are curated by the app, and their discovery proceeds — listing
+     * tools executes nothing, and every call stays per-tool gated, so a
+     * listed tool still needs its confirm tap before it may run.
      */
     fun discover(serverId: String, projectId: String? = null, forceRefresh: Boolean = false): List<McpToolDefinition> {
         val server = requireServer(serverId)
@@ -119,7 +122,7 @@ class McpToolRegistry(
         if (!decision.allowed && !decision.requiresPrompt) {
             throw McpDeniedException(decision)
         }
-        if (!decision.allowed && decision.requiresPrompt) {
+        if (!decision.allowed && decision.requiresPrompt && !server.isBuiltIn) {
             throw McpPromptRequiredException(decision)
         }
         synchronized(lock) {
@@ -143,10 +146,33 @@ class McpToolRegistry(
             if (!wasRunning) auditServerSpawn(server, projectId)
             session.listTools()
         }
+        // MC-18: merge_pull_request is off by default. Establish the DENY
+        // once, the first time any tools/list returns it and no policy
+        // exists yet, so the tools-screen toggle and the agent path agree.
+        for (tool in tools) {
+            if (tool.name == "merge_pull_request" &&
+                permissionManager.getGlobalToolPolicy(serverId, tool.name) == null &&
+                (projectId == null || permissionManager.getProjectToolPolicy(projectId, serverId, tool.name) == null)
+            ) {
+                permissionManager.setGlobalToolPolicy(serverId, tool.name, McpPermissionPolicy.DENY)
+            }
+        }
         synchronized(lock) {
             discoveryCache[serverId] = McpDiscoveredTools(serverId, tools, clock())
         }
         return tools
+    }
+
+    /**
+     * Tools the agent path may offer: discovery minus DENY tools, so a
+     * tool switched off in the tools screen never reaches an agent. The
+     * tools screen itself uses [discover] (full list) to render toggles.
+     */
+    fun discoverEnabled(serverId: String, projectId: String? = null, forceRefresh: Boolean = false): List<McpToolDefinition> {
+        val server = requireServer(serverId)
+        return discover(serverId, projectId, forceRefresh).filter {
+            !permissionManager.isToolDenied(server, it.name, projectId)
+        }
     }
 
     /**

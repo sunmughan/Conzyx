@@ -47,6 +47,10 @@ class McpCoordinator(
     private val workspaceRootFor: (com.codeair.mhe.model.Project) -> java.io.File = { project ->
         java.io.File(project.rootPath)
     },
+    // Guest root home (runtime rootfs/root): what the guest spawner binds
+    // to /workspace for servers with no project. Only used to place the
+    // Terminal MCP script when no project is open.
+    private val guestRootHomeFor: () -> java.io.File? = { null },
 ) {
     fun refreshMcpServers(projectId: String? = host.state().activeProject?.id) {
         val servers = mcpRegistry.listServers(projectId)
@@ -135,8 +139,52 @@ class McpCoordinator(
     /** Re-copies the Terminal MCP script before a start, in case the workspace was wiped. */
     private fun ensureTerminalScript(server: McpServerInfo) {
         if (server.command == "node" && server.args.any { it.endsWith("terminal-mcp.mjs") }) {
-            afterTemplateInstall(server)
+            val project = host.state().activeProject
+            if (project != null) {
+                afterTemplateInstall(server)
+                return
+            }
+            // No project open: the guest spawner binds the guest root home
+            // to /workspace, so the script goes there instead — otherwise
+            // a seeded Terminal server could never start.
+            val rootHome = guestRootHomeFor() ?: return
+            runCatching {
+                val dest = java.io.File(rootHome, ".agents/mcp/terminal-mcp.mjs")
+                dest.parentFile?.mkdirs()
+                if (!dest.isFile) {
+                    host.appContext.assets.open("mcp/terminal-mcp.mjs").use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
         }
+    }
+
+    /** Real Stop: stops the session without disabling the server, so Start stays available. */
+    fun stopMcpServer(serverId: String) {
+        toolRegistry.stopServer(serverId)
+        refreshMcpServers()
+    }
+
+    /** Stores secrets for an already-installed server (e.g. the seeded GitHub token). */
+    fun saveMcpServerSecrets(serverId: String, secrets: Map<String, String>) {
+        secrets.forEach { (name, value) ->
+            if (name.isNotBlank() && value.isNotBlank()) {
+                credentialStore.setCredential(serverId, name, value)
+            }
+        }
+    }
+
+    /** Tools-screen toggle state, from the persisted policy (MC-18). */
+    fun isMcpToolEnabled(serverId: String, toolName: String): Boolean =
+        mcpPermissionManager.getGlobalToolPolicy(serverId, toolName) != com.codeair.mhe.mcp.McpPermissionPolicy.DENY
+
+    /** Tools-screen toggle write: OFF persists as DENY, ON as require-prompt (the default). */
+    fun setMcpToolEnabled(serverId: String, toolName: String, enabled: Boolean) {
+        mcpPermissionManager.setGlobalToolPolicy(
+            serverId, toolName,
+            if (enabled) com.codeair.mhe.mcp.McpPermissionPolicy.REQUIRE_PROMPT else com.codeair.mhe.mcp.McpPermissionPolicy.DENY
+        )
     }
 
     /**

@@ -22,10 +22,12 @@ class McpRegistry(
     private val lock = Any()
     private val spawnMarkerFile = File(root, "mcp_spawn_markers.json")
     private val spawnedServerIds = mutableSetOf<String>()
+    private val seedMarkerFile = File(root, "mcp_seed_applied")
 
     init {
         loadPersisted()
         loadSpawnMarkers()
+        seedBuiltInServersOnce()
     }
 
     fun hasSpawnedBefore(serverId: String): Boolean = synchronized(lock) {
@@ -37,6 +39,24 @@ class McpRegistry(
             runCatching {
                 SafeFileOps.atomicWriteText(spawnMarkerFile, JSONArray(spawnedServerIds.toList()).toString())
             }
+        }
+    }
+
+    /**
+     * First-run seed (MC-1): GitHub, Filesystem and Terminal exist on a
+     * fresh install instead of an empty list. Seeded once — the marker file
+     * stops a deliberate removal from coming back on the next launch.
+     * GitHub stays Off until its token is saved; Filesystem and Terminal
+     * need no secret. A template that fails to install is skipped, never
+     * fatal: the catalog install path still works for it.
+     */
+    private fun seedBuiltInServersOnce() {
+        synchronized(lock) {
+            if (servers.isNotEmpty() || seedMarkerFile.exists()) return
+            for (templateId in listOf("github", "filesystem", "terminal")) {
+                runCatching { installFromTemplate(templateId) }
+            }
+            runCatching { seedMarkerFile.createNewFile() }
         }
     }
 
