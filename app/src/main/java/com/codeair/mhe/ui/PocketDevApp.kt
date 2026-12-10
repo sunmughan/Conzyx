@@ -2748,6 +2748,7 @@ fun ConzyxHeader(
     }
 }
 
+@Composable
 private fun ConzyxDrawer(
     currentScreen: RootScreen,
     onNavigate: (RootScreen) -> Unit,
