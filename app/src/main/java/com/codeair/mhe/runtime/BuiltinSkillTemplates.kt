@@ -20,6 +20,15 @@ data class BuiltinSkillTemplate(
     val access: List<String>,
     val capabilities: List<String>,
     val skillMdContent: String,
+    // Detail screen (HTML "Skill detail" phone): a longer lead than
+    // [description] when the HTML has one, and the "What it can do"
+    // title/subtitle rows. Blank lead falls back to [description];
+    // empty rows fall back to [capabilities] as title-only rows.
+    val detailLead: String = "",
+    val detailCapabilities: List<Pair<String, String>> = emptyList(),
+    // Install dialog (HTML "Skill install" phone): a longer lead than
+    // [description] when the HTML has one. Blank falls back to [description].
+    val installLead: String = "",
 )
 
 val BUILTIN_SKILL_TEMPLATES: List<BuiltinSkillTemplate> = listOf(
@@ -36,6 +45,13 @@ val BUILTIN_SKILL_TEMPLATES: List<BuiltinSkillTemplate> = listOf(
             "Read the failing step from the log and explain it in plain words.",
             "Edit the workflow file under `.github/workflows/` in the project, commit the fix, and rerun with `gh run rerun <id>`.",
             "Check the rerun result with `gh run view <id>`.",
+        ),
+        // HTML "Skill detail" phone, exact lead and rows.
+        detailLead = "Reads failing Actions runs, finds the broken step, patches the workflow file, and reruns it until it passes or hits a real blocker.",
+        detailCapabilities = listOf(
+            "Read run logs" to "Full job logs, not just the summary",
+            "Edit workflow files" to "With a checkpoint saved first",
+            "Rerun workflows" to "On the same branch and commit",
         ),
         skillMdContent = """---
 name: github-workflow-engine
@@ -71,6 +87,12 @@ Work with GitHub Actions workflows in the linked repository, from chat.
             "Use server tools in runs",
             "Ask before a tool that changes things",
         ),
+        detailCapabilities = listOf(
+            "Install an MCP server" to "From the catalog in the app",
+            "Start and stop servers" to "Tools appear in runs when started",
+            "Use server tools in runs" to "Read-only tools run without a tap",
+            "Ask before a tool that changes things" to "Creating, merging or writing needs your confirm tap",
+        ),
         skillMdContent = """---
 name: mcp-server-connect
 description: Connect MCP servers and use their tools in runs.
@@ -105,6 +127,11 @@ Connect Model Context Protocol servers so the agent can use their tools.
             "Read job output",
             "Run build and test commands",
         ),
+        detailCapabilities = listOf(
+            "Run a command" to "Build, test, lint or git, and read its output",
+            "Stop a running job" to "Before starting a different one",
+            "Read the last output" to "Of a finished job, to explain a failure",
+        ),
         skillMdContent = """---
 name: terminal-commands
 description: Run, stop and read shell jobs inside a project.
@@ -130,13 +157,21 @@ Run shell jobs inside the active project and read their output.
     BuiltinSkillTemplate(
         name = "checkpoint-restore",
         description = "Save full project state and roll back in one tap.",
-        folder = "Automation",
+        folder = "Coding",
         access = listOf("Project files", "Checkpoint storage"),
         capabilities = listOf(
             "Save a full project snapshot",
             "List checkpoints with dates",
             "Roll back in one tap",
             "Restore before a branch switch",
+        ),
+        // HTML "Skill install" phone, exact lead.
+        installLead = "Adds checkpoint save and restore tools to every agent in this project.",
+        detailCapabilities = listOf(
+            "Save a checkpoint" to "Of the whole project before a risky change",
+            "List checkpoints" to "With label, date and file count",
+            "Restore a checkpoint" to "The workspace goes back to that snapshot",
+            "Save before a branch switch" to "A checkpoint is saved on the current branch first",
         ),
         skillMdContent = """---
 name: checkpoint-restore
@@ -171,6 +206,11 @@ Save full snapshots of the project and roll back to one when needed.
             "Run the phases in order in one agent run",
             "Reviewer checks the Builder output before delivery",
         ),
+        detailCapabilities = listOf(
+            "Builder" to "Implements the change in the project",
+            "Tester" to "Runs the build and the tests and reports what fails",
+            "Reviewer" to "Reads the Builder output and test result, then says what still needs fixing",
+        ),
         skillMdContent = """---
 name: agent-teams
 description: Split one task across Builder, Tester and Reviewer.
@@ -204,6 +244,12 @@ phases ran in parallel or on separate agents.
             "Resume the session by voice",
             "Open the command center by voice",
             "Read run status out loud",
+        ),
+        detailCapabilities = listOf(
+            "Stop the current task" to "Say \"stop the task\"",
+            "Resume the session" to "Say \"resume the session\"",
+            "Open the command center" to "Say \"open command center\"",
+            "Read run status out loud" to "Say \"show status\"",
         ),
         skillMdContent = """---
 name: voice-commands

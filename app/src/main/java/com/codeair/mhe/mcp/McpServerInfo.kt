@@ -155,7 +155,11 @@ data class McpCatalogTemplate(
     val defaultCommand: String,
     val defaultArgs: List<String> = emptyList(),
     val requiredEnv: List<String> = emptyList(),
-    val category: String = "Utility"
+    val category: String = "Utility",
+    // Display-only command shown at install time (HTML "MCP install /
+    // Secret prompt" phone). The real execution command stays
+    // [defaultCommand]; null shows [defaultCommand].
+    val displayCommand: String? = null,
 )
 
 /**
@@ -204,7 +208,7 @@ val McpBuiltInCatalogTemplates: List<McpCatalogTemplate> = listOf(
     ),
     McpCatalogTemplate(
         id = "postgres",
-        name = "PostgreSQL Server",
+        name = "Postgres MCP",
         description = "Inspect database schemas, query tables, and execute SQL statements.",
         defaultCommand = "npx -y @modelcontextprotocol/server-postgres",
         requiredEnv = listOf("POSTGRES_CONNECTION_STRING"),
@@ -233,11 +237,12 @@ val McpBuiltInCatalogTemplates: List<McpCatalogTemplate> = listOf(
     ),
     McpCatalogTemplate(
         id = "brave-search",
-        name = "Brave Search",
+        name = "Brave Search MCP",
         description = "Perform private web searches and retrieve up-to-date web answers.",
         defaultCommand = "npx -y @modelcontextprotocol/server-brave-search",
         requiredEnv = listOf("BRAVE_API_KEY"),
-        category = "Search"
+        category = "Search",
+        displayCommand = "brave-search-mcp",
     ),
     McpCatalogTemplate(
         id = "sequential-thinking",
