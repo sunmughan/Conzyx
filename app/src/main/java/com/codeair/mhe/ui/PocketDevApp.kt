@@ -386,8 +386,6 @@ fun PocketDevApp(
     // can navigate to a tab — e.g. provider setup
     // on the Agent tab when no AI provider is configured.
     var rootScreen by rememberSaveable { mutableStateOf(RootScreen.HOME) }
-    // Home's "+ New project" opens the create dialog on the Projects screen.
-    var projectCreateRequested by rememberSaveable { mutableStateOf(false) }
     // Gap fix (home/drawer): a drawer request to open a workspace tab
     // (e.g. GitHub Studio) survives the switch from the root screens to
     // the workspace; WorkspaceScreen consumes it once.
@@ -2729,6 +2727,9 @@ private fun RootScreenHost(
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showTermsOfUse by rememberSaveable { mutableStateOf(false) }
+    // Home's "+ New project" opens the create dialog on the Projects screen.
+    var projectCreateRequested by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
     var showBlueprint by rememberSaveable { mutableStateOf(false) }
     var showVoice by rememberSaveable { mutableStateOf(false) }
     var showMoreHub by rememberSaveable { mutableStateOf(false) }
@@ -4380,8 +4381,6 @@ private fun ClaudeSubscriptionCredentialsStep(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 /** Home (HTML §1): the standalone home empty state — "What can I help
  * build?", "+ New project", suggestion chips, the mode explanation, and a
  * composer. Sending starts a quick project with the prompt in its composer;
@@ -4472,31 +4471,23 @@ private fun HomeScreen(
                         softWrap = false,
                     )
                 }
-                Row(
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SuggestionChip(
-                        onClick = { prompt = "Fix a failing workflow" },
-                        label = { Text("Fix a failing workflow", maxLines = 1, softWrap = false) },
-                    )
-                    SuggestionChip(
-                        onClick = { prompt = "Build a landing page" },
-                        label = { Text("Build a landing page", maxLines = 1, softWrap = false) },
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                ) {
-                    SuggestionChip(
-                        onClick = { prompt = "Review my repo" },
-                        label = { Text("Review my repo", maxLines = 1, softWrap = false) },
-                    )
-                    SuggestionChip(
-                        onClick = { prompt = "Run terminal task" },
-                        label = { Text("Run terminal task", maxLines = 1, softWrap = false) },
-                    )
+                    listOf(
+                        "Fix a failing workflow",
+                        "Build a landing page",
+                        "Review my repo",
+                        "Run terminal task",
+                    ).forEach { suggestion ->
+                        SuggestionChip(
+                            onClick = { prompt = suggestion },
+                            label = { Text(suggestion, maxLines = 1, softWrap = false) },
+                        )
+                    }
                 }
                 ModeExplanationCard(
                     isCodeMode = executionMode != ExecutionMode.PLAN,
@@ -4543,6 +4534,8 @@ private fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun ProjectsScreen(
     state: AppUiState,
     listState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
