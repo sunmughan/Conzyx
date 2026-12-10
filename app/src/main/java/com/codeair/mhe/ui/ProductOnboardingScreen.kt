@@ -40,14 +40,10 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +66,15 @@ import androidx.core.content.ContextCompat
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
+
+private val DarkButtonColor = Color(0xFF20242B)
+
+/** Dark filled button (HTML `.btn.dark`): charcoal in both themes. */
+@Composable
+private fun darkButtonColors() = ButtonDefaults.buttonColors(
+    containerColor = DarkButtonColor,
+    contentColor = Color.White,
+)
 
 data class OnboardingTourSlide(
     val title: String,
@@ -168,20 +173,34 @@ fun ProductOnboardingScreen(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top Header: App Branding + Skip Button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Conzyx",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-
-                TextButton(onClick = onComplete) {
-                    Text("Skip for now", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Permissions page header: appbar title + "Step 2 of 3"
+            // dark badge. The welcome and setup-complete pages have no
+            // header row.
+            if (pagerState.currentPage == 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Permissions",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = DarkButtonColor,
+                    ) {
+                        Text(
+                            "Step 2 of 3",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
 
@@ -233,11 +252,10 @@ fun ProductOnboardingScreen(
                         val isSelected = pagerState.currentPage == index
                         Box(
                             modifier = Modifier
-                                .height(6.dp)
-                                .width(if (isSelected) 22.dp else 6.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .size(6.dp)
+                                .clip(CircleShape)
                                 .background(
-                                    if (isSelected) PocketOrange else MaterialTheme.colorScheme.outlineVariant
+                                    if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant
                                 ),
                         )
                     }
@@ -258,10 +276,11 @@ fun ProductOnboardingScreen(
                         ) {
                             Text("Get started", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
-                        OutlinedButton(
+                        Button(
                             onClick = onSignIn,
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             shape = RoundedCornerShape(12.dp),
+                            colors = darkButtonColors(),
                         ) {
                             Text("I have an account", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
@@ -277,8 +296,13 @@ fun ProductOnboardingScreen(
                         ) {
                             Text("Continue", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
-                        TextButton(onClick = onComplete, modifier = Modifier.fillMaxWidth()) {
-                            Text("Skip for now", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        Button(
+                            onClick = onComplete,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = darkButtonColors(),
+                        ) {
+                            Text("Skip for now", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                     else -> {
@@ -291,9 +315,6 @@ fun ProductOnboardingScreen(
                             ),
                         ) {
                             Text("Create my first project", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                        TextButton(onClick = onComplete, modifier = Modifier.fillMaxWidth()) {
-                            Text("Skip for now", fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -313,18 +334,13 @@ private fun WelcomeSlide(slide: OnboardingTourSlide) {
     ) {
         Spacer(Modifier.height(8.dp))
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.size(76.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = slide.icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(38.dp),
-                    tint = PocketOrange,
-                )
+                Text("C", fontWeight = FontWeight.Bold, fontSize = 32.sp, color = MaterialTheme.colorScheme.onSurface)
             }
         }
         Text(
@@ -339,40 +355,6 @@ private fun WelcomeSlide(slide: OnboardingTourSlide) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                slide.highlights.forEach { highlight ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp).padding(top = 2.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = highlight,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        }
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -396,19 +378,6 @@ private fun PermissionsSlide(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Step 2 of 3",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = PocketOrange,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = "Permissions",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
         Text(
             text = "Allow what Conzyx needs. You can change any of this later in Settings.",
             style = MaterialTheme.typography.bodyMedium,
@@ -558,13 +527,20 @@ private fun SetupCompleteSlide(
                         maxLines = 1,
                     )
                 }
-                Text(
-                    if (githubConnected) "Live" else "Off",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (githubConnected) PocketGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (githubConnected) PocketGreen else MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        if (githubConnected) "Live" else "Off",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (githubConnected) Color(0xFF061400) else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
         // First checkpoint (14.13): auto-checkpoints are always on before
@@ -584,7 +560,20 @@ private fun SetupCompleteSlide(
                     Text("First checkpoint", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text("Auto save is on", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
-                Text("On", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PocketGreen, maxLines = 1)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = PocketGreen,
+                ) {
+                    Text(
+                        "On",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF061400),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
