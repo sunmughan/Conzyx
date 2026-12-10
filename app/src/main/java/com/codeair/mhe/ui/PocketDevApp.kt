@@ -386,6 +386,11 @@ fun PocketDevApp(
     // can navigate to a tab — e.g. provider setup
     // on the Agent tab when no AI provider is configured.
     var rootScreen by rememberSaveable { mutableStateOf(RootScreen.HOME) }
+    // Voice screen + Home "+ New project" live here (not in
+    // RootScreenHost) so the workspace can open them too: Voice
+    // overlays the workspace, and "+ New project" leaves it.
+    var showVoice by rememberSaveable { mutableStateOf(false) }
+    var projectCreateRequested by rememberSaveable { mutableStateOf(false) }
     // Gap fix (home/drawer): a drawer request to open a workspace tab
     // (e.g. GitHub Studio) survives the switch from the root screens to
     // the workspace; WorkspaceScreen consumes it once.
@@ -464,7 +469,82 @@ fun PocketDevApp(
         return
     }
 
-    when {
+    if (showVoice) {
+        // Voice: the six built-in commands + ShowStatus, over the real
+        // run state. Actions run through the real ViewModel paths.
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Voice commands", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                    navigationIcon = {
+                        IconButton(onClick = { showVoice = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                )
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                val snapshot = state.orchestratorSnapshot
+                val stepTotal = snapshot?.planSteps?.size?.takeIf { it > 0 }
+                val stepIndex = snapshot?.let { snap ->
+                    stepTotal?.let { (snap.currentStepIndex + 1).coerceAtMost(it) }
+                }
+                VoiceScreen(
+                    runState = VoiceRunState(
+                        agentTitle = state.agentKind.title,
+                        isRunning = state.isRunning,
+                        stepIndex = stepIndex,
+                        stepTotal = stepTotal,
+                        stepName = snapshot?.planSteps?.getOrNull(snapshot.currentStepIndex),
+                        taskStartedAtMillis = state.taskStartedAtMillis,
+                        // Only an error count exists for the current run as
+                        // a failure summary; 1 when one is recorded, else 0.
+                        errorCount = if (snapshot?.failureSummary != null) 1 else 0,
+                        runName = snapshot?.currentTaskGoal ?: state.activeProject?.name.orEmpty(),
+                        lastAgentReply = state.messages.lastOrNull { !it.fromUser }?.text,
+                    ),
+                    onRunTests = {
+                        val dir = viewModel.activeProjectWorkspaceRoot()
+                        if (dir == null) {
+                            "No project open."
+                        } else {
+                            val command = detectPaletteBuildCommand(dir, true)
+                            if (command == null) {
+                                "No test command detected for this project."
+                            } else {
+                                viewModel.requestProjectTerminalCommand(command)
+                                "Running $command in the project terminal."
+                            }
+                        }
+                    },
+                    onStopRun = {
+                        val wasRunning = state.isRunning || state.projectTerminalRunning
+                        viewModel.stopTask()
+                        viewModel.stopProjectTerminalCommand()
+                        if (wasRunning) "Run stopped." else "No run is active."
+                    },
+                    onSaveCheckpoint = {
+                        viewModel.createWorkspaceCheckpoint("Voice checkpoint")?.let { "Checkpoint saved: ${it.label}" }
+                            ?: "No project open — nothing to checkpoint."
+                    },
+                    onOpenGitHub = {
+                        val project = state.activeProject
+                        if (project == null) {
+                            false
+                        } else {
+                            // GitHub Studio is a tab of the open project
+                            // workspace; there is no direct deep-link to it,
+                            // so this opens the workspace (Studio is one tap
+                            // away on its Studio tab).
+                            viewModel.openProject(project)
+                            showVoice = false
+                            true
+                        }
+                    },
+                )
+            }
+        }
+    } else when {
         state.startupStage == StartupStage.CHECKING -> StartupLoadingScreen(
             state = state,
             themeMode = state.themeMode,
@@ -637,6 +717,12 @@ fun PocketDevApp(
             onScanPorts = viewModel::scanActiveLocalhostPorts,
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
             onOpenSkills = { rootScreen = RootScreen.SKILLS },
+            onOpenVoice = { showVoice = true },
+            onNewProject = {
+                viewModel.closeProject()
+                projectCreateRequested = true
+                rootScreen = RootScreen.PROJECTS
+            },
             viewModel = viewModel,
             initialWorkspaceTab = requestedWorkspaceTab,
             onWorkspaceTabConsumed = { requestedWorkspaceTab = null },
@@ -651,6 +737,9 @@ fun PocketDevApp(
                 viewModel.mcpToolRegistry.serverState(it.id) == McpSessionState.RUNNING
             },
             onRequestWorkspaceTab = { requestedWorkspaceTab = it },
+            onOpenVoice = { showVoice = true },
+            projectCreateRequested = projectCreateRequested,
+            onProjectCreateRequestedChange = { projectCreateRequested = it },
             projectsListState = projectsListState,
             authViewModel = authViewModel,
             onNavigateToAuth = { showAuthModal = true },
@@ -2723,15 +2812,15 @@ private fun RootScreenHost(
     dailyHoursText: String = "0 min",
     liveMcpCount: Int = 0,
     onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    projectCreateRequested: Boolean = false,
+    onProjectCreateRequestedChange: (Boolean) -> Unit = {},
 ) {
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showTermsOfUse by rememberSaveable { mutableStateOf(false) }
-    // Home's "+ New project" opens the create dialog on the Projects screen.
-    var projectCreateRequested by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     var showBlueprint by rememberSaveable { mutableStateOf(false) }
-    var showVoice by rememberSaveable { mutableStateOf(false) }
     var showMoreHub by rememberSaveable { mutableStateOf(false) }
     var moreScreen by rememberSaveable { mutableStateOf<MoreDestination?>(null) }
     // Gap fix (drawer 2.8): set when the drawer MCP item is tapped; the
@@ -2753,81 +2842,6 @@ private fun RootScreenHost(
             onBack = { showPrivacyPolicy = false; showTermsOfUse = false },
             showTerms = showTermsOfUse,
         )
-    } else if (showVoice) {
-        // Voice: the six built-in commands + ShowStatus, over the real
-        // run state. Actions run through the real ViewModel paths.
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text("Voice commands", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                    navigationIcon = {
-                        IconButton(onClick = { showVoice = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                )
-            },
-        ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                val snapshot = state.orchestratorSnapshot
-                val stepTotal = snapshot?.planSteps?.size?.takeIf { it > 0 }
-                val stepIndex = snapshot?.let { snap ->
-                    stepTotal?.let { (snap.currentStepIndex + 1).coerceAtMost(it) }
-                }
-                VoiceScreen(
-                    runState = VoiceRunState(
-                        agentTitle = state.agentKind.title,
-                        isRunning = state.isRunning,
-                        stepIndex = stepIndex,
-                        stepTotal = stepTotal,
-                        stepName = snapshot?.planSteps?.getOrNull(snapshot.currentStepIndex),
-                        taskStartedAtMillis = state.taskStartedAtMillis,
-                        // Only an error count exists for the current run as
-                        // a failure summary; 1 when one is recorded, else 0.
-                        errorCount = if (snapshot?.failureSummary != null) 1 else 0,
-                        runName = snapshot?.currentTaskGoal ?: state.activeProject?.name.orEmpty(),
-                        lastAgentReply = state.messages.lastOrNull { !it.fromUser }?.text,
-                    ),
-                    onRunTests = {
-                        val dir = viewModel.activeProjectWorkspaceRoot()
-                        if (dir == null) {
-                            "No project open."
-                        } else {
-                            val command = detectPaletteBuildCommand(dir, true)
-                            if (command == null) {
-                                "No test command detected for this project."
-                            } else {
-                                viewModel.requestProjectTerminalCommand(command)
-                                "Running $command in the project terminal."
-                            }
-                        }
-                    },
-                    onStopRun = {
-                        val wasRunning = state.isRunning || state.projectTerminalRunning
-                        viewModel.stopTask()
-                        viewModel.stopProjectTerminalCommand()
-                        if (wasRunning) "Run stopped." else "No run is active."
-                    },
-                    onSaveCheckpoint = {
-                        viewModel.createWorkspaceCheckpoint("Voice checkpoint")?.let { "Checkpoint saved: ${it.label}" }
-                            ?: "No project open — nothing to checkpoint."
-                    },
-                    onOpenGitHub = {
-                        val project = state.activeProject
-                        if (project == null) {
-                            false
-                        } else {
-                            // GitHub Studio is a tab of the open project
-                            // workspace; there is no direct deep-link to it,
-                            // so this opens the workspace (Studio is one tap
-                            // away on its Studio tab).
-                            viewModel.openProject(project)
-                            showVoice = false
-                            true
-                        }
-                    },
-                )
-            }
-        }
     } else if (showBlueprint) {
         // Blueprint: provider setup + generated output, both from real state.
         // Refresh git status (real branch) and MCP servers (GitHub MCP
@@ -3007,7 +3021,7 @@ private fun RootScreenHost(
                     },
                     onOpenTerminal = { showQuickTerminal = true },
                     onOpenBlueprint = { showBlueprint = true },
-                    onOpenVoice = { showVoice = true },
+                    onOpenVoice = onOpenVoice,
                     onOpenMore = { showMoreHub = true },
                     // Gap fix (drawer 2.10): GitHub opens GitHub Studio in
                     // the active project's workspace; without a project it
@@ -3101,7 +3115,7 @@ private fun RootScreenHost(
                     },
                     onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                     onNewProject = {
-                        projectCreateRequested = true
+                        onProjectCreateRequestedChange(true)
                         onSelectScreen(RootScreen.PROJECTS)
                     },
                     onStartPrompt = { prompt -> viewModel.startQuickProjectWithPrompt(prompt) },
@@ -3140,7 +3154,7 @@ private fun RootScreenHost(
                     onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
                     onOpenAllProjects = onOpenAllProjects,
                     createRequested = projectCreateRequested,
-                    onCreateRequestConsumed = { projectCreateRequested = false },
+                    onCreateRequestConsumed = { onProjectCreateRequestedChange(false) },
                     onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                 )
                 RootScreen.AGENT -> AgentScreen(
@@ -3285,7 +3299,7 @@ private fun RootScreenHost(
                         skillsTabRequest = 1
                         onSelectScreen(RootScreen.SKILLS)
                     },
-                    onOpenVoice = { showVoice = true },
+                    onOpenVoice = onOpenVoice,
                     onInstallAppUpdate = viewModel::installAppUpdate,
                     mcpRunningCount = state.mcpServers.count { server ->
                         viewModel.mcpToolRegistry.serverState(server.id) == com.codeair.mhe.mcp.McpSessionState.RUNNING
@@ -6101,6 +6115,8 @@ private fun WorkspaceScreen(
     // chat/stack-trace link (null = open at the top, as before).
     onOpenFileByPath: (String, Int?) -> Unit = { _, _ -> },
     onOpenSkills: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onNewProject: () -> Unit = {},
     workspaceDir: java.io.File? = null,
     onRollbackToBaseline: () -> Unit = {},
     onEngageEmergencyKillSwitch: () -> Unit = {},
@@ -6767,11 +6783,8 @@ private fun WorkspaceScreen(
                     onSendQueuedPromptNow = { viewModel?.sendQueuedPromptNow(it) },
                     onOpenCommandCenter = { selectedTab = WorkspaceTab.COMMAND },
                     onResumeInterruptedSession = onResumeInterruptedSession,
-                    onOpenVoice = { showVoice = true },
-                    onNewProject = {
-                        projectCreateRequested = true
-                        onSelectScreen(RootScreen.PROJECTS)
-                    },
+                    onOpenVoice = onOpenVoice,
+                    onNewProject = onNewProject,
                     projectName = state.activeProject?.name,
                     branch = state.gitBranches.firstOrNull { it.isCurrent }?.name,
                     modelName = if (state.agentKind == AgentKind.ANTIGRAVITY) {
@@ -7882,8 +7895,6 @@ private fun FilesTab(
     }
 }
 
-/** Phase 5: the in-app voice commands list, opened from the help button next to the mic. */
-@Composable
 /** Phase 5: the real status screen "show status" opens — current task and session state. */
 @Composable
 private fun VoiceStatusDialog(
