@@ -27,7 +27,7 @@ class BlueprintPlanGeneratorTest {
         val steps = generateBlueprintPlan("Add a checkpoint list screen", "Conzyx", "main", structure)
         assertEquals(4, steps.size)
         assertTrue(steps[0].contains("Checkpoint list screen"))
-        assertTrue(steps[0].contains("CheckpointListScreen"))
+        assertTrue(steps[0].contains("with list and restore action"))
         assertTrue(steps[1].contains("checkpoint snapshot format"))
         assertTrue(steps[2].contains("restores on a copy"))
         assertTrue(steps[3].contains("android.yml"))
