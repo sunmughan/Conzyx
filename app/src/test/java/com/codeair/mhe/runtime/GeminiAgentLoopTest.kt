@@ -58,7 +58,7 @@ class GeminiAgentLoopTest {
         val body = buildAgentRequestBody("sys", contents)
         val tools = body.getJSONArray("tools")
         assertEquals(1, tools.length())
-        assertEquals(7, tools.getJSONObject(0).getJSONArray("functionDeclarations").length())
+        assertEquals(5, tools.getJSONObject(0).getJSONArray("functionDeclarations").length())
         assertEquals(2, body.getJSONArray("contents").length())
         assertEquals("sys", body.getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text"))
     }
