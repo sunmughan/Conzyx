@@ -5272,7 +5272,6 @@ private fun ProjectsScreen(
                 ),
                 onBack = onBackHome,
             )
-            )
         },
     ) { padding ->
         LazyColumn(

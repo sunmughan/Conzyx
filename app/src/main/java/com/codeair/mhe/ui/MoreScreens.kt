@@ -191,6 +191,3 @@ fun SmartNotificationsScreen(
         }
     }
 }
-
-
-@Composable

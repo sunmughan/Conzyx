@@ -258,9 +258,9 @@ fun SkillsScreen(
         (listOf("Coding", "GitHub", "Automation", "Voice") + folderCounts.keys + customFolders).distinct()
     }
     var detailSkill by remember { mutableStateOf<SkillInfo?>(null) }
-    // One focused sub-screen at a time per tab (see [SkillSubScreen] /
     // One focused sub-screen at a time (see [SkillSubScreen]);
     // the list is the entry, the bar goes back to it.
+    var skillSub by rememberSaveable { mutableStateOf(SkillSubScreen.LIST) }
     // Which sub-screen a GitHub scan came from, so its report shows on
     // that screen (Find skills or Add skill) and nowhere else.
     var scanScreen by remember { mutableStateOf<SkillSubScreen?>(null) }
