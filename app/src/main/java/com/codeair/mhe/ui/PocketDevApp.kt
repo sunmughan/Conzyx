@@ -397,6 +397,22 @@ fun PocketDevApp(
     // overlays the workspace, and "+ New project" leaves it.
     var showVoice by rememberSaveable { mutableStateOf(false) }
     var projectCreateRequested by rememberSaveable { mutableStateOf(false) }
+    // Meta Automation is standalone, never project bound: its dialog and
+    // view model live at root so it opens with no project open.
+    val metaAutomationViewModel: MetaAutomationViewModel = viewModel()
+    var showMetaAutomation by rememberSaveable { mutableStateOf(false) }
+    // Login-page request for the Meta Automation flow: when a workspace is
+    // open the Preview tab navigates to it once (consumed, then cleared).
+    var metaAutomationUrlRequest by remember { mutableStateOf<String?>(null) }
+    // One-shot request from drawer / Settings: open the dialog with no
+    // project bound (bind takes a null slug/name when none is active).
+    LaunchedEffect(state.requestMetaDialog) {
+        if (state.requestMetaDialog) {
+            metaAutomationViewModel.bind(state.activeProject?.slug, state.activeProject?.name)
+            showMetaAutomation = true
+            viewModel.consumeMetaDialogRequest()
+        }
+    }
     // Gap fix (home/drawer): a drawer request to open a workspace tab
     // (e.g. GitHub Studio) survives the switch from the root screens to
     // the workspace; WorkspaceScreen consumes it once.
@@ -524,21 +540,8 @@ fun PocketDevApp(
                     }
                 },
                 onOpenMetaBridge = {
-                    val project = state.activeProject
-                    if (project == null) {
-                        // No project yet: queue the dialog and go to
-                        // project selection; the workspace opens Meta
-                        // Automation automatically once a project is
-                        // chosen, so this tap never ends in a toast alone.
-                        clearOverlays()
-                        viewModel.requestMetaDialog()
-                        viewModel.showToast("Choose a project — Meta Automation opens next")
-                        selectRootScreen(RootScreen.PROJECTS)
-                    } else {
-                        clearOverlays()
-                        viewModel.requestMetaDialog()
-                        viewModel.openProject(project)
-                    }
+                    clearOverlays()
+                    viewModel.requestMetaDialog()
                 },
                 onOpenRecent = { session ->
                     val project = state.projects.firstOrNull { it.id == session.projectId }
@@ -790,7 +793,8 @@ fun PocketDevApp(
             onCloseTerminalSession = viewModel::closeTerminalSession,
             onResumeInterruptedSession = viewModel::resumeInterruptedSession,
             onDismissInterruptedSession = viewModel::dismissInterruptedSession,
-            onConsumeMetaDialogRequest = viewModel::consumeMetaDialogRequest,
+            metaAutomationUrlRequest = metaAutomationUrlRequest,
+            onOpenUrlRequestConsumed = { metaAutomationUrlRequest = null },
             onConsumeStudioTabRequest = viewModel::consumeStudioTabRequest,
             onConsumeVoiceCommandsRequest = viewModel::consumeVoiceCommandsRequest,
             onRunAutonomousVerification = viewModel::runAutonomousVerification,
@@ -855,6 +859,25 @@ fun PocketDevApp(
             moreScreen = moreScreen,
             onMoreScreenChange = { moreScreen = it },
             onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+        )
+    }
+    if (showMetaAutomation) {
+        MetaAutomationDialog(
+            viewModel = metaAutomationViewModel,
+            onOpenLoginPage = { url ->
+                // Dismiss first so the dialog never covers the browser
+                // the login page opens in. With a workspace open the
+                // Preview tab navigates to it; with no project open
+                // there is no Preview tab, so the system browser opens it.
+                showMetaAutomation = false
+                if (state.activeProject != null && state.workspaceVisible) {
+                    metaAutomationUrlRequest = url
+                    requestedWorkspaceTab = WorkspaceTab.PREVIEW
+                } else {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            },
+            onDismiss = { showMetaAutomation = false },
         )
     }
     }
@@ -2891,7 +2914,6 @@ private fun ConzyxDrawer(
                 DrawerNavItem(WorkspaceTab.COMMAND.label, WorkspaceTab.COMMAND.icon, false) { onRequestWorkspaceTab(WorkspaceTab.COMMAND); onClose() }
                 DrawerNavItem(WorkspaceTab.CHANGES.label, WorkspaceTab.CHANGES.icon, false) { onRequestWorkspaceTab(WorkspaceTab.CHANGES); onClose() }
                 DrawerNavItem(WorkspaceTab.TERMINAL.label, WorkspaceTab.TERMINAL.icon, false) { onRequestWorkspaceTab(WorkspaceTab.TERMINAL); onClose() }
-                DrawerNavItem("Automation", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
             }
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -3515,19 +3537,7 @@ private fun RootScreenHost(
                         }
                     },
                     onOpenMeta = {
-                        val project = state.activeProject
-                        if (project == null) {
-                            // No project yet: queue the dialog and go to
-                            // project selection; the workspace opens Meta
-                            // Automation automatically once a project is
-                            // chosen, so this tap never ends in a toast alone.
-                            viewModel.requestMetaDialog()
-                            viewModel.showToast("Choose a project — Meta Automation opens next")
-                            onSelectScreen(RootScreen.PROJECTS)
-                        } else {
-                            viewModel.requestMetaDialog()
-                            viewModel.openProject(project)
-                        }
+                        viewModel.requestMetaDialog()
                     },
                     onOpenMcp = {
                         skillsTabRequest = 1
@@ -6499,7 +6509,10 @@ private fun WorkspaceScreen(
     onNewTerminalSession: () -> Unit = {},
     onCloseTerminalSession: (String) -> Unit = {},
     onResumeInterruptedSession: () -> Unit = {},
-    onConsumeMetaDialogRequest: () -> Unit = {},
+    // Meta Automation login page, hoisted to root: the Preview tab
+    // navigates to it once (consumed, then cleared).
+    metaAutomationUrlRequest: String? = null,
+    onOpenUrlRequestConsumed: () -> Unit = {},
     onConsumeStudioTabRequest: () -> Unit = {},
     onConsumeVoiceCommandsRequest: () -> Unit = {},
     onDismissInterruptedSession: () -> Unit = {},
@@ -6679,13 +6692,6 @@ private fun WorkspaceScreen(
     LaunchedEffect(state.paletteRequest) {
         if (state.paletteRequest > 0) showCommandPalette = true
     }
-    // Meta Automation dialog + its view model (one per workspace).
-    var showMetaAutomation by rememberSaveable { mutableStateOf(false) }
-    val metaAutomationViewModel: MetaAutomationViewModel = viewModel()
-    // Login-page request for the Meta Automation flow: the browser tab
-    // navigates to it once (consumed by PreviewTab, then cleared).
-    var metaAutomationUrlRequest by remember { mutableStateOf<String?>(null) }
-
     // One-shot navigation requests from Settings → Integrations.
     LaunchedEffect(state.requestStudioTab) {
         if (state.requestStudioTab) {
@@ -6693,14 +6699,6 @@ private fun WorkspaceScreen(
             onConsumeStudioTabRequest()
         }
     }
-    LaunchedEffect(state.requestMetaDialog) {
-        if (state.requestMetaDialog) {
-            metaAutomationViewModel.bind(state.activeProject?.slug, state.activeProject?.name)
-            showMetaAutomation = true
-            onConsumeMetaDialogRequest()
-        }
-    }
-
     // If a file is open, switch to the production code editor surface
     if (state.openedFilePath != null) {
         BackHandler(onBack = {
@@ -6794,20 +6792,6 @@ private fun WorkspaceScreen(
             },
             onRename = onRenameChat,
             onDelete = onDeleteChat,
-        )
-    }
-    if (showMetaAutomation) {
-        MetaAutomationDialog(
-            viewModel = metaAutomationViewModel,
-            onOpenLoginPage = { url ->
-                // Dismiss first so the dialog never covers the browser tab
-                // the login page opens in; the URL request itself is kept
-                // and consumed by the Preview tab after navigation.
-                showMetaAutomation = false
-                metaAutomationUrlRequest = url
-                selectedTab = WorkspaceTab.PREVIEW
-            },
-            onDismiss = { showMetaAutomation = false },
         )
     }
     if (showCommandPalette) {
@@ -7275,7 +7259,7 @@ private fun WorkspaceScreen(
                     // Meta Automation login flow: navigate once to the login
                     // page, then clear the request.
                     openUrlRequest = metaAutomationUrlRequest,
-                    onOpenUrlRequestConsumed = { metaAutomationUrlRequest = null },
+                    onOpenUrlRequestConsumed = onOpenUrlRequestConsumed,
                 )
                 }
                 // CDP live entry (Phase A): floating button at the top of the

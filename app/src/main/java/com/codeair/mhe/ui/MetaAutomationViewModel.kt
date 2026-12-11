@@ -616,9 +616,9 @@ class MetaAutomationViewModel(application: Application) : AndroidViewModel(appli
             context,
             Intent(context, RuntimeExecutionService::class.java)
                 .setAction(RuntimeExecutionService.ACTION_START)
-                .putExtra(RuntimeExecutionService.EXTRA_PROJECT_NAME, projectName ?: "your project")
+                .putExtra(RuntimeExecutionService.EXTRA_PROJECT_NAME, "Meta Automation")
                 .putExtra(RuntimeExecutionService.EXTRA_AGENT_NAME, "Meta Automation")
-                .putExtra(RuntimeExecutionService.EXTRA_DETAIL, "Meta Automation is running in ${projectName ?: "your project"}")
+                .putExtra(RuntimeExecutionService.EXTRA_DETAIL, "Meta Automation is running")
                 .putExtra(RuntimeExecutionService.EXTRA_CAN_STOP, true)
                 .putExtra(RuntimeExecutionService.EXTRA_SESSION_ID, MetaAutomationRunner.SESSION_ID),
         )

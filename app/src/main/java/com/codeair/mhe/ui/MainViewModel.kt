@@ -1298,8 +1298,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun CoroutineScope.agentBrowserDiscoveryLoop() {
         while (isActive) {
             try {
+                // Meta Automation is standalone: refresh discovery even
+                // with no project open (null key = unkeyed discovery file).
                 val projectKey = _state.value.activeProject?.slug
-                if (preferences.agentBrowserDriveEnabled && projectKey != null) {
+                if (preferences.agentBrowserDriveEnabled) {
                     withContext(Dispatchers.IO) {
                         agentBrowserTmpDir()?.let { tmp ->
                             refreshWebViewTargetFile(tmp, null, projectKey)
