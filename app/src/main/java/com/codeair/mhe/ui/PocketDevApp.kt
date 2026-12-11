@@ -258,6 +258,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -561,8 +562,6 @@ fun PocketDevApp(
                 onSelectExecutionMode = viewModel::setExecutionMode,
                 onCompose = { clearOverlays(); viewModel.createQuickProject() },
                 onSearch = { clearOverlays(); showGlobalSearch = true },
-                activeProject = state.activeProject,
-                onRequestWorkspaceTab = { clearOverlays(); requestedWorkspaceTab = it },
                 onClose = { drawerScope.launch { drawerState.close() } },
                 drawerOpen = drawerState.targetValue == DrawerValue.Open,
             )
@@ -2761,9 +2760,14 @@ fun ConzyxHeader(
                 IconButton(onClick = { workspaceMenuExpanded = true }, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Default.Dashboard, contentDescription = "Workspace")
                 }
+                // Material3 aligns the menu's right edge with its anchor's
+                // right edge. The Workspace icon sits one 40dp three-dot
+                // button plus the 4dp row padding left of the screen edge,
+                // so shift the menu 44dp right to sit flush with the edge.
                 AnimatedDropdownMenu(
                     expanded = workspaceMenuExpanded,
                     onDismissRequest = { workspaceMenuExpanded = false },
+                    offset = DpOffset(44.dp, 0.dp),
                 ) {
                     workspaceMenuItems.forEach { item ->
                         DropdownMenuItem(
@@ -2819,8 +2823,6 @@ private fun ConzyxDrawer(
     onSelectExecutionMode: (ExecutionMode) -> Unit = {},
     onCompose: () -> Unit = {},
     onSearch: () -> Unit = {},
-    activeProject: com.codeair.mhe.model.Project? = null,
-    onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
     onClose: () -> Unit,
     // True while the drawer is open: the drawer content slides + fades in
     // with it (Freebuff video 22-26s), instead of popping in instantly.
@@ -2926,23 +2928,6 @@ private fun ConzyxDrawer(
                 }
             }
             DrawerNavItem("New chat", Icons.Default.Add, false) { onCompose(); onClose() }
-            if (activeProject != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Workspace",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
-                )
-                DrawerNavItem(WorkspaceTab.CHAT.label, WorkspaceTab.CHAT.icon, false) { onRequestWorkspaceTab(WorkspaceTab.CHAT); onClose() }
-                DrawerNavItem(WorkspaceTab.FILES.label, WorkspaceTab.FILES.icon, false) { onRequestWorkspaceTab(WorkspaceTab.FILES); onClose() }
-                DrawerNavItem(WorkspaceTab.STUDIO.label, WorkspaceTab.STUDIO.icon, false) { onRequestWorkspaceTab(WorkspaceTab.STUDIO); onClose() }
-                DrawerNavItem(WorkspaceTab.PREVIEW.label, WorkspaceTab.PREVIEW.icon, false) { onRequestWorkspaceTab(WorkspaceTab.PREVIEW); onClose() }
-                DrawerNavItem(WorkspaceTab.COMMAND.label, WorkspaceTab.COMMAND.icon, false) { onRequestWorkspaceTab(WorkspaceTab.COMMAND); onClose() }
-                DrawerNavItem(WorkspaceTab.CHANGES.label, WorkspaceTab.CHANGES.icon, false) { onRequestWorkspaceTab(WorkspaceTab.CHANGES); onClose() }
-                DrawerNavItem(WorkspaceTab.TERMINAL.label, WorkspaceTab.TERMINAL.icon, false) { onRequestWorkspaceTab(WorkspaceTab.TERMINAL); onClose() }
-            }
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Spacer(Modifier.height(8.dp))
