@@ -10,7 +10,6 @@ import androidx.core.app.NotificationCompat
 import com.codeair.mhe.MainActivity
 import com.codeair.mhe.R
 import com.codeair.mhe.data.AppPreferences
-import com.codeair.mhe.mcp.McpApprovalReceiver
 import java.util.Calendar
 
 /**
@@ -33,7 +32,6 @@ object NotificationCoordinator {
     const val RESUME_REMINDER_NOTIFICATION_ID = 45
     const val APP_UPDATE_NOTIFICATION_ID = 46
     const val TRICK_STREAK_REMINDER_NOTIFICATION_ID = 47
-    private const val APPROVAL_NOTIFICATION_BASE_ID = 20_000
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -135,69 +133,6 @@ object NotificationCoordinator {
         val silent = NotificationPolicy.deliveryFor(failed, quiet) == NotificationPolicy.Delivery.SILENT
         manager.notify(RESULT_NOTIFICATION_ID, result(context, title, detail, failed, silent))
         manager.notify(RESULT_GROUP_SUMMARY_ID, resultSummary(context))
-    }
-
-    /**
-     * Phase 5: an MCP tool that needs the user's approval posts an
-     * actionable notification. Approve grants a durable one-time approval
-     * via McpApprovalReceiver; Deny dismisses only. Approvals always
-     * alert, even during quiet hours, because the run is waiting on them.
-     */
-    fun postApprovalRequired(
-        context: Context,
-        serverId: String,
-        toolName: String,
-        projectId: String?,
-        title: String,
-        detail: String,
-    ) {
-        // Settings → Notifications → "Run needs input" really gates this.
-        if (!AppPreferences(context).notificationRunNeedsInputEnabled) return
-        ensureChannels(context)
-        val key = "${projectId.orEmpty()}|$serverId::$toolName"
-        val notificationId = APPROVAL_NOTIFICATION_BASE_ID + key.hashCode().and(0x0FFF)
-        val approveIntent = Intent(context, McpApprovalReceiver::class.java).apply {
-            action = McpApprovalReceiver.ACTION_APPROVE
-            putExtra(McpApprovalReceiver.EXTRA_SERVER_ID, serverId)
-            putExtra(McpApprovalReceiver.EXTRA_TOOL_NAME, toolName)
-            projectId?.let { putExtra(McpApprovalReceiver.EXTRA_PROJECT_ID, it) }
-            putExtra(McpApprovalReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-        }
-        val denyIntent = Intent(context, McpApprovalReceiver::class.java).apply {
-            action = McpApprovalReceiver.ACTION_DENY
-            putExtra(McpApprovalReceiver.EXTRA_SERVER_ID, serverId)
-            putExtra(McpApprovalReceiver.EXTRA_TOOL_NAME, toolName)
-            projectId?.let { putExtra(McpApprovalReceiver.EXTRA_PROJECT_ID, it) }
-            putExtra(McpApprovalReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-        }
-        val approve = PendingIntent.getBroadcast(
-            context,
-            notificationId,
-            approveIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val deny = PendingIntent.getBroadcast(
-            context,
-            -notificationId,
-            denyIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        context.getSystemService(NotificationManager::class.java).notify(
-            notificationId,
-            NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(title)
-                .setContentText(detail)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
-                .setContentIntent(openAppIntent(context))
-                .setAutoCancel(true)
-                .setGroup(RESULT_GROUP_KEY)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .addAction(0, "Approve", approve)
-                .addAction(0, "Deny", deny)
-                .build(),
-        )
     }
 
     /**

@@ -46,11 +46,11 @@ class RoleAgentsTest {
     fun roleToolsOnlyClaimWhatIsReallyAvailable() {
         assertEquals(
             listOf(RoleTool.TERMINAL, RoleTool.FILE_EDITOR, RoleTool.CHECKPOINTS),
-            roleToolsFor(githubConnected = false, mcpServerEnabled = false),
+            roleToolsFor(githubConnected = false),
         )
         assertEquals(
-            listOf(RoleTool.TERMINAL, RoleTool.FILE_EDITOR, RoleTool.CHECKPOINTS, RoleTool.GITHUB, RoleTool.MCP_TOOLS),
-            roleToolsFor(githubConnected = true, mcpServerEnabled = true),
+            listOf(RoleTool.TERMINAL, RoleTool.FILE_EDITOR, RoleTool.CHECKPOINTS, RoleTool.GITHUB),
+            roleToolsFor(githubConnected = true),
         )
     }
 

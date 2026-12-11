@@ -158,8 +158,6 @@ import com.codeair.mhe.util.YouTubeVideoInfo
 import com.codeair.mhe.util.YouTubeUrlValidator
 import com.codeair.mhe.voice.VoiceCommand
 import com.codeair.mhe.voice.VoiceCommandParser
-import com.codeair.mhe.voice.VoiceRunState
-import com.codeair.mhe.voice.VoiceScreen
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -221,6 +219,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -337,7 +336,6 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.codeair.mhe.mcp.McpSessionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -358,8 +356,6 @@ private enum class RootScreen(val label: String, val icon: ImageVector) {
     PROJECTS("Projects", Icons.Default.Folder),
     AGENT("Agent", Icons.Default.SmartToy),
     SKILLS("Skills", Icons.Default.Extension),
-    // §8.1: standalone MCP destination — drawer-only, never a bottom tab.
-    MCP("MCP servers", Icons.Default.Terminal),
     TRICKS("Tricks", Icons.Default.Bolt),
     SETTINGS("Settings", Icons.Default.Settings),
 }
@@ -394,10 +390,8 @@ fun PocketDevApp(
     // can navigate to a tab — e.g. provider setup
     // on the Agent tab when no AI provider is configured.
     var rootScreen by rememberSaveable { mutableStateOf(RootScreen.HOME) }
-    // Voice screen + Home "+ New project" live here (not in
-    // RootScreenHost) so the workspace can open them too: Voice
-    // overlays the workspace, and "+ New project" leaves it.
-    var showVoice by rememberSaveable { mutableStateOf(false) }
+    // Home "+ New project" lives here (not in RootScreenHost) so it can
+    // leave the workspace.
     var projectCreateRequested by rememberSaveable { mutableStateOf(false) }
     // Meta Automation is standalone, never project bound: its dialog and
     // view model live at root so it opens with no project open.
@@ -421,31 +415,43 @@ fun PocketDevApp(
     var requestedWorkspaceTab by rememberSaveable { mutableStateOf<WorkspaceTab?>(null) }
     // Drawer (Freebuff layout): one drawer for every screen, hoisted here
     // (not in RootScreenHost) so the workspace and overlays open the same
-    // menu as the root screens. The quick terminal, Blueprint and More hub
-    // states live here for the same reason.
+    // menu as the root screens. The quick terminal state lives here for
+    // the same reason.
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
-    var showBlueprint by rememberSaveable { mutableStateOf(false) }
-    var showMoreHub by rememberSaveable { mutableStateOf(false) }
-    var moreScreen by rememberSaveable { mutableStateOf<MoreDestination?>(null) }
     var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
-    // Root-cause fix: the More hub / Blueprint / Voice overlays render
-    // above the root screens, so every navigation must drop them first —
-    // otherwise a stale overlay (e.g. the Security screen) keeps showing
-    // no matter which menu option is tapped.
+    // Root-cause fix: the quick terminal / search overlays render above
+    // the root screens, so every navigation must drop them first —
+    // otherwise a stale overlay keeps showing no matter which menu
+    // option is tapped.
     val clearOverlays: () -> Unit = {
-        showVoice = false
         showQuickTerminal = false
-        showBlueprint = false
-        showMoreHub = false
-        moreScreen = null
         showGlobalSearch = false
     }
+    // Root back stack: forward root-screen moves push the current screen,
+    // system back pops it. The app exits only at Home with an empty stack.
+    val rootBackStack = remember { mutableStateListOf<RootScreen>() }
     val selectRootScreen: (RootScreen) -> Unit = {
+        if (it != rootScreen) {
+            rootBackStack.add(rootScreen)
+            if (rootBackStack.size > 20) rootBackStack.removeAt(0)
+        }
         viewModel.hideWorkspace()
         clearOverlays()
         rootScreen = it
+    }
+    val popRootScreen: () -> Unit = {
+        val previous = rootBackStack.removeLastOrNull()
+        clearOverlays()
+        rootScreen = previous ?: RootScreen.HOME
+    }
+    // System back at root level: pop the root-screen stack. Registered
+    // before the drawer content so sub-screen, dialog and workspace
+    // handlers (registered later) win while they are enabled. Disabled
+    // at Home with an empty stack, so back still exits the app there.
+    BackHandler(enabled = rootBackStack.isNotEmpty() || rootScreen != RootScreen.HOME) {
+        popRootScreen()
     }
     // Gap fix (drawer 2.13): real per-day time in the app. Foreground time
     // accumulates into DailyUsageStore; the drawer badge reads this value.
@@ -524,9 +530,6 @@ fun PocketDevApp(
                 currentScreen = rootScreen,
                 onNavigate = selectRootScreen,
                 onOpenTerminal = { clearOverlays(); showQuickTerminal = true },
-                onOpenBlueprint = { clearOverlays(); showBlueprint = true },
-                onOpenVoice = { clearOverlays(); showVoice = true },
-                onOpenMore = { clearOverlays(); showMoreHub = true },
                 // Gap fix (drawer 2.10): GitHub opens GitHub Studio in
                 // the active project's workspace; without a project it
                 // cannot open, so it says so instead of faking it.
@@ -554,12 +557,7 @@ fun PocketDevApp(
                     }
                 },
                 dailyHoursText = formatDailyHours(dailyMillis),
-                liveMcpCount = state.mcpServers.count {
-                    viewModel.mcpToolRegistry.serverState(it.id) == McpSessionState.RUNNING
-                },
                 recents = state.sessionHistory,
-                executionMode = state.executionMode,
-                onSelectExecutionMode = viewModel::setExecutionMode,
                 onCompose = { clearOverlays(); viewModel.createQuickProject() },
                 onSearch = { clearOverlays(); showGlobalSearch = true },
                 onClose = { drawerScope.launch { drawerState.close() } },
@@ -567,80 +565,7 @@ fun PocketDevApp(
             )
         },
     ) {
-    if (showVoice) {
-        // Voice: the six built-in commands + ShowStatus, over the real
-        // run state. Actions run through the real ViewModel paths.
-        Scaffold(
-            topBar = {
-                ConzyxHeader(
-                    onMenuClick = { drawerScope.launch { drawerState.open() } },
-                    menuItems = listOf(
-                        HeaderMenuItem("Back") { showVoice = false },
-                    ),
-                )
-            },
-        ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                val snapshot = state.orchestratorSnapshot
-                val stepTotal = snapshot?.planSteps?.size?.takeIf { it > 0 }
-                val stepIndex = snapshot?.let { snap ->
-                    stepTotal?.let { (snap.currentStepIndex + 1).coerceAtMost(it) }
-                }
-                VoiceScreen(
-                    runState = VoiceRunState(
-                        agentTitle = state.agentKind.title,
-                        isRunning = state.isRunning,
-                        stepIndex = stepIndex,
-                        stepTotal = stepTotal,
-                        stepName = snapshot?.planSteps?.getOrNull(snapshot.currentStepIndex),
-                        taskStartedAtMillis = state.taskStartedAtMillis,
-                        // Only an error count exists for the current run as
-                        // a failure summary; 1 when one is recorded, else 0.
-                        errorCount = if (snapshot?.failureSummary != null) 1 else 0,
-                        runName = snapshot?.currentTaskGoal ?: state.activeProject?.name.orEmpty(),
-                        lastAgentReply = state.messages.lastOrNull { !it.fromUser }?.text,
-                    ),
-                    onRunTests = {
-                        val dir = viewModel.activeProjectWorkspaceRoot()
-                        if (dir == null) {
-                            "No project open."
-                        } else {
-                            val command = detectPaletteBuildCommand(dir, true)
-                            if (command == null) {
-                                "No test command detected for this project."
-                            } else {
-                                viewModel.requestProjectTerminalCommand(command)
-                                "Running $command in the project terminal."
-                            }
-                        }
-                    },
-                    onStopRun = {
-                        val wasRunning = state.isRunning || state.projectTerminalRunning
-                        viewModel.stopTask()
-                        viewModel.stopProjectTerminalCommand()
-                        if (wasRunning) "Run stopped." else "No run is active."
-                    },
-                    onSaveCheckpoint = {
-                        viewModel.createWorkspaceCheckpoint("Voice checkpoint")?.let { "Checkpoint saved: ${it.label}" }
-                            ?: "No project open — nothing to checkpoint."
-                    },
-                    onOpenGitHub = {
-                        val project = state.activeProject
-                        if (project == null) {
-                            false
-                        } else {
-                            // Deep-link straight to the Studio tab: the
-                            // workspace opens on requestedWorkspaceTab.
-                            requestedWorkspaceTab = WorkspaceTab.STUDIO
-                            viewModel.openProject(project)
-                            showVoice = false
-                            true
-                        }
-                    },
-                )
-            }
-        }
-    } else when {
+    when {
         state.startupStage == StartupStage.CHECKING -> StartupLoadingScreen(
             state = state,
             themeMode = state.themeMode,
@@ -796,7 +721,6 @@ fun PocketDevApp(
             metaAutomationUrlRequest = metaAutomationUrlRequest,
             onOpenUrlRequestConsumed = { metaAutomationUrlRequest = null },
             onConsumeStudioTabRequest = viewModel::consumeStudioTabRequest,
-            onConsumeVoiceCommandsRequest = viewModel::consumeVoiceCommandsRequest,
             onRunAutonomousVerification = viewModel::runAutonomousVerification,
             onCreateFile = viewModel::createFile,
             onCreateFolder = viewModel::createFolder,
@@ -821,7 +745,6 @@ fun PocketDevApp(
             onScanPorts = viewModel::scanActiveLocalhostPorts,
             onAttachVisualInspection = viewModel::attachVisualInspectionToAgent,
             onOpenSkills = { selectRootScreen(RootScreen.SKILLS) },
-            onOpenVoice = { clearOverlays(); showVoice = true },
             onOpenDrawer = { drawerScope.launch { drawerState.open() } },
             onNewProject = {
                 viewModel.closeProject()
@@ -839,11 +762,7 @@ fun PocketDevApp(
             screen = rootScreen,
             onSelectScreen = selectRootScreen,
             dailyHoursText = formatDailyHours(dailyMillis),
-            liveMcpCount = state.mcpServers.count {
-                viewModel.mcpToolRegistry.serverState(it.id) == McpSessionState.RUNNING
-            },
             onRequestWorkspaceTab = { requestedWorkspaceTab = it },
-            onOpenVoice = { clearOverlays(); showVoice = true },
             projectCreateRequested = projectCreateRequested,
             onProjectCreateRequestedChange = { projectCreateRequested = it },
             projectsListState = projectsListState,
@@ -852,12 +771,6 @@ fun PocketDevApp(
             onOpenDiagnostics = { navigator.openDiagnostics() },
             showQuickTerminal = showQuickTerminal,
             onQuickTerminalChange = { showQuickTerminal = it },
-            showBlueprint = showBlueprint,
-            onBlueprintChange = { showBlueprint = it },
-            showMoreHub = showMoreHub,
-            onMoreHubChange = { showMoreHub = it },
-            moreScreen = moreScreen,
-            onMoreScreenChange = { moreScreen = it },
             onOpenDrawer = { drawerScope.launch { drawerState.open() } },
         )
     }
@@ -880,6 +793,13 @@ fun PocketDevApp(
             onDismiss = { showMetaAutomation = false },
         )
     }
+    }
+    // System back with the drawer open closes the drawer. Registered
+    // last in this composition so it wins over the content handlers
+    // while the drawer is open; the drawer is closed by the time any
+    // dialog it opened is showing, so it never steals a dialog's back.
+    BackHandler(enabled = drawerState.isOpen) {
+        drawerScope.launch { drawerState.close() }
     }
 }
 
@@ -2716,7 +2636,7 @@ private fun formatMegabytes(bytes: Long): String = "%.1f MB".format(bytes / 1_04
 
 @OptIn(ExperimentalMaterial3Api::class)
 // Artifact Drawer: avatar + name + close, "Conzyx" title, Home / Agents /
-// MCP (real live count) / GitHub destinations, My Tricks with the real
+// GitHub destinations, My Tricks with the real
 // count badge, Daily hours from real per-day usage, real trick streak with
 // week strip and subtitle, Trick of the day, and Recents from sessionHistory.
 /** One item inside a screen's three-dot menu. */
@@ -2738,6 +2658,10 @@ fun ConzyxHeader(
     isWorking: Boolean = false,
     workspaceMenuItems: List<HeaderMenuItem>? = null,
     modifier: Modifier = Modifier,
+    // Standalone back control: back is never an overflow-menu item, so
+    // screens that can go back pass their handler here and get a
+    // top-left back arrow next to the drawer hamburger.
+    onBack: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var workspaceMenuExpanded by remember { mutableStateOf(false) }
@@ -2745,6 +2669,11 @@ fun ConzyxHeader(
         modifier = modifier.fillMaxWidth().statusBarsPadding().height(48.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+        }
         IconButton(onClick = onMenuClick, modifier = Modifier.size(40.dp)) {
             Icon(Icons.Default.Menu, contentDescription = "Open menu")
         }
@@ -2810,17 +2739,11 @@ private fun ConzyxDrawer(
     currentScreen: RootScreen,
     onNavigate: (RootScreen) -> Unit,
     onOpenTerminal: () -> Unit,
-    onOpenBlueprint: () -> Unit = {},
-    onOpenVoice: () -> Unit = {},
-    onOpenMore: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
     onOpenMetaBridge: () -> Unit = {},
     onOpenRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
     dailyHoursText: String = "0 min",
-    liveMcpCount: Int = 0,
     recents: List<com.codeair.mhe.session.PersistedAgentSession> = emptyList(),
-    executionMode: ExecutionMode = ExecutionMode.UNIFIED,
-    onSelectExecutionMode: (ExecutionMode) -> Unit = {},
     onCompose: () -> Unit = {},
     onSearch: () -> Unit = {},
     onClose: () -> Unit,
@@ -2860,13 +2783,6 @@ private fun ConzyxDrawer(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("sunmughan", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
-                    Text(
-                        "${tricks.size} tricks built",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
                 }
                 IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close menu", modifier = Modifier.size(20.dp))
@@ -2883,14 +2799,10 @@ private fun ConzyxDrawer(
             DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
             DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT, chevron = true) { onNavigate(RootScreen.AGENT); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS, chevron = true) { onNavigate(RootScreen.SKILLS); onClose() }
-            DrawerNavItem("MCP", Icons.Default.Hub, currentScreen == RootScreen.MCP, badge = "$liveMcpCount live") { onNavigate(RootScreen.MCP); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false, chevron = true) { onOpenTerminal(); onClose() }
             DrawerNavItem("GitHub", Icons.Default.Code, false, chevron = true) { onOpenGitHub(); onClose() }
             DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS, chevron = true) { onNavigate(RootScreen.SETTINGS); onClose() }
             DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false, chevron = true) { onOpenMetaBridge(); onClose() }
-            DrawerNavItem("Blueprint", Icons.Default.Description, false) { onOpenBlueprint(); onClose() }
-            DrawerNavItem("Voice", Icons.Default.Mic, false) { onOpenVoice(); onClose() }
-            DrawerNavItem("More", Icons.Default.MoreHoriz, false) { onOpenMore(); onClose() }
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString(), subtitle = "${tricks.size} tricks built") { onNavigate(RootScreen.TRICKS); onClose() }
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -3013,42 +2925,13 @@ private fun ConzyxDrawer(
             }
         }
         }
-        // Bottom bar: Code/Chat toggle, compose, search, settings.
+        // Bottom bar: compose, search, settings. (The Code/Chat mode
+        // pill lived here and is removed: the mode stays at its default.)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Row {
-                    val isCodeMode = executionMode != ExecutionMode.PLAN
-                    Text(
-                        "Code",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isCodeMode) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable { onSelectExecutionMode(ExecutionMode.CODE) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                            .background(if (isCodeMode) PocketOrange else Color.Transparent, RoundedCornerShape(20.dp)),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Text(
-                        "Chat",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (!isCodeMode) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable { onSelectExecutionMode(ExecutionMode.PLAN) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                            .background(if (!isCodeMode) PocketOrange else Color.Transparent, RoundedCornerShape(20.dp)),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { onCompose(); onClose() }, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Edit, contentDescription = "New chat", modifier = Modifier.size(20.dp))
@@ -3117,21 +3000,13 @@ private fun RootScreenHost(
     onNavigateToAuth: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     dailyHoursText: String = "0 min",
-    liveMcpCount: Int = 0,
     onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
-    onOpenVoice: () -> Unit = {},
     projectCreateRequested: Boolean = false,
     onProjectCreateRequestedChange: (Boolean) -> Unit = {},
     // Hoisted to the app root with the drawer, so the workspace and
     // overlays open the same menu as the root screens.
     showQuickTerminal: Boolean = false,
     onQuickTerminalChange: (Boolean) -> Unit = {},
-    showBlueprint: Boolean = false,
-    onBlueprintChange: (Boolean) -> Unit = {},
-    showMoreHub: Boolean = false,
-    onMoreHubChange: (Boolean) -> Unit = {},
-    moreScreen: MoreDestination? = null,
-    onMoreScreenChange: (MoreDestination?) -> Unit = {},
     onOpenDrawer: () -> Unit = {},
 ) {
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
@@ -3144,12 +3019,6 @@ private fun RootScreenHost(
         showTermsOfUse = false
     }
     val context = LocalContext.current
-    // Gap fix (drawer 2.8): set when the drawer MCP item is tapped; the
-    // Skills screen opens its MCP tab once, then the flag is cleared.
-    var openMcpTab by rememberSaveable { mutableStateOf(false) }
-    // Skills tab requested from Settings → Integrations (MCP row = tab 1).
-    var skillsTabRequest by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(screen) { if (screen != RootScreen.SKILLS) skillsTabRequest = 0 }
     val terminalLines by viewModel.terminalLines.collectAsStateWithLifecycle()
     val isTerminalRunning by viewModel.isTerminalRunning.collectAsStateWithLifecycle()
     val terminalLiveOutput by viewModel.terminalLiveOutput.collectAsStateWithLifecycle()
@@ -3161,168 +3030,6 @@ private fun RootScreenHost(
             showTerms = showTermsOfUse,
             onOpenDrawer = onOpenDrawer,
         )
-    } else if (showBlueprint) {
-        // Blueprint: provider setup + generated output, both from real state.
-        // Refresh git status (real branch) and MCP servers (GitHub MCP
-        // availability) when the screen opens, like GitHub Studio does.
-        LaunchedEffect(Unit) {
-            viewModel.refreshGitStudio()
-            viewModel.refreshMcpServers()
-        }
-        Scaffold(
-            topBar = {
-                ConzyxHeader(
-                    onMenuClick = onOpenDrawer,
-                    menuItems = listOf(
-                        HeaderMenuItem("Back") { onBlueprintChange(false) },
-                    ),
-                )
-            },
-        ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                BlueprintScreen(
-                    currentProfile = state.provider,
-                    projectName = state.activeProject?.name.orEmpty(),
-                    branch = state.gitStatusInfo.currentBranch,
-                    githubMcpAvailable = isGitHubMcpAvailable(state.mcpServers),
-                    generation = state.blueprintGeneration,
-                    onGenerate = { goal, provider -> viewModel.generateBlueprint(goal, provider) },
-                    onRunPlan = {
-                        viewModel.blueprintPlanPrompt()?.let { prompt ->
-                            viewModel.sendPrompt(prompt)
-                            onBlueprintChange(false)
-                            onSelectScreen(RootScreen.AGENT)
-                        }
-                    },
-                    canRunPlan = state.activeProject != null,
-                )
-            }
-        }
-    } else if (showMoreHub || moreScreen != null) {
-        // More hub: search, quick open, offline CI bundle, smart
-        // notifications, security check — all over real stored data.
-        val nowMillis = System.currentTimeMillis()
-        val latestSession = state.sessionHistory.maxByOrNull { it.updatedAt }
-        val interrupted = state.interruptedSession
-        val approval = state.pendingApproval
-        val openRun: () -> Unit = {
-            when {
-                interrupted != null -> {
-                    viewModel.resumeInterruptedSession()
-                    onMoreHubChange(false)
-                    onMoreScreenChange(null)
-                }
-                approval != null -> {
-                    // The approval card lives in the workspace chat.
-                    onMoreHubChange(false)
-                    onMoreScreenChange(null)
-                }
-                latestSession != null -> {
-                    state.projects.firstOrNull { it.id == latestSession.projectId }
-                        ?.let { viewModel.openProject(it) }
-                    onMoreHubChange(false)
-                    onMoreScreenChange(null)
-                }
-            }
-        }
-        when (moreScreen) {
-            null -> MoreHubScreen(
-                paletteAvailable = state.activeProject != null,
-                onOpen = { onMoreScreenChange(it) },
-                onOpenPalette = {
-                    state.activeProject?.let { viewModel.openProject(it) }
-                    viewModel.requestPalette()
-                    onMoreHubChange(false)
-                },
-                onBack = { onMoreHubChange(false) },
-                onOpenDrawer = onOpenDrawer,
-            )
-            MoreDestination.SEARCH -> MoreSearchScreen(
-                projects = state.projects,
-                chats = state.projectChats,
-                skills = state.skills,
-                workspaceDir = state.activeProject?.let { viewModel.projectWorkspaceController.projectWorkspaceRoot(it) },
-                activeProjectName = state.activeProject?.name,
-                onOpenFile = { path, line ->
-                    state.activeProject?.let { viewModel.openProject(it) }
-                    viewModel.openFileByPath(path, line)
-                    onMoreHubChange(false)
-                    onMoreScreenChange(null)
-                },
-                onOpenChat = { chatId ->
-                    state.activeProject?.let { viewModel.openProject(it) }
-                    viewModel.switchChat(chatId)
-                    onMoreHubChange(false)
-                    onMoreScreenChange(null)
-                },
-                onOpenProject = { project ->
-                    viewModel.openProject(project)
-                    onMoreHubChange(false)
-                    onMoreScreenChange(null)
-                },
-                onOpenSkills = {
-                    onMoreHubChange(false)
-                    onMoreScreenChange(null)
-                    onSelectScreen(RootScreen.SKILLS)
-                },
-                onBack = { onMoreScreenChange(null) },
-                onOpenDrawer = onOpenDrawer,
-            )
-            MoreDestination.OFFLINE_CI -> {
-                val offlinePrefs = remember { AppPreferences(context) }
-                val offlineCheckCommand = viewModel.activeProjectWorkspaceRoot()
-                    ?.let { detectPaletteBuildCommand(it, true) }
-                OfflineCiBundleScreen(
-                    steps = offlineBundleSteps(
-                        fileCount = state.activeProject?.let { state.workspaceFiles.size },
-                        offlineBundlesBakedIn = BuildConfig.OFFLINE_RUNTIME_BUNDLES,
-                        runtimeSetupComplete = state.backgroundSetupComplete,
-                        lastCheckAtMillis = offlinePrefs.offlineCheckAtMillis,
-                        lastCheckCommand = offlinePrefs.offlineCheckCommand,
-                        checksRunning = offlinePrefs.offlineCheckRunning && state.projectTerminalRunning,
-                        lastReportAtMillis = offlinePrefs.offlineReportAtMillis,
-                    ),
-                    onBack = { onMoreScreenChange(null) },
-                    canRunChecks = offlineCheckCommand != null,
-                    onRunChecks = { viewModel.showToast(viewModel.runOfflineChecks()) },
-                    canSaveReport = offlinePrefs.offlineCheckAtMillis > 0L,
-                    onSaveReport = { viewModel.showToast(viewModel.saveOfflineCheckReport()) },
-                    onOpenDrawer = onOpenDrawer,
-                )
-            }
-            MoreDestination.NOTIFICATIONS -> SmartNotificationsScreen(
-                runTitle = latestSession?.let { "${it.projectTitle} · ${it.status.name.lowercase()}" },
-                runDetail = latestSession?.summary ?: latestSession?.initialPrompt,
-                runTimeLabel = latestSession?.let { relativeTimeLabel(nowMillis, it.updatedAt) },
-                runUpdates = runStepUpdatesFromRoadmap(latestSession?.activeRoadmap?.steps.orEmpty()),
-                needsYouTitle = when {
-                    interrupted != null -> "Interrupted run"
-                    approval != null -> "Approval waiting"
-                    else -> null
-                },
-                needsYouDetail = when {
-                    interrupted != null -> "Session in ${interrupted.projectTitle} was interrupted. One tap resumes the team run."
-                    approval != null -> "${approval.toolName}: ${approval.explanation}"
-                    else -> null
-                },
-                needsYouTimeLabel = when {
-                    interrupted != null -> relativeTimeLabel(nowMillis, interrupted.updatedAt)
-                    else -> null
-                },
-                onOpenRun = openRun,
-                onBack = { onMoreScreenChange(null) },
-                onOpenDrawer = onOpenDrawer,
-            )
-            MoreDestination.SECURITY -> SecurityGatewayScreen(
-                rows = gatewayRows(state.securityAuditLogs, secretRedactionSelfCheck()),
-                blockedCount = state.securityAuditLogs.count {
-                    it.decision == com.codeair.mhe.security.AuditDecision.DENIED ||
-                        it.decision == com.codeair.mhe.security.AuditDecision.BLOCKED_DANGEROUS
-                },
-                onBack = { onMoreScreenChange(null) },
-                onOpenDrawer = onOpenDrawer,
-            )
-        }
     } else {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -3369,7 +3076,6 @@ private fun RootScreenHost(
                         onSelectScreen(RootScreen.PROJECTS)
                     },
                     onStartPrompt = { prompt -> viewModel.startQuickProjectWithPrompt(prompt) },
-                    onOpenVoice = onOpenVoice,
                     onNewChat = viewModel::createQuickProject,
                     onToggleTheme = viewModel::toggleTheme,
                     onOpenSettings = { onSelectScreen(RootScreen.SETTINGS) },
@@ -3395,9 +3101,6 @@ private fun RootScreenHost(
                     onNewChat = viewModel::openProjectNewChat,
                     onRequestWorkspaceTab = viewModel::requestWorkspaceTab,
                     onStartGitHubImport = viewModel::startGitHubImportWithOptions,
-                    mcpLiveCount = state.mcpServers.count { server ->
-                        viewModel.mcpToolRegistry.serverState(server.id) == com.codeair.mhe.mcp.McpSessionState.RUNNING
-                    },
                     onLoadProjectGitHubStats = viewModel::loadProjectGitHubStats,
                     onProjectFileCounts = viewModel::projectFileCounts,
                     onListCheckpoints = viewModel::listCheckpointsForProject,
@@ -3458,11 +3161,8 @@ private fun RootScreenHost(
                     onOpenDrawer = onOpenDrawer,
                     onNewChat = viewModel::createQuickProject,
                 )
-                // §8.1: SKILLS and MCP share this screen; key() resets the
-                // tab state per destination so MCP always opens on its tab.
-                RootScreen.SKILLS, RootScreen.MCP -> key(screen) {
+                RootScreen.SKILLS -> key(screen) {
                 SkillsScreen(
-                    initialTab = if (screen == RootScreen.MCP) 1 else skillsTabRequest,
                     installed = state.skills,
                     results = state.skillSearchResults,
                     busy = state.skillsBusy,
@@ -3486,50 +3186,12 @@ private fun RootScreenHost(
                     onExportShared = viewModel::clearSkillExport,
                     autoUpdateEnabled = state.autoUpdateToolsAndSkills,
                     onToggleAutoUpdate = viewModel::toggleAutoUpdateToolsAndSkills,
-                    mcpServers = state.mcpServers,
-                    mcpCatalog = state.mcpCatalog,
-                    mcpTools = state.mcpTools,
-                    mcpAuditLogs = state.mcpAuditLogs,
-                    mcpBusy = state.mcpBusy,
-                    mcpMessage = state.mcpMessage,
-                    onInstallMcpTemplate = viewModel::installMcpTemplate,
-                    onInstallMcpTemplateWithSecrets = viewModel::installMcpTemplateWithSecrets,
-                    mcpServerStates = state.mcpServers.mapNotNull { server ->
-                        viewModel.mcpToolRegistry.serverState(server.id)?.let { server.id to it }
-                    }.toMap(),
-                    onStartMcpServer = { server ->
-                        viewModel.startMcpServer(server.id, state.activeProject?.id)
-                    },
-                    onStopMcpServer = viewModel::stopMcpServer,
-                    onSaveMcpServerSecrets = viewModel::saveMcpServerSecrets,
-                    isMcpToolEnabled = { serverId, toolName -> viewModel.isMcpToolEnabled(serverId, toolName) },
-                    onSetMcpToolEnabled = viewModel::setMcpToolEnabled,
-                    onAllowMcpServer = viewModel::allowMcpServer,
-                    openMcpTab = openMcpTab,
-                    onMcpTabOpened = { openMcpTab = false },
-                    onInstallCustomMcp = { server, secrets -> viewModel.installMcpServer(server, secrets) },
-                    onToggleMcpServer = viewModel::toggleMcpServer,
-                    onRemoveMcpServer = viewModel::removeMcpServer,
-                    onDiscoverMcpTools = viewModel::discoverMcpTools,
-                    onClearMcpAuditLogs = viewModel::clearMcpAuditLogs,
-                    onCheckMcpToolPermission = viewModel::mcpToolDecision,
-                    onRunMcpTool = viewModel::runMcpTool,
-                    mcpRunResult = state.mcpRunResult,
-                    mcpRunTarget = state.mcpRunTarget,
-                    mcpRunRunning = state.mcpRunRunning,
-                    onClearMcpRunResult = viewModel::clearMcpRunResult,
                     skillFolders = state.skillFolders,
                     onInstallBuiltinSkill = viewModel::installBuiltinSkill,
                     onSetSkillFolder = viewModel::setSkillFolder,
                     onSkillCapabilities = viewModel::skillCapabilities,
                     activeAgentKindTitle = state.agentKind.title,
                     activeProjectName = state.activeProject?.name.orEmpty(),
-                    mcpServerStartedAt = state.mcpServers.mapNotNull { server ->
-                        viewModel.mcpToolRegistry.serverStartedAtMillis(server.id)?.let { server.id to it }
-                    }.toMap(),
-                    onRestartMcpServer = viewModel::restartMcpServer,
-                    onTestRemoteMcp = viewModel::testRemoteMcp,
-                    onMcpToolRequiresConfirm = viewModel::mcpToolRequiresConfirm,
                     activeProjectId = state.activeProject?.id,
                     onOpenDrawer = onOpenDrawer,
                     onNewChat = viewModel::createQuickProject,
@@ -3552,16 +3214,7 @@ private fun RootScreenHost(
                     onOpenMeta = {
                         viewModel.requestMetaDialog()
                     },
-                    onOpenMcp = {
-                        skillsTabRequest = 1
-                        onSelectScreen(RootScreen.SKILLS)
-                    },
-                    onOpenVoice = onOpenVoice,
                     onInstallAppUpdate = viewModel::installAppUpdate,
-                    mcpRunningCount = state.mcpServers.count { server ->
-                        viewModel.mcpToolRegistry.serverState(server.id) == com.codeair.mhe.mcp.McpSessionState.RUNNING
-                    },
-                    mcpTotalCount = state.mcpServers.size,
                     onSetThemeMode = viewModel::setThemeMode,
                     onSetExecutionMode = viewModel::setExecutionMode,
                     onClearTerminal = viewModel::clearTerminal,
@@ -4741,7 +4394,6 @@ private fun HomeScreen(
     onOpenDrawer: () -> Unit,
     onNewProject: () -> Unit,
     onStartPrompt: (String) -> Unit,
-    onOpenVoice: () -> Unit = {},
     onNewChat: () -> Unit = {},
     onToggleTheme: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
@@ -4771,7 +4423,6 @@ private fun HomeScreen(
                 onMenuClick = onOpenDrawer,
                 menuItems = listOf(
                     HeaderMenuItem("New chat") { onNewChat() },
-                    HeaderMenuItem("Voice commands") { onOpenVoice() },
                     HeaderMenuItem("Toggle theme") { onToggleTheme() },
                     HeaderMenuItem("Settings") { onOpenSettings() },
                 ),
@@ -4900,9 +4551,6 @@ private fun HomeScreen(
                             }
                         },
                     )
-                    IconButton(onClick = onOpenVoice, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Default.Mic, contentDescription = "Voice input", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                     Box(
                         modifier = Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -4964,7 +4612,6 @@ private fun ProjectsScreen(
     onNewChat: (Project) -> Unit = {},
     onRequestWorkspaceTab: (String) -> Unit = {},
     onStartGitHubImport: (String, Boolean) -> Unit = { _, _ -> },
-    mcpLiveCount: Int = 0,
     onLoadProjectGitHubStats: (Project, (ProjectGitHubStats) -> Unit) -> Unit = { _, _ -> },
     onProjectFileCounts: (String) -> Pair<Int, Int> = { 0 to 0 },
     onListCheckpoints: (String) -> List<WorkspaceCheckpoint> = { emptyList() },
@@ -5051,7 +4698,6 @@ private fun ProjectsScreen(
         ProjectDetailScreen(
             project = detailProject,
             state = state,
-            mcpLiveCount = mcpLiveCount,
             onBack = { detailProjectId = null },
             onNewChat = { onNewChat(detailProject) },
             onOpenTab = { tab ->
@@ -5619,12 +5265,13 @@ private fun ProjectsScreen(
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
                 menuItems = listOf(
-                    HeaderMenuItem("Back to Home") { onBackHome() },
                     HeaderMenuItem("Search projects") { showGlobalSearch = true },
                     HeaderMenuItem("New chat") { onCreateQuickProject() },
                     HeaderMenuItem("Toggle theme") { onToggleTheme() },
                     HeaderMenuItem("Settings") { onSettings() },
                 ),
+                onBack = onBackHome,
+            )
             )
         },
     ) { padding ->
@@ -6111,7 +5758,6 @@ private fun DetailBadge(text: String) {
 private fun ProjectDetailScreen(
     project: Project,
     state: AppUiState,
-    mcpLiveCount: Int,
     onBack: () -> Unit,
     onNewChat: () -> Unit,
     onOpenTab: (String) -> Unit,
@@ -6144,9 +5790,9 @@ private fun ProjectDetailScreen(
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
                 menuItems = listOf(
-                    HeaderMenuItem("Back") { onBack() },
                     HeaderMenuItem("New chat") { onNewChat() },
                 ),
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -6166,11 +5812,10 @@ private fun ProjectDetailScreen(
                                 else -> "Not linked to GitHub"
                             },
                         )
-                        DetailBadge("$mcpLiveCount MCP live")
                     }
                     Text(project.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        project.description.ifBlank { "Mobile agent workspace with skills, MCP servers, terminal and GitHub built in." },
+                        project.description.ifBlank { "Mobile agent workspace with skills, terminal and GitHub built in." },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -6344,9 +5989,9 @@ private fun RecentsScreen(
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
                 menuItems = listOf(
-                    HeaderMenuItem("Back") { onBack() },
                     HeaderMenuItem("Search projects") { showGlobalSearch = true },
                 ),
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -6398,11 +6043,6 @@ private fun RecentsScreen(
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (session.initialPrompt.contains("mcp", ignoreCase = true) ||
-                                        session.summary?.contains("mcp", ignoreCase = true) == true
-                                    ) {
-                                        DetailBadge("MCP")
-                                    }
                                     DetailBadge(sessionStatusLabel(session.status))
                                 }
                             }
@@ -6453,9 +6093,9 @@ private fun ReadOnlyProjectScreen(
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
                 menuItems = listOf(
-                    HeaderMenuItem("Back") { onBack() },
                     HeaderMenuItem("Project chats") { showChats = true },
                 ),
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -6555,7 +6195,6 @@ private fun WorkspaceScreen(
     metaAutomationUrlRequest: String? = null,
     onOpenUrlRequestConsumed: () -> Unit = {},
     onConsumeStudioTabRequest: () -> Unit = {},
-    onConsumeVoiceCommandsRequest: () -> Unit = {},
     onDismissInterruptedSession: () -> Unit = {},
     onRunAutonomousVerification: () -> Unit = {},
     onCreateFile: (String) -> Unit = {},
@@ -6567,7 +6206,6 @@ private fun WorkspaceScreen(
     // chat/stack-trace link (null = open at the top, as before).
     onOpenFileByPath: (String, Int?) -> Unit = { _, _ -> },
     onOpenSkills: () -> Unit = {},
-    onOpenVoice: () -> Unit = {},
     onNewProject: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     workspaceDir: java.io.File? = null,
@@ -6934,9 +6572,9 @@ private fun WorkspaceScreen(
                         add(HeaderMenuItem("Command") { selectedTab = WorkspaceTab.COMMAND })
                         add(HeaderMenuItem("Project chats") { showChats = true })
                         add(HeaderMenuItem("Command palette") { showCommandPalette = true })
-                        add(HeaderMenuItem("Back to Projects") { onBack() })
                     },
                     isWorking = state.isRunning,
+                    onBack = onBack,
                     // Workspace quick-switch, on the chat top bar only:
                     // Chat is the current screen, so it is not listed.
                     workspaceMenuItems = if (selectedTab == WorkspaceTab.CHAT) {
@@ -7079,8 +6717,6 @@ private fun WorkspaceScreen(
                     onCameraPhotoTaken = onCameraPhotoTaken,
                     sharedTextPrefill = sharedTextPrefill,
                     onSharedTextPrefillConsumed = onSharedTextPrefillConsumed,
-                    requestVoiceCommands = state.requestVoiceCommands,
-                    onConsumeVoiceCommandsRequest = onConsumeVoiceCommandsRequest,
                     onRemoveAttachment = onRemoveAttachment,
                     onOpenAttachment = onOpenAttachment,
                     onSaveAttachment = {
@@ -7116,7 +6752,6 @@ private fun WorkspaceScreen(
                     onSendQueuedPromptNow = { viewModel?.sendQueuedPromptNow(it) },
                     onOpenCommandCenter = { selectedTab = WorkspaceTab.COMMAND },
                     onResumeInterruptedSession = onResumeInterruptedSession,
-                    onOpenVoice = onOpenVoice,
                     onNewProject = onNewProject,
                     projectName = state.activeProject?.name,
                     branch = state.gitBranches.firstOrNull { it.isCurrent }?.name,
@@ -8382,8 +8017,6 @@ private fun ChatTab(
     sharedTextPrefill: String? = null,
     onSharedTextPrefillConsumed: () -> Unit = {},
     // Settings → Integrations voice row: open the commands list once.
-    requestVoiceCommands: Boolean = false,
-    onConsumeVoiceCommandsRequest: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit,
     onOpenAttachment: (ChatAttachment) -> Unit,
     onSaveAttachment: (ChatAttachment) -> Unit = {},
@@ -8420,7 +8053,6 @@ private fun ChatTab(
     // navigation + resume actions the command center tab already has.
     onOpenCommandCenter: () -> Unit = {},
     onResumeInterruptedSession: () -> Unit = {},
-    onOpenVoice: () -> Unit = {},
     onNewProject: () -> Unit = {},
     // Gap fix (home 1.9/1.14): real project, branch and model for the
     // new-chat mode explanation; real workflow runs and the checkpoint
@@ -8461,14 +8093,6 @@ private fun ChatTab(
         label = "tools_toggle_rotation",
     )
     var showYouTubeDialog by rememberSaveable { mutableStateOf(false) }
-    // Phase 5: voice commands — the new six-command Voice screen opens
-    // instead of the old four-phrase dialog.
-    LaunchedEffect(requestVoiceCommands) {
-        if (requestVoiceCommands) {
-            onOpenVoice()
-            onConsumeVoiceCommandsRequest()
-        }
-    }
     var showVoiceStatus by rememberSaveable { mutableStateOf(false) }
     var mentionQuery by remember { mutableStateOf<String?>(null) }
     var activeCommentTarget by remember { mutableStateOf<Triple<String, String?, String>?>(null) }
@@ -9299,19 +8923,6 @@ private fun ChatTab(
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = "Voice input",
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        // Phase 5: the voice commands list lives on the
-                        // Voice screen, next to the mic that accepts them.
-                        IconButton(
-                            onClick = onOpenVoice,
-                            modifier = Modifier.size(40.dp).align(if (inputLineCount > 1) Alignment.Bottom else Alignment.CenterVertically),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.HelpOutline,
-                                contentDescription = "Voice commands",
                                 modifier = Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

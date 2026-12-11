@@ -37,7 +37,6 @@ data class AuthorizationPrompt(
             is SafetyOperation.FileOp -> "Allow file ${operation.kind.name.lowercase()}?"
             is SafetyOperation.ShellExec -> "Allow shell command?"
             is SafetyOperation.GitOp -> "Allow git ${operation.kind.name.lowercase()}?"
-            is SafetyOperation.McpToolCall -> "Allow MCP tool call?"
             is SafetyOperation.NetworkRequest -> "Allow network request?"
             is SafetyOperation.ApkInstall -> "Allow APK install?"
             is SafetyOperation.RemoteExec -> "Allow remote execution?"
@@ -76,8 +75,6 @@ data class AuthorizationPrompt(
                     GitOpKind.CLONE, GitOpKind.FETCH -> PromptRisk.MEDIUM to
                         "The app will download data from '${operation.remoteUrl ?: "a remote"}' into '${operation.repoPath}'."
                 }
-                is SafetyOperation.McpToolCall -> PromptRisk.MEDIUM to
-                    "The app will invoke tool '${operation.toolName}' on MCP server '${operation.serverId}'."
                 is SafetyOperation.NetworkRequest -> PromptRisk.MEDIUM to
                     "The app will send a ${operation.method} request to '${operation.url}'."
                 is SafetyOperation.ApkInstall -> PromptRisk.HIGH to

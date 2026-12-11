@@ -48,7 +48,6 @@ Do not turn MainViewModel into a larger god-object. Introduce explicit domain se
 - CheckpointStore — multi-checkpoint history.
 - GitWorkspaceService — git status/branch/diff/commit/push/PR operations.
 - SkillManager — portable Agent Skills registry.
-- McpToolRegistry — future MCP discovery/permission/runtime integration.
 - TestRunner — build/test/lint execution through the Linux runtime.
 - AgentOrchestrator — future plan/implement/test/review loop.
 
@@ -87,7 +86,6 @@ UI composables should consume state exposed by these services rather than implem
 
 ### Phase 4 — AI ecosystem
 - portable Skills
-- MCP tool registry
 - provider/model routing
 - multi-agent orchestration
 - tool permission policies

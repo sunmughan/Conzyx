@@ -36,13 +36,6 @@ class CustomAgentBridge(
      * session on a key failure exactly as before.
      */
     private val rotateKey: ((providerId: String, reason: String) -> String?)? = null,
-    /**
-     * Item 18: the MCP tools this agent may call, as native model tools
-     * (list_mcp_tools / call_mcp_tool), executed in-app through
-     * [McpToolRouter]. When null no tools are declared and the bridge
-     * behaves exactly as before: direct API chat, no tool loop.
-     */
-    private val mcpTools: McpAgentTools? = null,
 ) : RuntimeBridge {
     private val eventBus = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
     override val events: Flow<RuntimeEvent> = eventBus
@@ -99,10 +92,6 @@ class CustomAgentBridge(
             return@withContext sessionId
         }
         try {
-            // Item 18: the tool loop. With no MCP tools this is exactly one
-            // turn, as before. With tools, the model may call list_mcp_tools
-            // / call_mcp_tool; each call executes in-app and its result is
-            // fed back as the next turn, up to MAX_MCP_TOOL_ROUNDS rounds.
             // Streaming: deltas are emitted live as they arrive so the chat shows
             // the reply growing instead of one silent "deciding" line until the
             // whole response is done. Endpoints that ignore stream=true fall back
@@ -113,19 +102,11 @@ class CustomAgentBridge(
                 for (i in 0 until history.length()) messages.put(history.get(i))
             }
             messages.put(JSONObject().put("role", "user").put("content", prompt))
-            var anyText = false
-            var rounds = 0
-            while (true) {
-                val turn = when (apiType) {
-                    ApiType.ANTHROPIC -> callAnthropicTurn(baseUrl, secret, model, messages, sessionId, provider.kind.name)
-                    ApiType.OPENAI -> callOpenAiTurn(baseUrl, secret, model, messages, sessionId, provider.kind.name)
-                }
-                if (turn.text.isNotBlank()) anyText = true
-                if (turn.toolCalls.isEmpty() || mcpTools == null || rounds >= MAX_MCP_TOOL_ROUNDS) break
-                rounds++
-                appendToolTurn(messages, apiType, turn, projectId, sessionId)
+            val turn = when (apiType) {
+                ApiType.ANTHROPIC -> callAnthropicTurn(baseUrl, secret, model, messages, sessionId, provider.kind.name)
+                ApiType.OPENAI -> callOpenAiTurn(baseUrl, secret, model, messages, sessionId, provider.kind.name)
             }
-            if (!anyText) {
+            if (turn.text.isBlank()) {
                 eventBus.emit(RuntimeEvent.SessionFailed(sessionId, "The API returned an empty response."))
             } else {
                 eventBus.emit(RuntimeEvent.SessionCompleted(sessionId))
@@ -169,168 +150,13 @@ class CustomAgentBridge(
         return messages
     }
 
-    // ---- Item 18: native MCP tool calling for the Custom API bridge. ----
-    // The model only ever sees two tools, the same pair the Gemini loop
-    // declares in geminiFunctionDeclarations(): discover, then call. The
-    // calls execute in-app through McpToolRouter, so permission checks and
-    // audit logging are the same as the Antigravity path.
-
-    private data class ApiTurnResult(val text: String, val toolCalls: List<McpToolCall>)
-
-    private fun mcpRouter(projectId: String?): McpToolRouter = McpToolRouter(mcpTools, projectId)
-
-    private fun executeMcpToolCall(call: McpToolCall, projectId: String?): String {
-        val router = mcpRouter(projectId)
-        return when (call.name) {
-            "list_mcp_tools" -> router.listTools()
-            "call_mcp_tool" -> {
-                val args = runCatching { JSONObject(call.argumentsJson) }.getOrNull() ?: JSONObject()
-                val arguments = args.optJSONObject("arguments")
-                    ?: runCatching { JSONObject(args.optString("arguments")) }.getOrNull()
-                    ?: JSONObject()
-                router.callTool(args.optString("server_id"), args.optString("tool_name"), arguments)
-            }
-            else -> "Error: unknown tool '${call.name}'."
-        }
-    }
-
-    /**
-     * Runs one tool round: executes every call from [turn] (emitting
-     * ToolStarted/ToolCompleted so the UI shows it), then appends the
-     * assistant message carrying the calls plus one result message per call,
-     * in the wire shape the provider expects. The next turn then continues
-     * from these messages.
-     */
-    private suspend fun appendToolTurn(
-        messages: JSONArray,
-        apiType: ApiType,
-        turn: ApiTurnResult,
-        projectId: String?,
-        sessionId: String,
-    ) {
-        val results = turn.toolCalls.map { call ->
-            val label = if (call.name == "call_mcp_tool") {
-                runCatching { JSONObject(call.argumentsJson) }.getOrNull()
-                    ?.let { "${it.optString("server_id")}:${it.optString("tool_name")}" }
-                    ?: "call_mcp_tool"
-            } else {
-                call.name
-            }
-            eventBus.emit(RuntimeEvent.ToolStarted(sessionId, call.name, label))
-            val result = executeMcpToolCall(call, projectId)
-            eventBus.emit(RuntimeEvent.ToolCompleted(sessionId, call.name, result.take(200)))
-            call to result
-        }
-        when (apiType) {
-            ApiType.ANTHROPIC -> {
-                val content = JSONArray()
-                if (turn.text.isNotBlank()) {
-                    content.put(JSONObject().put("type", "text").put("text", turn.text))
-                }
-                for ((call, _) in results) {
-                    content.put(
-                        JSONObject().put("type", "tool_use").put("id", call.id)
-                            .put("name", call.name)
-                            .put(
-                                "input",
-                                runCatching { JSONObject(call.argumentsJson) }.getOrNull() ?: JSONObject(),
-                            ),
-                    )
-                }
-                messages.put(JSONObject().put("role", "assistant").put("content", content))
-                for ((call, result) in results) {
-                    messages.put(
-                        JSONObject().put("role", "user").put(
-                            "content",
-                            JSONArray().put(
-                                JSONObject().put("type", "tool_result")
-                                    .put("tool_use_id", call.id).put("content", result),
-                            ),
-                        ),
-                    )
-                }
-            }
-            ApiType.OPENAI -> {
-                val toolCallsJson = JSONArray()
-                for ((call, _) in results) {
-                    toolCallsJson.put(
-                        JSONObject().put("id", call.id).put("type", "function")
-                            .put(
-                                "function",
-                                JSONObject().put("name", call.name)
-                                    .put("arguments", call.argumentsJson),
-                            ),
-                    )
-                }
-                val assistant = JSONObject().put("role", "assistant")
-                    .put("content", turn.text)
-                    .put("tool_calls", toolCallsJson)
-                messages.put(assistant)
-                for ((call, result) in results) {
-                    messages.put(
-                        JSONObject().put("role", "tool")
-                            .put("tool_call_id", call.id).put("content", result),
-                    )
-                }
-            }
-        }
-    }
-
-    private fun mcpToolDeclarations(): List<Triple<String, String, JSONObject>> {
-        val noParams = JSONObject().put("type", "object").put("properties", JSONObject())
-        val callParams = JSONObject().put("type", "object")
-            .put(
-                "properties",
-                JSONObject()
-                    .put("server_id", JSONObject().put("type", "string").put("description", "The MCP server id from list_mcp_tools."))
-                    .put("tool_name", JSONObject().put("type", "string").put("description", "The MCP tool name from list_mcp_tools."))
-                    .put("arguments", JSONObject().put("type", "object").put("description", "Arguments for the tool, matching its input schema.")),
-            )
-            .put("required", JSONArray(listOf("server_id", "tool_name")))
-        return listOf(
-            Triple(
-                "list_mcp_tools",
-                "List the tools offered by the project's configured MCP servers. " +
-                    "Call this first to discover what external tools are available before calling one.",
-                noParams,
-            ),
-            Triple(
-                "call_mcp_tool",
-                "Call one tool on one MCP server. The server_id and tool_name come from list_mcp_tools. " +
-                    "Arguments must match the tool's input schema. The call is permission-checked and " +
-                    "audit-logged; a denied or approval-required tool returns an error instead of running.",
-                callParams,
-            ),
-        )
-    }
-
-    private fun anthropicMcpTools(): JSONArray = JSONArray().apply {
-        for ((name, description, parameters) in mcpToolDeclarations()) {
-            put(
-                JSONObject().put("name", name).put("description", description)
-                    .put("input_schema", parameters),
-            )
-        }
-    }
-
-    private fun openAiMcpTools(): JSONArray = JSONArray().apply {
-        for ((name, description, parameters) in mcpToolDeclarations()) {
-            put(
-                JSONObject().put("type", "function").put(
-                    "function",
-                    JSONObject().put("name", name).put("description", description)
-                        .put("parameters", parameters),
-                ),
-            )
-        }
-    }
+    private data class ApiTurnResult(val text: String)
 
     /**
      * One model turn: sends [messages] (which already ends with the user
-     * prompt or the last tool results) and returns the assistant text plus
-     * any MCP tool calls the model made. Text deltas stream live via
+     * prompt) and returns the assistant text. Text deltas stream live via
      * [RuntimeEvent.AssistantDelta]; a non-streamed answer is emitted
-     * chunked, as before. Tools are declared only when [mcpTools] is set.
+     * chunked, as before.
      */
     private suspend fun callOpenAiTurn(
         baseUrl: String,
@@ -345,8 +171,6 @@ class CustomAgentBridge(
             .put("messages", messages)
             .put("max_tokens", 4096)
             .put("stream", true)
-        if (mcpTools != null) body.put("tools", openAiMcpTools())
-        val collector = StreamingToolCollector(ApiType.OPENAI)
         val (response, streamed) = postStreaming(
             "$baseUrl/chat/completions", secret, body.toString(), anthropic = false, sessionId = sessionId,
             providerId = providerId,
@@ -355,7 +179,6 @@ class CustomAgentBridge(
                 json.optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("delta")?.optString("content").orEmpty()
             },
-            onEventJson = collector::onEvent,
         )
         if (!streamed) {
             val json = JSONObject(response)
@@ -369,23 +192,9 @@ class CustomAgentBridge(
             if (content.isNotBlank()) {
                 content.chunked(600).forEach { eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, it)) }
             }
-            return ApiTurnResult(content, parseOpenAiToolCalls(message))
+            return ApiTurnResult(content)
         }
-        return ApiTurnResult(response, collector.finish())
-    }
-
-    private fun parseOpenAiToolCalls(message: JSONObject): List<McpToolCall> {
-        val calls = message.optJSONArray("tool_calls") ?: return emptyList()
-        return (0 until calls.length()).mapNotNull { i ->
-            val call = calls.optJSONObject(i) ?: return@mapNotNull null
-            val function = call.optJSONObject("function") ?: return@mapNotNull null
-            val name = function.optString("name")
-            if (name.isBlank()) null else McpToolCall(
-                id = call.optString("id").ifBlank { UUID.randomUUID().toString() },
-                name = name,
-                argumentsJson = function.optString("arguments").ifBlank { "{}" },
-            )
-        }
+        return ApiTurnResult(response)
     }
 
     private suspend fun callAnthropicTurn(
@@ -401,8 +210,6 @@ class CustomAgentBridge(
             .put("max_tokens", 4096)
             .put("messages", messages)
             .put("stream", true)
-        if (mcpTools != null) body.put("tools", anthropicMcpTools())
-        val collector = StreamingToolCollector(ApiType.ANTHROPIC)
         val (response, streamed) = postStreaming(
             "$baseUrl/messages", secret, body.toString(), anthropic = true, sessionId = sessionId,
             providerId = providerId,
@@ -414,7 +221,6 @@ class CustomAgentBridge(
                     ""
                 }
             },
-            onEventJson = collector::onEvent,
         )
         if (!streamed) {
             val json = JSONObject(response)
@@ -424,32 +230,17 @@ class CustomAgentBridge(
             }
             val content = json.getJSONArray("content")
             val text = StringBuilder()
-            val toolCalls = ArrayList<McpToolCall>()
             for (i in 0 until content.length()) {
                 val block = content.getJSONObject(i)
-                when (block.optString("type")) {
-                    "text" -> text.append(block.optString("text"))
-                    "tool_use" -> {
-                        val name = block.optString("name")
-                        if (name.isNotBlank()) {
-                            toolCalls.add(
-                                McpToolCall(
-                                    id = block.optString("id").ifBlank { UUID.randomUUID().toString() },
-                                    name = name,
-                                    argumentsJson = block.optJSONObject("input")?.toString() ?: "{}",
-                                ),
-                            )
-                        }
-                    }
-                }
+                if (block.optString("type") == "text") text.append(block.optString("text"))
             }
             val textOut = text.toString()
             if (textOut.isNotBlank()) {
                 textOut.chunked(600).forEach { eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, it)) }
             }
-            return ApiTurnResult(textOut, toolCalls)
+            return ApiTurnResult(textOut)
         }
-        return ApiTurnResult(response, collector.finish())
+        return ApiTurnResult(response)
     }
 
     /**
@@ -469,9 +260,6 @@ class CustomAgentBridge(
         providerId: String,
         onDelta: (String) -> Unit,
         extractDelta: (JSONObject) -> String,
-        // Item 18: every parsed SSE event is also offered here so a caller
-        // can collect tool calls out of a stream. Null means text only.
-        onEventJson: ((JSONObject) -> Unit)? = null,
     ): Pair<String, Boolean> {
         // QA Medium: one transient 429/5xx used to be final. The initial
         // request is retried with backoff before the error path throws.
@@ -548,7 +336,6 @@ class CustomAgentBridge(
                 eventData.clear()
                 if (payload == "[DONE]") return
                 val delta = runCatching { extractDelta(JSONObject(payload)) }.getOrDefault("")
-                runCatching { onEventJson?.invoke(JSONObject(payload)) }
                 if (delta.isNotEmpty()) {
                     accumulated.append(delta)
                     runCatching { onDelta(delta) }
@@ -614,120 +401,5 @@ class CustomAgentBridge(
         // ApiKeyFailoverCoordinator.isKeyFailure): rotating to the next key
         // beats retrying the same one.
         val KEY_FAILURE_CODES = setOf(401, 403, 429)
-
-        /** Item 18: cap on consecutive MCP tool rounds per session. */
-        const val MAX_MCP_TOOL_ROUNDS = 8
-    }
-}
-
-/** Item 18: one MCP tool call the model asked for in a turn. */
-internal data class McpToolCall(
-    val id: String,
-    val name: String,
-    /** Raw JSON object string of the function's arguments. */
-    val argumentsJson: String,
-)
-
-/**
- * Item 18: collects MCP tool calls out of a streamed response.
- *
- * Anthropic streams tool_use as content_block_start (id + name) followed by
- * input_json_delta fragments; the initial `"input": {}` in the start block
- * is a placeholder and is NOT part of the streamed JSON. OpenAI streams
- * tool_calls deltas keyed by index, with name and arguments arriving in
- * fragments. Unknown events are ignored, so text-only streams pass through
- * untouched. [finish] returns the completed calls in order.
- */
-internal class StreamingToolCollector(private val apiType: CustomAgentBridge.ApiType) {
-
-    private var anthropicId = ""
-    private var anthropicName = ""
-    private val anthropicInput = StringBuilder()
-    private var anthropicActive = false
-
-    private data class OpenAiCall(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
-
-    private val openAiCalls = LinkedHashMap<Int, OpenAiCall>()
-    private val finished = ArrayList<McpToolCall>()
-
-    fun onEvent(event: JSONObject) {
-        when (apiType) {
-            CustomAgentBridge.ApiType.ANTHROPIC -> onAnthropicEvent(event)
-            CustomAgentBridge.ApiType.OPENAI -> onOpenAiEvent(event)
-        }
-    }
-
-    private fun onAnthropicEvent(event: JSONObject) {
-        when (event.optString("type")) {
-            "content_block_start" -> {
-                val block = event.optJSONObject("content_block") ?: return
-                if (block.optString("type") == "tool_use") {
-                    anthropicId = block.optString("id")
-                    anthropicName = block.optString("name")
-                    anthropicInput.clear()
-                    anthropicActive = true
-                }
-            }
-            "content_block_delta" -> {
-                val delta = event.optJSONObject("delta") ?: return
-                if (delta.optString("type") == "input_json_delta") {
-                    anthropicInput.append(delta.optString("partial_json"))
-                }
-            }
-            "content_block_stop" -> {
-                if (anthropicActive && anthropicName.isNotBlank()) {
-                    finished.add(
-                        McpToolCall(
-                            id = anthropicId.ifBlank { UUID.randomUUID().toString() },
-                            name = anthropicName,
-                            argumentsJson = anthropicInput.toString().ifBlank { "{}" },
-                        ),
-                    )
-                }
-                anthropicActive = false
-                anthropicId = ""
-                anthropicName = ""
-                anthropicInput.clear()
-            }
-        }
-    }
-
-    private fun onOpenAiEvent(event: JSONObject) {
-        val delta = event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return
-        val toolCalls = delta.optJSONArray("tool_calls") ?: return
-        for (i in 0 until toolCalls.length()) {
-            val call = toolCalls.optJSONObject(i) ?: continue
-            val index = call.optInt("index", 0)
-            val slot = openAiCalls.getOrPut(index) { OpenAiCall() }
-            call.optString("id").takeIf { it.isNotBlank() }?.let { slot.id = it }
-            val function = call.optJSONObject("function") ?: continue
-            function.optString("name").takeIf { it.isNotBlank() }?.let { slot.name = it }
-            function.optString("arguments").takeIf { it.isNotBlank() }?.let { slot.args.append(it) }
-        }
-    }
-
-    fun finish(): List<McpToolCall> {
-        if (anthropicActive && anthropicName.isNotBlank()) {
-            finished.add(
-                McpToolCall(
-                    id = anthropicId.ifBlank { UUID.randomUUID().toString() },
-                    name = anthropicName,
-                    argumentsJson = anthropicInput.toString().ifBlank { "{}" },
-                ),
-            )
-            anthropicActive = false
-        }
-        for ((_, call) in openAiCalls) {
-            if (call.name.isNotBlank()) {
-                finished.add(
-                    McpToolCall(
-                        id = call.id.ifBlank { UUID.randomUUID().toString() },
-                        name = call.name,
-                        argumentsJson = call.args.toString().ifBlank { "{}" },
-                    ),
-                )
-            }
-        }
-        return finished
     }
 }

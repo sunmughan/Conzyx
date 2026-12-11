@@ -74,9 +74,9 @@ fun GitDiffViewer(
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
                 menuItems = listOf(
-                    HeaderMenuItem("Back") { onClose() },
                     HeaderMenuItem(if (showOnlyChanges) "Only changes: On" else "Only changes: Off") { showOnlyChanges = !showOnlyChanges },
                 ),
+                onBack = onClose,
             )
         }
     ) { paddingValues ->

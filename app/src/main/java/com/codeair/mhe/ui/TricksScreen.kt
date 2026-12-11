@@ -928,11 +928,11 @@ private fun TrickDetailScreen(
         ConzyxHeader(
             onMenuClick = onOpenDrawer,
             menuItems = listOf(
-                HeaderMenuItem("Back") { onBack() },
                 HeaderMenuItem("Edit trick") { onEdit() },
                 HeaderMenuItem("Run now") { onRun() },
                 HeaderMenuItem("Delete trick") { onDelete() },
             ),
+            onBack = onBack,
         )
         LazyColumn(
             Modifier.weight(1f),
@@ -1008,7 +1008,7 @@ private fun TrickDetailScreen(
                             }
                         }
                         val builtWith = if (trick.template == TrickTemplate.AUTO_REPLY) {
-                            "GitHub MCP and Builder agent"
+                            "GitHub and Builder agent"
                         } else {
                             "${trick.template.label} template, runs on this device"
                         }
@@ -1298,9 +1298,8 @@ private fun BuildTrickScreen(
     Column(Modifier.fillMaxSize()) {
         ConzyxHeader(
             onMenuClick = onOpenDrawer,
-            menuItems = listOf(
-                HeaderMenuItem("Back") { onBack() },
-            ),
+            menuItems = emptyList(),
+            onBack = onBack,
         )
         LazyColumn(
             Modifier.weight(1f),

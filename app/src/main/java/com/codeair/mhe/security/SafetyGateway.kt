@@ -1,22 +1,17 @@
 package com.codeair.mhe.security
 
-import com.codeair.mhe.mcp.McpPermissionDecision
-import com.codeair.mhe.mcp.McpPermissionManager
-import com.codeair.mhe.mcp.McpPermissionPolicy
-import com.codeair.mhe.mcp.McpServerInfo
 import java.io.File
 
 /**
  * M5: the single safety gateway. Every side-effecting operation — file, shell,
- * Git, MCP, network, APK install, remote work — is authorized here before any
+ * Git, network, APK install, remote work — is authorized here before any
  * provider executes it.
  *
  * Decision order for every operation:
  * 1. Emergency kill switch (deny everything).
  * 2. Path audit for file-bearing operations (traversal / symlink / absolute
  *    escape is a hard deny — never promptable).
- * 3. MCP tool calls additionally consult [McpPermissionManager]; DENY wins.
- * 4. [PermissionPolicyEngine] evaluation (dangerous commands, sensitive
+ * 3. [PermissionPolicyEngine] evaluation (dangerous commands, sensitive
  *    files, explicit deny, grants, baselines).
  *
  * Providers integrate via [ProviderSafetyAdapter]: they call
@@ -29,8 +24,6 @@ class SafetyGateway(
     private val pathAuditor: PathSecurityAuditor = PathSecurityAuditor(),
     private val workspaceRoot: File? = null,
     private val workspaceRootResolver: ((projectId: String?) -> File?)? = null,
-    private val mcpPermissionManager: McpPermissionManager? = null,
-    private val mcpServerResolver: ((serverId: String) -> McpServerInfo?)? = null,
     private val auditLogger: SecurityAuditLogger = policyEngine.auditLogger,
     // Allowed root for APK installs when no workspace root resolves.
     // Installs carry no project: the OTA updater downloads into the
@@ -109,26 +102,7 @@ class SafetyGateway(
             }
         }
 
-        // 3. MCP tool calls: MCP permission manager decides; DENY wins outright.
-        if (operation is SafetyOperation.McpToolCall && mcpPermissionManager != null) {
-            val server = mcpServerResolver?.invoke(operation.serverId)
-            if (server != null) {
-                val mcpDecision: McpPermissionDecision =
-                    mcpPermissionManager.evaluate(server, operation.toolName, projectId)
-                if (!mcpDecision.allowed && !mcpDecision.requiresPrompt) {
-                    val reason = "MCP denied: ${mcpDecision.reason}"
-                    audit(operation, PermissionCategory.EXTERNAL_SERVICES, AuditDecision.DENIED, reason, sessionId, projectId)
-                    return SafetyDecision(SafetyVerdict.DENY, reason, null, PermissionCategory.EXTERNAL_SERVICES)
-                }
-                if (mcpDecision.requiresPrompt) {
-                    val prompt = AuthorizationPrompt.forOperation(operation)
-                    audit(operation, PermissionCategory.EXTERNAL_SERVICES, AuditDecision.REQUIRES_CONFIRMATION, mcpDecision.reason, sessionId, projectId)
-                    return SafetyDecision(SafetyVerdict.PROMPT, mcpDecision.reason, prompt, PermissionCategory.EXTERNAL_SERVICES)
-                }
-            }
-        }
-
-        // 4. Policy engine evaluation.
+        // 3. Policy engine evaluation.
         val category = categoryOf(operation)
         val request = toPermissionRequest(operation, sessionId, projectId, chatId)
         val policyDecision = policyEngine.evaluatePermission(request)
@@ -198,19 +172,6 @@ class SafetyGateway(
             sessionId = sessionId,
             chatId = chatId
         )
-        // MCP tool grants persist through the MCP permission manager as well.
-        if (operation is SafetyOperation.McpToolCall && mcpPermissionManager != null) {
-            val mcpPolicy = when (level) {
-                PermissionLevel.ALWAYS -> McpPermissionPolicy.ALLOW_ALWAYS
-                PermissionLevel.DENY -> McpPermissionPolicy.DENY
-                else -> McpPermissionPolicy.REQUIRE_PROMPT
-            }
-            if (projectId != null) {
-                mcpPermissionManager.setProjectToolPolicy(projectId, operation.serverId, operation.toolName, mcpPolicy)
-            } else {
-                mcpPermissionManager.setGlobalToolPolicy(operation.serverId, operation.toolName, mcpPolicy)
-            }
-        }
         auditLogger.log(
             SecurityAuditEntry(
                 category = categoryOf(operation),
@@ -240,7 +201,6 @@ class SafetyGateway(
             GitOpKind.BRANCH -> PermissionCategory.GIT_BRANCH
             GitOpKind.CLONE, GitOpKind.FETCH -> PermissionCategory.NETWORK
         }
-        is SafetyOperation.McpToolCall -> PermissionCategory.EXTERNAL_SERVICES
         is SafetyOperation.NetworkRequest -> PermissionCategory.NETWORK
         is SafetyOperation.ApkInstall -> PermissionCategory.INSTALL_APK
         is SafetyOperation.RemoteExec -> PermissionCategory.EXTERNAL_SERVICES
@@ -256,7 +216,6 @@ class SafetyGateway(
         is SafetyOperation.FileOp -> operation.path
         is SafetyOperation.ShellExec -> operation.workingDir ?: operation.command
         is SafetyOperation.GitOp -> operation.repoPath
-        is SafetyOperation.McpToolCall -> "${operation.serverId}:${operation.toolName}"
         is SafetyOperation.NetworkRequest -> operation.url
         is SafetyOperation.ApkInstall -> operation.apkPath
         is SafetyOperation.RemoteExec -> "${operation.target}:${operation.command}"

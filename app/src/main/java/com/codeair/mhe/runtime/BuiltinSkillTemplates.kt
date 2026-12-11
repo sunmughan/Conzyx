@@ -1,7 +1,7 @@
 package com.codeair.mhe.runtime
 
 /**
- * §7.3–§7.8: the six built-in skill templates shown in the Skills tab.
+ * §7.3–§7.8: the five built-in skill templates shown in the Skills tab.
  * Each template installs a real SKILL.md into the skill registry
  * ([SkillManager.installBuiltinTemplate]), so the agent actually gets
  * the context in its runs via [SkillManager.buildPromptContext] and the
@@ -74,46 +74,6 @@ Work with GitHub Actions workflows in the linked repository, from chat.
 - Only run these commands when a GitHub account is connected in the app; without it, say so instead of failing silently.
 - Never rerun a workflow that deploys or publishes without the user asking for the rerun.
 - A rerun is a real action on the real repository: report the run id and its result after every rerun.
-""",
-    ),
-    BuiltinSkillTemplate(
-        name = "mcp-server-connect",
-        description = "Connect MCP servers and use their tools in runs.",
-        folder = "Automation",
-        access = listOf("MCP servers", "Project files"),
-        capabilities = listOf(
-            "Install an MCP server from the catalog",
-            "Start and stop servers",
-            "Use server tools in runs",
-            "Ask before a tool that changes things",
-        ),
-        detailCapabilities = listOf(
-            "Install an MCP server" to "From the catalog in the app",
-            "Start and stop servers" to "Tools appear in runs when started",
-            "Use server tools in runs" to "Read-only tools run without a tap",
-            "Ask before a tool that changes things" to "Creating, merging or writing needs your confirm tap",
-        ),
-        skillMdContent = """---
-name: mcp-server-connect
-description: Connect MCP servers and use their tools in runs.
----
-
-# MCP Server Connect Skill
-
-Connect Model Context Protocol servers so the agent can use their tools.
-
-## What it can do
-
-- Install a server from the MCP catalog in the app (GitHub, Filesystem, Terminal, Brave Search, Postgres and others).
-- Start a server after install; its tools then appear in agent runs.
-- Stop a server when it is not needed; its tools disappear right away.
-- Remote servers connect over SSE or streamable HTTP with an auth token from the credential store.
-
-## Rules
-
-- Servers run through the Conzyx runtime on the device session, never as raw host processes.
-- A tool that changes something (creating, merging, writing) always needs the user's confirm tap first; read-only tools run without it.
-- Never paste a server's auth token into chat or into a file.
 """,
     ),
     BuiltinSkillTemplate(

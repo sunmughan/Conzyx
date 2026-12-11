@@ -5,10 +5,10 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * Skills and MCP hub navigation: every sub-screen has exactly one parent,
- * and the list is the only root. Pins the back chains LIST <- DETAIL /
- * FOLDERS / FIND / ADD / TEMPLATES / UPDATES and LIST <- DETAIL / TOOLS /
- * ADD / AUDIT so a future screen cannot strand the user with no way back.
+ * Skills navigation: every sub-screen has exactly one parent,
+ * and the list is the only root. Pins the back chain LIST <- DETAIL /
+ * FOLDERS / FIND / ADD / TEMPLATES / UPDATES so a future screen cannot
+ * strand the user with no way back.
  */
 class SkillsSubScreenTest {
 
@@ -25,18 +25,5 @@ class SkillsSubScreenTest {
         assertEquals(SkillSubScreen.LIST, skillSubScreenParent(SkillSubScreen.ADD))
         assertEquals(SkillSubScreen.LIST, skillSubScreenParent(SkillSubScreen.TEMPLATES))
         assertEquals(SkillSubScreen.LIST, skillSubScreenParent(SkillSubScreen.UPDATES))
-    }
-
-    @Test
-    fun `mcp list has no parent`() {
-        assertNull(mcpSubScreenParent(McpSubScreen.LIST))
-    }
-
-    @Test
-    fun `every mcp sub-screen goes back to list`() {
-        assertEquals(McpSubScreen.LIST, mcpSubScreenParent(McpSubScreen.DETAIL))
-        assertEquals(McpSubScreen.LIST, mcpSubScreenParent(McpSubScreen.TOOLS))
-        assertEquals(McpSubScreen.LIST, mcpSubScreenParent(McpSubScreen.ADD))
-        assertEquals(McpSubScreen.LIST, mcpSubScreenParent(McpSubScreen.AUDIT))
     }
 }

@@ -6,7 +6,7 @@ import java.util.TimeZone
 
 /**
  * Human relative time ("12 min ago", "yesterday", "last week") shared by
- * the GitHub repo list, MCP last-call rows and checkpoint lists. Pure:
+ * the GitHub repo list and checkpoint lists. Pure:
  * every count comes from the timestamps passed in, nothing is invented.
  */
 fun relativeTimeAgo(epochMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
@@ -21,17 +21,6 @@ fun relativeTimeAgo(epochMillis: Long, nowMillis: Long = System.currentTimeMilli
         minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)} days ago"
         minutes < 14 * 24 * 60 -> "last week"
         else -> SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(epochMillis)
-    }
-}
-
-/** Uptime duration ("45 min", "2 hrs", "3 days") for the MCP server detail row (§8.10). */
-fun formatUptimeDuration(elapsedMillis: Long): String {
-    val minutes = (elapsedMillis.coerceAtLeast(0L) / 60_000L)
-    return when {
-        minutes < 1 -> "less than a min"
-        minutes < 60 -> "$minutes min"
-        minutes < 24 * 60 -> "${minutes / 60} hrs"
-        else -> "${minutes / (24 * 60)} days"
     }
 }
 

@@ -1,8 +1,5 @@
 package com.codeair.mhe.security
 
-import com.codeair.mhe.mcp.McpPermissionManager
-import com.codeair.mhe.mcp.McpPermissionPolicy
-import com.codeair.mhe.mcp.McpServerInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,7 +13,7 @@ import java.io.File
  * M5 GATE TEST: every runtime provider adapter is exercised against the SAME
  * shared deny/approve matrix ([SafetyTestMatrix]).
  *
- * Gate: no provider or MCP tool can bypass a denied operation — on DENY the
+ * Gate: no provider can bypass a denied operation — on DENY the
  * effect lambda must never execute and [SafetyDeniedException] must surface;
  * on PROMPT the lambda must not execute either.
  */
@@ -26,8 +23,6 @@ class ProviderSafetyMatrixTest {
     val tempFolder = TemporaryFolder()
 
     private lateinit var workspaceRoot: File
-
-    private val mcpServerId = "matrix-mcp-server"
 
     @Before
     fun setUp() {
@@ -39,26 +34,14 @@ class ProviderSafetyMatrixTest {
         // Hermetic per case: a fresh policy dir so grants/denies from one
         // case can never leak into another via the persisted JSON.
         val casePolicyDir = tempFolder.newFolder("security-case-${System.nanoTime()}")
-        val caseMcpDir = tempFolder.newFolder("mcp-case-${System.nanoTime()}")
         val engine = PermissionPolicyEngine(policyDir = casePolicyDir)
         setup.globalDenies.forEach { engine.grantPermission(it, PermissionLevel.DENY) }
         setup.globalAlways.forEach { engine.grantPermission(it, PermissionLevel.ALWAYS) }
         if (setup.killSwitch) engine.engageEmergencyKillSwitch("matrix test")
 
-        val mcpManager = McpPermissionManager(caseMcpDir, engine)
-        // Matrix MCP case expects DENY: deny the matrix server up front.
-        mcpManager.setGlobalServerPolicy(mcpServerId, McpPermissionPolicy.DENY)
-        val server = McpServerInfo(
-            id = mcpServerId,
-            name = "Matrix Server",
-            command = "node",
-            isBuiltIn = false
-        )
         return SafetyGateway(
             policyEngine = engine,
-            workspaceRoot = workspaceRoot,
-            mcpPermissionManager = mcpManager,
-            mcpServerResolver = { id -> if (id == mcpServerId) server else null }
+            workspaceRoot = workspaceRoot
         )
     }
 
@@ -89,10 +72,6 @@ class ProviderSafetyMatrixTest {
                 val adapter = GitSafetyAdapter(gateway)
                 adapter.git(operation.kind, operation.repoPath, operation.remoteUrl, effect = effect)
             }
-            is SafetyOperation.McpToolCall -> {
-                val adapter = McpSafetyAdapter(gateway)
-                adapter.callTool(operation.serverId, operation.toolName, operation.argsSummary, effect = effect)
-            }
             is SafetyOperation.NetworkRequest -> {
                 val adapter = NetworkSafetyAdapter(gateway)
                 adapter.request(operation.url, operation.method, effect = effect)
@@ -110,7 +89,7 @@ class ProviderSafetyMatrixTest {
 
     @Test
     fun `every matrix case behaves identically through its provider adapter`() {
-        val cases = SafetyTestMatrix.cases(mcpServerId)
+        val cases = SafetyTestMatrix.cases()
         assertFalse("matrix must not be empty", cases.isEmpty())
 
         for (case in cases) {
@@ -151,10 +130,10 @@ class ProviderSafetyMatrixTest {
     }
 
     @Test
-    fun `matrix covers all seven provider families`() {
-        val kinds = SafetyTestMatrix.cases(mcpServerId).map { it.operation::class.simpleName }.toSet()
+    fun `matrix covers all six provider families`() {
+        val kinds = SafetyTestMatrix.cases().map { it.operation::class.simpleName }.toSet()
         val expected = setOf(
-            "FileOp", "ShellExec", "GitOp", "McpToolCall",
+            "FileOp", "ShellExec", "GitOp",
             "NetworkRequest", "ApkInstall", "RemoteExec"
         )
         assertEquals(expected, kinds)
@@ -162,7 +141,7 @@ class ProviderSafetyMatrixTest {
 
     @Test
     fun `matrix contains both allow and deny cases`() {
-        val verdicts = SafetyTestMatrix.cases(mcpServerId).map { it.expected }.toSet()
+        val verdicts = SafetyTestMatrix.cases().map { it.expected }.toSet()
         assertTrue(verdicts.contains(SafetyVerdict.ALLOW))
         assertTrue(verdicts.contains(SafetyVerdict.DENY))
         assertTrue(verdicts.contains(SafetyVerdict.PROMPT))

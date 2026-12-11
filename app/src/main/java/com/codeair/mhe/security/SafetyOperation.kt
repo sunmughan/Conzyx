@@ -4,7 +4,7 @@ package com.codeair.mhe.security
  * M5: Safety gateway — every side-effecting operation in the app is modelled as a
  * [SafetyOperation] and must pass through [SafetyGateway] before execution.
  *
- * Operation kinds cover the full M5 surface: file, shell, Git, MCP, network,
+ * Operation kinds cover the full M5 surface: file, shell, Git, network,
  * APK install and remote-work execution. Providers never execute directly;
  * they call a [ProviderSafetyAdapter] which authorizes first.
  */
@@ -38,16 +38,6 @@ sealed class SafetyOperation {
     ) : SafetyOperation() {
         override fun describe(): String =
             "Git ${kind.name.lowercase()}: $repoPath" + (remoteUrl?.let { " -> $it" } ?: "")
-    }
-
-    /** MCP tool invocation. */
-    data class McpToolCall(
-        val serverId: String,
-        val toolName: String,
-        val argsSummary: String = ""
-    ) : SafetyOperation() {
-        override fun describe(): String =
-            "MCP tool call: $serverId::$toolName" + (argsSummary.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
     }
 
     /** Outbound network request. */

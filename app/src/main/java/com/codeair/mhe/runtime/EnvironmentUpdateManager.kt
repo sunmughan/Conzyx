@@ -15,7 +15,6 @@ import java.util.Collections
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-import com.codeair.mhe.mcp.isHttpsOrLoopbackHttp
 import com.codeair.mhe.model.AgentKind
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -549,6 +548,18 @@ class EnvironmentUpdateManager(
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
+}
+
+/**
+ * Update package URLs must use https so nothing is fetched in the clear.
+ * Plain http is tolerated only for loopback, where there is no network to
+ * snoop on (local dev servers rarely have TLS).
+ */
+internal fun isHttpsOrLoopbackHttp(url: String): Boolean {
+    if (url.startsWith("https://")) return true
+    if (!url.startsWith("http://")) return false
+    val host = runCatching { java.net.URL(url).host.lowercase() }.getOrNull() ?: return false
+    return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
 }
 
 /**

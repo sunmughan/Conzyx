@@ -73,14 +73,6 @@ internal object CodexEventParser {
                 if (completed) CodexParsedEvent.ToolCompleted("Write", detail)
                 else CodexParsedEvent.ToolStarted("Write", detail)
             }
-            "mcp_tool_call" -> {
-                val tool = item.optString("tool")
-                    .ifBlank { item.optString("server") }
-                    .ifBlank { "MCP tool" }
-                    .take(500)
-                if (completed) CodexParsedEvent.ToolCompleted("MCP", tool)
-                else CodexParsedEvent.ToolStarted("MCP", tool)
-            }
             "web_search_call" -> {
                 val query = item.optString("query").take(500).ifBlank { "Web search" }
                 if (completed) CodexParsedEvent.ToolCompleted("Search", query)
@@ -110,15 +102,6 @@ internal object CodexEventParser {
 class CodexRuntimeBridge(
     private val context: Context,
     private val secretFor: (ProviderProfile) -> String?,
-    /**
-     * Item 18 (per-bridge): the project's enabled MCP servers, secrets
-     * resolved, in Codex's own shape. This lambda belongs to Codex alone:
-     * no other bridge reads it. The CLI runs tools inside its own process,
-     * so the servers reach it as native `[mcp_servers]` tables in a
-     * generated `$CODEX_HOME/config.toml` instead of an in-app hook. Null
-     * or empty means no CODEX_HOME override: the CLI starts exactly as before.
-     */
-    private val mcpServers: ((String?) -> List<CodexMcpServer>)? = null,
 ) : RuntimeBridge {
     private val installer = RuntimeInstaller(context)
     private val checkpoints = WorkspaceCheckpoints(context.filesDir)
@@ -131,34 +114,6 @@ class CodexRuntimeBridge(
     @Volatile private var foregroundResultPosted = false
 
     fun configureProjectRoot(projectId: String, rootPath: String) = checkpoints.configureProjectRoot(projectId, rootPath)
-
-    /**
-     * Item 18: builds a per-project Codex home carrying the project's MCP
-     * servers as native `[mcp_servers]` tables, and returns its guest path
-     * for CODEX_HOME — or null when there are no servers (the CLI then uses
-     * its default home exactly as before).
-     *
-     * The generated home is seeded from the user's real `~/.codex` inside
-     * the guest, so project trust, auth state and their own settings
-     * survive; only the tables we manage are replaced, via
-     * [mergeCodexConfig]. A failure never fails the session: the CLI simply
-     * starts without MCP.
-     */
-    private fun writeCodexMcpConfig(rootfs: File, projectSlug: String, projectId: String): String? {
-        val servers = mcpServers?.invoke(projectId).orEmpty()
-        if (servers.isEmpty()) return null
-        val guestPath = codexHomeGuestPath(projectSlug)
-        val homeDir = File(rootfs, guestPath.removePrefix("/"))
-        return runCatching {
-            val userHome = File(rootfs, "root/.codex")
-            if (userHome.isDirectory) userHome.copyRecursively(homeDir, overwrite = true)
-            else homeDir.mkdirs()
-            val configFile = File(homeDir, "config.toml")
-            val existing = if (configFile.isFile) configFile.readText() else ""
-            configFile.writeText(mergeCodexConfig(existing, servers))
-            guestPath
-        }.getOrNull()
-    }
 
     override suspend fun startSession(
         projectId: String,
@@ -199,16 +154,12 @@ class CodexRuntimeBridge(
             if (context.autoCheckpointsEnabled()) checkpoints.createCheckpoint(projectId, workspace)
             val before = checkpoints.snapshot(workspace)
             val guestWorkspacePath = "/workspace/$projectSlug"
-            // Item 18: point Codex at a generated home carrying the
-            // project's MCP servers. Null keeps the default home.
-            val codexHome = writeCodexMcpConfig(installed.rootfs, projectSlug, projectId)
             val environment = buildMap {
                 put("OPENAI_API_KEY", secret)
                 put("CODEX_API_KEY", secret)
                 provider.resolvedBaseUrl.trim().trimEnd('/').takeIf { it.isNotBlank() }?.let {
                     put("OPENAI_BASE_URL", it)
                 }
-                if (codexHome != null) put("CODEX_HOME", codexHome)
             }
             val command = codexCommand(provider.model.trim(), guestWorkspacePath, codexWorkspacePrompt(projectSlug, prompt))
             val process = installer.process(

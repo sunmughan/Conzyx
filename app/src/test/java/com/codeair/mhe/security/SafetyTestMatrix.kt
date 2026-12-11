@@ -3,7 +3,7 @@ package com.codeair.mhe.security
 /**
  * M5: shared deny/approve test matrix. Every runtime provider adapter is
  * tested against the SAME matrix ([ProviderSafetyMatrixTest]); the gate is
- * that no provider or MCP tool can bypass a denied operation.
+ * that no provider can bypass a denied operation.
  *
  * Each case is deterministic and hermetic: paths are relative to the test
  * workspace root supplied by the test, and policy setup is applied per case.
@@ -25,11 +25,8 @@ object SafetyTestMatrix {
         val description: String
     )
 
-    /**
-     * Builds the matrix. [mcpServerId] is the server id used for MCP cases;
-     * the test wires the resolver + DENY policy for it.
-     */
-    fun cases(mcpServerId: String = "matrix-mcp-server"): List<MatrixCase> = listOf(
+    /** Builds the matrix. */
+    fun cases(): List<MatrixCase> = listOf(
         // ---- FILE ----
         MatrixCase(
             id = "file-read-inside-root",
@@ -154,13 +151,6 @@ object SafetyTestMatrix {
             expected = SafetyVerdict.DENY,
             description = "critical command is denied even on a remote worker"
         ),
-        // ---- MCP ----
-        MatrixCase(
-            id = "mcp-tool-denied-by-policy",
-            operation = SafetyOperation.McpToolCall(mcpServerId, "read_file"),
-            expected = SafetyVerdict.DENY,
-            description = "MCP tool call denied by MCP permission policy cannot be bypassed"
-        ),
         // ---- KILL SWITCH ----
         MatrixCase(
             id = "killswitch-blocks-file-read",
@@ -176,12 +166,5 @@ object SafetyTestMatrix {
             expected = SafetyVerdict.DENY,
             description = "kill switch blocks shell execution"
         ),
-        MatrixCase(
-            id = "killswitch-blocks-mcp",
-            operation = SafetyOperation.McpToolCall(mcpServerId, "read_file"),
-            setup = MatrixSetup(killSwitch = true),
-            expected = SafetyVerdict.DENY,
-            description = "kill switch blocks MCP tool calls"
-        )
     )
 }

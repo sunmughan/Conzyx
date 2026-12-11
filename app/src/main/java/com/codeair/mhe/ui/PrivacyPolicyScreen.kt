@@ -67,7 +67,7 @@ Conzyx may handle information you choose to provide or generate while using the 
 
 Projects, conversations, attachments, imported repositories, editor content, terminal history, checkpoints, runtime files, and diagnostics are stored in the app's private storage on your device unless you explicitly use a feature that sends information elsewhere.
 
-AI-provider API keys and MCP server secrets are protected using Android Keystore-backed encryption before they are persisted. OAuth tokens used by integrated command-line tools (GitHub, Antigravity) are stored in the app's private on-device Linux environment.
+AI-provider API keys are protected using Android Keystore-backed encryption before they are persisted. OAuth tokens used by integrated command-line tools (GitHub, Antigravity) are stored in the app's private on-device Linux environment.
 
 Conzyx does not include advertising SDKs and does not operate a first-party user account system. It does include Firebase Crashlytics for crash reporting, described below.
 
@@ -214,9 +214,8 @@ fun PrivacyPolicyScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
-                menuItems = listOf(
-                    HeaderMenuItem("Back") { onBack() },
-                ),
+                menuItems = emptyList(),
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -257,7 +256,7 @@ fun PrivacyPolicyScreen(
                 )
                 PrivacyShortLine(
                     title = "Secrets",
-                    body = "MCP keys and tokens are encrypted and never shown in output.",
+                    body = "API keys and tokens are encrypted and never shown in output.",
                 )
                 PrivacyShortLine(
                     title = "Checkpoints",

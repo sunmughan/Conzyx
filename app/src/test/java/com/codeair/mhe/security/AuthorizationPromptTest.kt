@@ -54,16 +54,6 @@ class AuthorizationPromptTest {
     }
 
     @Test
-    fun `mcp tool prompt names server and tool`() {
-        val prompt = AuthorizationPrompt.forOperation(
-            SafetyOperation.McpToolCall("fs-server", "read_file")
-        )
-        val text = prompt.renderText()
-        assertTrue(text.contains("fs-server"))
-        assertTrue(text.contains("read_file"))
-    }
-
-    @Test
     fun `apk install prompt warns about device capabilities`() {
         val prompt = AuthorizationPrompt.forOperation(
             SafetyOperation.ApkInstall("/tmp/app.apk", "com.example.app")

@@ -350,7 +350,7 @@ private fun WelcomeSlide(slide: OnboardingTourSlide) {
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "Build with agents that use your real tools: repos, terminal, skills, MCP servers and checkpoints, right from your phone.",
+            text = "Build with agents that use your real tools: repos, terminal, skills and checkpoints, right from your phone.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

@@ -283,7 +283,6 @@ data class AppUiState(
     val appTourCompleted: Boolean = false,
     val showAppTour: Boolean = false,
     val provider: ProviderProfile = ProviderProfile(ProviderKind.ANTHROPIC),
-    val blueprintGeneration: BlueprintGeneration? = null,
     val activeApiKeyName: String? = null,
     val themeMode: com.codeair.mhe.ui.theme.AppThemeMode = com.codeair.mhe.ui.theme.AppThemeMode.DARK,
     val apiPingStatus: ApiPingStatus = ApiPingStatus.IDLE,
@@ -314,7 +313,6 @@ data class AppUiState(
      * Consumed by WorkspaceScreen; never a persisted preference. */
     val requestMetaDialog: Boolean = false,
     val requestStudioTab: Boolean = false,
-    val requestVoiceCommands: Boolean = false,
     val readOnlyProject: Project? = null,
     val readOnlyProjectChats: List<ProjectChat> = emptyList(),
     val readOnlyChatId: String? = null,
@@ -462,16 +460,6 @@ data class AppUiState(
     val allowExternalServices: Boolean = false,
     val allowAccessEnv: Boolean = false,
     val securityAuditLogs: List<com.codeair.mhe.security.SecurityAuditEntry> = emptyList(),
-    val mcpServers: List<com.codeair.mhe.mcp.McpServerInfo> = emptyList(),
-    val mcpCatalog: List<com.codeair.mhe.mcp.McpCatalogTemplate> = emptyList(),
-    val mcpTools: List<com.codeair.mhe.runtime.McpToolDefinition> = emptyList(),
-    val mcpAuditLogs: List<com.codeair.mhe.mcp.McpAuditEntry> = emptyList(),
-    val mcpSelectedServerId: String? = null,
-    val mcpBusy: Boolean = false,
-    val mcpMessage: String? = null,
-    val mcpRunResult: com.codeair.mhe.runtime.McpToolCallResult? = null,
-    val mcpRunTarget: String? = null,
-    val mcpRunRunning: Boolean = false,
     val gitStatusInfo: com.codeair.mhe.git.model.GitStatusInfo = com.codeair.mhe.git.model.GitStatusInfo(),
     val gitBranches: List<com.codeair.mhe.git.model.GitBranchInfo> = emptyList(),
     val gitCommits: List<com.codeair.mhe.git.model.GitCommitInfo> = emptyList(),
@@ -503,10 +491,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Claude bridge built its own engine, so the kill switch in Settings
     // could never reach it.)
     val permissionPolicyEngine = com.codeair.mhe.security.PermissionPolicyEngine(application)
-    val mcpRegistry = com.codeair.mhe.mcp.McpRegistry(application)
-    val mcpAuditLogger = com.codeair.mhe.mcp.McpAuditLogger(application)
-    val mcpPermissionManager = com.codeair.mhe.mcp.McpPermissionManager(File(application.filesDir, "mcp"), permissionPolicyEngine)
-    // The single safety gateway: kill switch + path audit + MCP consult +
+    // The single safety gateway: kill switch + path audit +
     // policy engine. It is constructed and used (not decorative): it is the
     // choke point for Claude Code's per-tool approvals and the
     // session-start gates. Guest tool paths are rooted at /workspace/<slug>,
@@ -521,198 +506,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             slug?.takeIf { it.isNotBlank() }?.let { File("/workspace/$it") }
         },
         apkInstallRoot = File(application.filesDir, "updates"),
-        mcpPermissionManager = mcpPermissionManager,
-        mcpServerResolver = { serverId -> mcpRegistry.getServer(serverId) },
     )
-    // Phase 4: the agent loop's view of the MCP registry. Permission
-    // evaluation and audit logging stay inside McpToolRegistry; this adapter
-    // only maps outcomes to the plain text the model consumes. A denied or
-    // approval-required tool is an error string, never a silent success.
-    // Declared BEFORE the runtime fields below: the antigravityRuntime
-    // field initializer reads this value, and field initializers run in
-    // declaration order, so a later declaration would pass null.
-    private val mcpAgentTools = object : com.codeair.mhe.runtime.McpAgentTools {
-        override fun listTools(projectId: String?): String {
-            val servers = mcpRegistry.listServers(projectId).filter { it.enabled }
-            if (servers.isEmpty()) return "No MCP servers are configured for this project."
-            return servers.joinToString("\n") { server ->
-                val tools = runCatching { mcpToolRegistry.discoverEnabled(server.id, projectId) }
-                    .getOrElse { e -> return@joinToString "${server.id}: unavailable (${e.message?.take(200)})" }
-                if (tools.isEmpty()) "${server.id}: (no tools)"
-                else tools.joinToString("\n") { "${server.id}: ${it.name} — ${it.description}" }
-            }
-        }
 
-        override fun callTool(
-            serverId: String,
-            toolName: String,
-            arguments: JSONObject,
-            projectId: String?,
-        ): String {
-            return try {
-                val outcome = mcpToolRegistry.callTool(serverId, toolName, arguments, projectId)
-                if (outcome.isError) "Error: ${outcome.text}" else outcome.text
-            } catch (e: com.codeair.mhe.mcp.McpDeniedException) {
-                "Error: MCP tool denied: ${e.decision.reason}"
-            } catch (e: com.codeair.mhe.mcp.McpPromptRequiredException) {
-                // Phase 5: post an actionable notification so the user can
-                // approve from the shade instead of finding the MCP screen.
-                runCatching {
-                    NotificationCoordinator.postApprovalRequired(
-                        getApplication(),
-                        serverId,
-                        toolName,
-                        projectId,
-                        "Approval needed: $toolName",
-                        "MCP tool $toolName on server $serverId needs your approval before it can run.",
-                    )
-                }
-                "Error: MCP tool requires approval: ${e.decision.reason} (approve it on the MCP screen, then ask again)"
-            } catch (e: Exception) {
-                "Error: ${e.message}"
-            }
-        }
-    }
-    // Item 18 (per-bridge, 2026-12-04 23:02 correction): Claude's OWN view
-    // of the MCP registry. This lambda belongs to Claude alone: no other
-    // bridge reads it. It lists the project's enabled servers, resolves
-    // each one's env (static values plus secrets) and remote auth headers,
-    // and maps them into Claude's own server shape. A server whose secrets
-    // are missing is skipped, never faked: the CLI starts without it, and
-    // the in-app list still reports it unavailable. mcpToolRegistry /
-    // mcpCredentialStore are declared later, but the lambda body only runs
-    // during a session, long after construction.
-    private val claudeMcpServers: (String?) -> List<com.codeair.mhe.runtime.ClaudeMcpServer> = { projectId ->
-        mcpRegistry.listServers(projectId).filter { it.enabled }.mapNotNull { server ->
-            runCatching {
-                val env = mcpToolRegistry.resolveEnv(server)
-                val headers = if (!server.isRemote) {
-                    emptyMap()
-                } else {
-                    when (server.authType) {
-                        com.codeair.mhe.mcp.McpAuthType.NONE -> emptyMap()
-                        com.codeair.mhe.mcp.McpAuthType.BEARER -> {
-                            val token = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "bearer_token")
-                                ?: throw IllegalStateException("Missing bearer token for MCP server '${server.id}'")
-                            mapOf("Authorization" to "Bearer $token")
-                        }
-                        com.codeair.mhe.mcp.McpAuthType.API_KEY_HEADER -> {
-                            val key = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "api_key")
-                                ?: throw IllegalStateException("Missing API key credential for MCP server '${server.id}'")
-                            mapOf(server.apiKeyHeaderName to key)
-                        }
-                        com.codeair.mhe.mcp.McpAuthType.BASIC -> {
-                            val pair = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "basic_auth")
-                                ?: throw IllegalStateException("Missing basic-auth credential for MCP server '${server.id}'")
-                            val encoded = java.util.Base64.getEncoder().encodeToString(pair.toByteArray(Charsets.UTF_8))
-                            mapOf("Authorization" to "Basic $encoded")
-                        }
-                    }
-                }
-                com.codeair.mhe.runtime.ClaudeMcpServer(
-                    name = com.codeair.mhe.runtime.sanitizeClaudeServerName(server.id),
-                    command = server.command,
-                    args = server.args,
-                    env = env,
-                    remoteUrl = server.remoteUrl.takeIf { server.isRemote },
-                    headers = headers,
-                )
-            }.getOrNull()
-        }
-    }
-    // Item 18 (per-bridge, 2026-12-04 23:02 correction): Codex's OWN view
-    // of the MCP registry. This lambda belongs to Codex alone: no other
-    // bridge reads it. Same registry read as Claude's, resolved and mapped
-    // separately into Codex's own server shape, so a change to one bridge's
-    // wiring can never affect the other.
-    private val codexMcpServers: (String?) -> List<com.codeair.mhe.runtime.CodexMcpServer> = { projectId ->
-        mcpRegistry.listServers(projectId).filter { it.enabled }.mapNotNull { server ->
-            runCatching {
-                val env = mcpToolRegistry.resolveEnv(server)
-                val headers = if (!server.isRemote) {
-                    emptyMap()
-                } else {
-                    when (server.authType) {
-                        com.codeair.mhe.mcp.McpAuthType.NONE -> emptyMap()
-                        com.codeair.mhe.mcp.McpAuthType.BEARER -> {
-                            val token = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "bearer_token")
-                                ?: throw IllegalStateException("Missing bearer token for MCP server '${server.id}'")
-                            mapOf("Authorization" to "Bearer $token")
-                        }
-                        com.codeair.mhe.mcp.McpAuthType.API_KEY_HEADER -> {
-                            val key = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "api_key")
-                                ?: throw IllegalStateException("Missing API key credential for MCP server '${server.id}'")
-                            mapOf(server.apiKeyHeaderName to key)
-                        }
-                        com.codeair.mhe.mcp.McpAuthType.BASIC -> {
-                            val pair = mcpCredentialStore.getCredential(server.id, server.credentialName ?: "basic_auth")
-                                ?: throw IllegalStateException("Missing basic-auth credential for MCP server '${server.id}'")
-                            val encoded = java.util.Base64.getEncoder().encodeToString(pair.toByteArray(Charsets.UTF_8))
-                            mapOf("Authorization" to "Basic $encoded")
-                        }
-                    }
-                }
-                com.codeair.mhe.runtime.CodexMcpServer(
-                    name = com.codeair.mhe.runtime.sanitizeCodexServerName(server.id),
-                    command = server.command,
-                    args = server.args,
-                    env = env,
-                    remoteUrl = server.remoteUrl.takeIf { server.isRemote },
-                    headers = headers,
-                )
-            }.getOrNull()
-        }
-    }
-
-    // Item 18 (per-bridge, 2026-12-04 23:02 correction): Custom's OWN MCP
-    // tool adapter. This object belongs to Custom alone: it is a separate
-    // instance from the Antigravity adapter above, built separately and
-    // passed only to CustomAgentBridge. The mapping logic is deliberately
-    // duplicated rather than shared, so a change to one bridge's adapter
-    // can never affect the other. The registry it calls is shared
-    // infrastructure; the execution path into it is Custom's own.
-    private val customMcpAgentTools = object : com.codeair.mhe.runtime.McpAgentTools {
-        override fun listTools(projectId: String?): String {
-            val servers = mcpRegistry.listServers(projectId).filter { it.enabled }
-            if (servers.isEmpty()) return "No MCP servers are configured for this project."
-            return servers.joinToString("\n") { server ->
-                val tools = runCatching { mcpToolRegistry.discoverEnabled(server.id, projectId) }
-                    .getOrElse { e -> return@joinToString "${server.id}: unavailable (${e.message?.take(200)})" }
-                if (tools.isEmpty()) "${server.id}: (no tools)"
-                else tools.joinToString("\n") { "${server.id}: ${it.name} \u2014 ${it.description}" }
-            }
-        }
-
-        override fun callTool(
-            serverId: String,
-            toolName: String,
-            arguments: JSONObject,
-            projectId: String?,
-        ): String {
-            return try {
-                val outcome = mcpToolRegistry.callTool(serverId, toolName, arguments, projectId)
-                if (outcome.isError) "Error: ${outcome.text}" else outcome.text
-            } catch (e: com.codeair.mhe.mcp.McpDeniedException) {
-                "Error: MCP tool denied: ${e.decision.reason}"
-            } catch (e: com.codeair.mhe.mcp.McpPromptRequiredException) {
-                // Phase 5: post an actionable notification so the user can
-                // approve from the shade instead of finding the MCP screen.
-                runCatching {
-                    NotificationCoordinator.postApprovalRequired(
-                        getApplication(),
-                        serverId,
-                        toolName,
-                        projectId,
-                        "Approval needed: $toolName",
-                        "MCP tool $toolName on server $serverId needs your approval before it can run.",
-                    )
-                }
-                "Error: MCP tool requires approval: ${e.decision.reason} (approve it on the MCP screen, then ask again)"
-            } catch (e: Exception) {
-                "Error: ${e.message}"
-            }
-        }
-    }
 
     // Phase 4: rotates the vault's active key when a provider rejects the
     // current one (401/403/429/quota). The coordinator decides whether the
@@ -723,7 +518,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val credentials = vault.credentials(providerId)
         return apiKeyFailoverCoordinator.rotate(credentials, { id -> vault.activate(providerId, id) }, reason)?.secret
     }
-    private val claudeRuntime = ClaudeRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway, claudeMcpServers)
+    private val claudeRuntime = ClaudeRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway)
     private val dshRuntime = DshRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway)
     private val installer = RuntimeInstaller(application)
     private var agentInstallJob: Job? = null
@@ -740,7 +535,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         },
         safetyGateway = safetyGateway,
         geminiApiConfig = { currentGeminiApiConfig() },
-        mcpTools = mcpAgentTools,
     )
     private fun currentGeminiApiConfig(): com.codeair.mhe.runtime.GeminiApiConfig? {
         val key = geminiApiStore.getApiKey()
@@ -751,13 +545,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val customRuntime = CustomAgentBridge(
         secretFor = { profile -> vault.get(profile.kind.name) },
         rotateKey = ::rotateApiKey,
-        mcpTools = customMcpAgentTools,
     )
-    private val codexRuntime = CodexRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, codexMcpServers)
+    private val codexRuntime = CodexRuntimeBridge(application, { profile -> vault.get(profile.kind.name) })
     private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime, customRuntime, codexRuntime)
     private fun createRuntimeBridge(kind: AgentKind, interactiveApprovals: Boolean = true): com.codeair.mhe.runtime.RuntimeBridge =
         when (kind) {
-            AgentKind.CLAUDE_CODE -> ClaudeRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) }, safetyGateway, claudeMcpServers)
+            AgentKind.CLAUDE_CODE -> ClaudeRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) }, safetyGateway)
             AgentKind.DEEPSEEK_HARNESS -> DshRuntimeBridge(
                 getApplication<Application>(),
                 { profile -> vault.get(profile.kind.name) },
@@ -777,14 +570,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 safetyGateway = safetyGateway,
                 interactiveApprovals = interactiveApprovals,
                 geminiApiConfig = { currentGeminiApiConfig() },
-                mcpTools = mcpAgentTools,
             )
             AgentKind.CUSTOM -> CustomAgentBridge(
                 secretFor = { profile -> vault.get(profile.kind.name) },
                 rotateKey = ::rotateApiKey,
-                mcpTools = customMcpAgentTools,
             )
-            AgentKind.CODEX -> CodexRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) }, codexMcpServers)
+            AgentKind.CODEX -> CodexRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) })
         }
     private val projectBridgePool = ProjectBridgePool { kind -> createRuntimeBridge(kind) }
     private fun sessionBridge(projectId: String, kind: AgentKind = _state.value.agentKind): com.codeair.mhe.runtime.RuntimeBridge {
@@ -832,27 +623,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         checkpointManager,
         projectMemoryStore,
         autoCheckpointsEnabled = { preferences.autoCheckpointsEnabled },
-    )
-    val mcpCredentialStore = com.codeair.mhe.mcp.McpCredentialStore(File(application.filesDir, "mcp"))
-    // The live MCP implementation: NDJSON wire protocol, permission gating,
-    // audit logging, discovery cache, remote support, credential resolution.
-    val mcpToolRegistry = com.codeair.mhe.mcp.McpToolRegistry(
-        registry = mcpRegistry,
-        permissionManager = mcpPermissionManager,
-        auditLogger = mcpAuditLogger,
-        credentialStore = mcpCredentialStore,
-        // Stdio MCP servers spawn inside the guest runtime (proot + node):
-        // the host has no npx and the catalog command is a multi-word
-        // shell fragment, so a host ProcessBuilder could never start one.
-        sessionFactory = { server ->
-            com.codeair.mhe.mcp.McpServerSession(
-                server,
-                com.codeair.mhe.mcp.GuestMcpProcessFactory(
-                    com.codeair.mhe.mcp.RuntimeInstallerGuestSpawner(installer),
-                    getApplication<Application>().cacheDir,
-                ),
-            )
-        },
     )
     val gitHubClient = com.codeair.mhe.network.GitHubClient()
     val gitWorkflowEngine = com.codeair.mhe.git.workflow.GitHubWorkflowEngine(
@@ -984,7 +754,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             agentKind = initialAgentKind,
             primaryAgentKind = initialPrimaryAgentKind,
             provider = initialProvider,
-            blueprintGeneration = blueprintGenerationFromJson(preferences.blueprintJson),
             activeApiKeyName = initialActiveApiKeyName,
             antigravityAuth = AntigravityAuthState(
                 status = if (preferences.antigravitySignedIn) AntigravityAuthStatus.SIGNED_IN else AntigravityAuthStatus.SIGNED_OUT,
@@ -1050,28 +819,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             openProject = { project -> openProject(project) },
         )
     // ---- Moved above init: init block calls refreshPermissionPolicies() /
-    // ---- refreshMcpServers() / loadMcpAuditLogs() synchronously via Dispatchers.Main.immediate,
+    // ---- refreshPermissionPolicies() synchronously via Dispatchers.Main.immediate,
     // ---- which runs before later-declared properties initialize.
     private val securityCoordinator =
         com.codeair.mhe.ui.coordinators.SecurityCoordinator(
             host = coordinatorHost,
             permissionPolicyEngine = permissionPolicyEngine,
             stopTask = { stopTask() },
-        )
-    private val mcpCoordinator =
-        com.codeair.mhe.ui.coordinators.McpCoordinator(
-            host = coordinatorHost,
-            mcpRegistry = mcpRegistry,
-            mcpAuditLogger = mcpAuditLogger,
-            mcpPermissionManager = mcpPermissionManager,
-            toolRegistry = mcpToolRegistry,
-            credentialStore = mcpCredentialStore,
-            workspaceRootFor = { project -> projectWorkspaceRoot(project) },
-            // No-project Terminal MCP: the guest spawner binds the guest
-            // root home to /workspace, so the script goes there.
-            guestRootHomeFor = {
-                installer.installedRuntimeOrNull()?.let { java.io.File(it.rootfs, "root") }
-            },
         )
     init {
         AppCrashLogger.log("MainViewModel.init entered")
@@ -1116,8 +870,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshPermissionPolicies()
         _state.update { it.copy(customRoleAgents = customRoleAgentsFromJson(preferences.customRoleAgentsJson)) }
-        refreshMcpServers()
-        loadMcpAuditLogs()
         viewModelScope.launch {
             agentOrchestrator.snapshot.collect { orchSnapshot ->
                 // Banner-leak guard: the orchestrator snapshot is shared
@@ -1613,127 +1365,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSecurityAuditLogs() =
         securityCoordinator.clearSecurityAuditLogs()
-    // ---- Milestone 1: MCP domain moved to McpCoordinator. ----
-    fun refreshMcpServers(projectId: String? = _state.value.activeProject?.id) =
-        mcpCoordinator.refreshMcpServers(projectId)
-
-    fun installMcpServer(server: com.codeair.mhe.mcp.McpServerInfo, secrets: Map<String, String> = emptyMap()) =
-        mcpCoordinator.installMcpServer(server, secrets)
-
-    fun installMcpTemplate(templateId: String, envOverrides: Map<String, String> = emptyMap(), projectId: String? = _state.value.activeProject?.id) =
-        mcpCoordinator.installMcpTemplate(templateId, envOverrides, projectId)
-
-    fun installMcpTemplateWithSecrets(
-        templateId: String,
-        secrets: Map<String, String>,
-        startAfterInstall: Boolean = true,
-        projectId: String? = _state.value.activeProject?.id,
-    ) = mcpCoordinator.installMcpTemplateWithSecrets(templateId, secrets, startAfterInstall, projectId)
-
-    fun restartMcpServer(server: com.codeair.mhe.mcp.McpServerInfo) =
-        mcpCoordinator.restartMcpServer(server)
-
-    /** Explicit Start through the coordinator, so the Terminal MCP script is ensured first. */
-    suspend fun startMcpServer(serverId: String, projectId: String? = _state.value.activeProject?.id): com.codeair.mhe.mcp.McpServerStartResult =
-        mcpCoordinator.startMcpServer(serverId, projectId)
-
-    /** Real Stop: stops the session, leaves the server enabled. */
-    fun stopMcpServer(serverId: String) = mcpCoordinator.stopMcpServer(serverId)
-
-    /** Stores secrets for an already-installed server (e.g. the seeded GitHub token). */
-    fun saveMcpServerSecrets(serverId: String, secrets: Map<String, String>) =
-        mcpCoordinator.saveMcpServerSecrets(serverId, secrets)
-
-    /** Tools-screen toggle state, from the persisted policy. */
-    fun isMcpToolEnabled(serverId: String, toolName: String): Boolean =
-        mcpCoordinator.isMcpToolEnabled(serverId, toolName)
-
-    /** Tools-screen toggle write. */
-    fun setMcpToolEnabled(serverId: String, toolName: String, enabled: Boolean) =
-        mcpCoordinator.setMcpToolEnabled(serverId, toolName, enabled)
-
-    /** First-use approval for a custom server: lets its tools be discovered. */
-    fun allowMcpServer(serverId: String) =
-        mcpCoordinator.setMcpGlobalPermission(serverId, com.codeair.mhe.mcp.McpPermissionPolicy.ALLOW_ALWAYS)
-
-    suspend fun testRemoteMcp(server: com.codeair.mhe.mcp.McpServerInfo, secrets: Map<String, String> = emptyMap()): String =
-        mcpCoordinator.testRemoteMcp(server, secrets)
-
-    fun mcpToolRequiresConfirm(serverId: String, toolName: String): Boolean =
-        mcpCoordinator.mcpToolRequiresConfirm(serverId, toolName)
-
-    fun toggleMcpServer(serverId: String, enabled: Boolean) =
-        mcpCoordinator.toggleMcpServer(serverId, enabled)
-
-    fun removeMcpServer(serverId: String) =
-        mcpCoordinator.removeMcpServer(serverId)
-
-    fun updateMcpConfig(server: com.codeair.mhe.mcp.McpServerInfo) =
-        mcpCoordinator.updateMcpConfig(server)
-
-    fun discoverMcpTools(server: com.codeair.mhe.mcp.McpServerInfo) =
-        mcpCoordinator.discoverMcpTools(server)
-
-    suspend fun executeMcpTool(
-        server: com.codeair.mhe.mcp.McpServerInfo,
-        toolName: String,
-        arguments: org.json.JSONObject,
-        projectId: String? = _state.value.activeProject?.id
-    ): com.codeair.mhe.runtime.McpToolCallResult =
-        mcpCoordinator.executeMcpTool(server, toolName, arguments, projectId)
-
-    fun setMcpProjectPermission(projectId: String, serverId: String, policy: com.codeair.mhe.mcp.McpPermissionPolicy) =
-        mcpCoordinator.setMcpProjectPermission(projectId, serverId, policy)
-
-    fun setMcpGlobalPermission(serverId: String, policy: com.codeair.mhe.mcp.McpPermissionPolicy) =
-        mcpCoordinator.setMcpGlobalPermission(serverId, policy)
-
-    fun mcpToolDecision(serverId: String, toolName: String): com.codeair.mhe.mcp.McpPermissionDecision =
-        mcpCoordinator.mcpToolDecision(serverId, toolName)
-
-    fun runMcpTool(
-        server: com.codeair.mhe.mcp.McpServerInfo,
-        toolName: String,
-        argsJson: String,
-        approval: com.codeair.mhe.ui.coordinators.McpToolApproval,
-    ) {
-        val projectId = _state.value.activeProject?.id
-        val arguments = runCatching { org.json.JSONObject(argsJson) }.getOrElse { e ->
-            _state.update { it.copy(toastMessage = "Invalid JSON arguments: ${e.message}") }
-            return
-        }
-        val decision = mcpCoordinator.mcpToolDecision(server.id, toolName, projectId)
-        if (!decision.allowed && !decision.requiresPrompt) {
-            _state.update { it.copy(toastMessage = "Tool not allowed: ${decision.reason}") }
-            return
-        }
-        if (approval == com.codeair.mhe.ui.coordinators.McpToolApproval.ALWAYS_ALLOW) {
-            mcpCoordinator.allowMcpToolAlways(server.id, toolName, projectId)
-        } else if (decision.requiresPrompt) {
-            mcpCoordinator.grantOneTimeMcpToolApproval(server.id, toolName, projectId)
-        }
-        viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    mcpRunRunning = true,
-                    mcpRunTarget = "${server.name} -> $toolName",
-                    mcpRunResult = null
-                )
-            }
-            val result = mcpCoordinator.executeMcpTool(server, toolName, arguments, projectId)
-            _state.update { it.copy(mcpRunRunning = false, mcpRunResult = result) }
-        }
-    }
-
-    fun clearMcpRunResult() {
-        _state.update { it.copy(mcpRunResult = null, mcpRunTarget = null) }
-    }
-
-    fun loadMcpAuditLogs(limit: Int = 100) =
-        mcpCoordinator.loadMcpAuditLogs(limit)
-
-    fun clearMcpAuditLogs() =
-        mcpCoordinator.clearMcpAuditLogs()
     // A vault throw here used to kill the app during composition: these
     // getters run inside remember() blocks on the main thread (AgentScreen
     // and the post-setup home screen), so a legacy-migration keystore
@@ -2888,9 +2519,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun consumeStudioTabRequest() = _state.update { it.copy(requestStudioTab = false) }
 
     /** Settings → Integrations: open the workspace on the voice commands list. */
-    fun requestVoiceCommands() = _state.update { it.copy(requestVoiceCommands = true) }
 
-    fun consumeVoiceCommandsRequest() = _state.update { it.copy(requestVoiceCommands = false) }
 
     fun createProject(
         name: String,
@@ -4795,39 +4424,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         beginSession(project, requestText, attachments, roleId = roleId, teamRoleId = teamRoleId)
     }
 
-    /**
-     * Blueprint: generate a plan from the real goal + project, persist it,
-     * and show it. The project scan runs off the main thread; a failed scan
-     * still generates from the goal alone instead of blocking the screen.
-     */
-    fun generateBlueprint(goal: String, provider: BlueprintProviderChoice) {
-        val project = state.value.activeProject ?: return
-        if (goal.isBlank() || provider == BlueprintProviderChoice.NONE) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val structure = runCatching {
-                scanBlueprintProjectStructure(
-                    projectWorkspaceRoot(project),
-                    File(getApplication<Application>().filesDir, "checkpoints/${project.id}/snapshots"),
-                )
-            }.getOrDefault(BlueprintProjectStructure())
-            val input = BlueprintInput(
-                goal = goal.trim(),
-                projectName = project.name,
-                branch = state.value.gitStatusInfo.currentBranch,
-                providerLabel = blueprintProviderLabel(provider),
-            )
-            val generation = BlueprintGeneration(
-                input,
-                generateBlueprintPlan(input.goal, input.projectName, input.branch, structure),
-            )
-            preferences.blueprintJson = generation.toJson()
-            _state.update { it.copy(blueprintGeneration = generation) }
-        }
-    }
 
     /** The generated plan as one prompt for the existing agent run flow. Null when nothing generated. */
-    fun blueprintPlanPrompt(): String? =
-        state.value.blueprintGeneration?.let(::blueprintRunPrompt)
 
     /**
      * P1: queue a follow-up in the ACTIVE chat while its task runs. The
@@ -6689,7 +6287,7 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
     fun skillCapabilities(name: String): List<String> = skillManager.skillCapabilities(name)
 
     // Milestone 1: restored — these were accidentally dropped by the
-    // Security/MCP/Skills extraction (commit b4cd244); bodies verbatim
+    // Security/Skills extraction (commit b4cd244); bodies verbatim
     // from the pre-extraction file.
     private fun touchProject(projectId: String) {
         val now = System.currentTimeMillis()

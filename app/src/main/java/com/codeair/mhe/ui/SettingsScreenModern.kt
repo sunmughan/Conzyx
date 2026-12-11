@@ -216,16 +216,12 @@ fun SettingsScreen(
     onClearSecurityAuditLogs: () -> Unit = {},
     onReplayAppTour: () -> Unit = {},
     onOpenTricks: () -> Unit = {},
-    onOpenVoice: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onNewChat: () -> Unit = {},
     onConnectGitHub: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
     onOpenMeta: () -> Unit = {},
-    onOpenMcp: () -> Unit = {},
     onInstallAppUpdate: () -> Unit = {},
-    mcpRunningCount: Int = 0,
-    mcpTotalCount: Int = 0,
 ) {
     val context = LocalContext.current
     // Entry rows need these too (they used to live inside the accordion
@@ -958,7 +954,6 @@ fun SettingsScreen(
                                 // a guess); while it loads the row says so.
                                 val integrationsScope = rememberCoroutineScope()
                                 var metaLiveState by remember { mutableStateOf<String?>(null) }
-                                val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                 LaunchedEffect(expanded == SettingsSection.INTEGRATIONS) {
                                     if (expanded == SettingsSection.INTEGRATIONS && metaLiveState == null) {
                                         metaLiveState = "Checking…"
@@ -996,18 +991,6 @@ fun SettingsScreen(
                                         subtitle = "Facebook and LinkedIn checks",
                                         status = metaLiveState ?: "Checking…",
                                         onClick = onOpenMeta,
-                                    )
-                                    IntegrationRow(
-                                        title = "MCP servers",
-                                        subtitle = "$mcpRunningCount of $mcpTotalCount servers running",
-                                        status = "$mcpRunningCount live",
-                                        onClick = onOpenMcp,
-                                    )
-                                    IntegrationRow(
-                                        title = "Voice",
-                                        subtitle = "Mic commands on this device",
-                                        status = if (micGranted) "On" else "Off",
-                                        onClick = onOpenVoice,
                                     )
                                     Button(
                                         onClick = {
@@ -1628,7 +1611,7 @@ fun SettingsScreen(
                                     Spacer(Modifier.height(4.dp))
 
                                     Text(
-                                        "Scope: per-tool approval above is enforced for Claude Code. Other agents run with their CLI defaults. The emergency kill switch blocks new agent sessions and MCP calls.",
+                                        "Scope: per-tool approval above is enforced for Claude Code. Other agents run with their CLI defaults. The emergency kill switch blocks new agent sessions.",
                                         fontSize = 11.5.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -2350,9 +2333,9 @@ private fun AboutScreen(
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
                 menuItems = listOf(
-                    HeaderMenuItem("Back") { onBack() },
                     HeaderMenuItem("Licenses") { onOpenLicenses() },
                 ),
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -2389,7 +2372,7 @@ private fun AboutScreen(
             Spacer(Modifier.height(12.dp))
             Text("What Conzyx does", fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Text(
-                "Agents, skills, MCP servers, terminal and GitHub in one mobile workspace.",
+                "Agents, skills, terminal and GitHub in one mobile workspace.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

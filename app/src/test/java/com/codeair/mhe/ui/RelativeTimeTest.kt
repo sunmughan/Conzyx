@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Gap fix §6.5/§8.10: repo "updated" times and MCP "last call" times are
+ * Gap fix §6.5: repo "updated" times are
  * rendered from real timestamps — the mapping must never invent a date.
  */
 class RelativeTimeTest {
@@ -48,13 +48,5 @@ class RelativeTimeTest {
     fun `unparseable github timestamp is unknown, never guessed`() {
         assertEquals("unknown", relativeTimeFromGithubIso("not-a-date", now))
         assertEquals("unknown", relativeTimeFromGithubIso("", now))
-    }
-
-    @Test
-    fun `uptime durations for the MCP detail row`() {
-        assertEquals("less than a min", formatUptimeDuration(30_000))
-        assertEquals("45 min", formatUptimeDuration(45 * 60_000))
-        assertEquals("2 hrs", formatUptimeDuration(2 * 60 * 60_000))
-        assertEquals("3 days", formatUptimeDuration(3 * 24 * 60 * 60_000))
     }
 }

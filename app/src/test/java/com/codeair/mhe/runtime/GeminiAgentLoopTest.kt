@@ -17,11 +17,11 @@ class GeminiAgentLoopTest {
         }
 
     @Test
-    fun `declarations list the seven real tools`() {
+    fun `declarations list the five real tools`() {
         val declarations = geminiFunctionDeclarations()
-        assertEquals(7, declarations.length())
+        assertEquals(5, declarations.length())
         val names = (0 until declarations.length()).map { declarations.getJSONObject(it).getString("name") }
-        assertEquals(listOf("run_shell", "read_file", "write_file", "edit_file", "list_dir", "list_mcp_tools", "call_mcp_tool"), names)
+        assertEquals(listOf("run_shell", "read_file", "write_file", "edit_file", "list_dir"), names)
         declarations.getJSONObject(0).getJSONObject("parameters").let {
             assertEquals("object", it.getString("type"))
             assertTrue(it.getJSONArray("required").toString().contains("command"))

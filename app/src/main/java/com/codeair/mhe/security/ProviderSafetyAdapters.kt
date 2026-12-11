@@ -2,7 +2,7 @@ package com.codeair.mhe.security
 
 /**
  * M5: provider safety adapters. Each adapter is the single choke point through
- * which one provider family (file, shell, Git, MCP, network, APK, remote work)
+ * which one provider family (file, shell, Git, network, APK, remote work)
  * routes its side effects. The effect lambda is invoked ONLY when the gateway
  * verdict is [SafetyVerdict.ALLOW]:
  * - DENY  -> [SafetyDeniedException] is thrown, the lambda never runs.
@@ -73,21 +73,6 @@ class GitSafetyAdapter(gateway: SafetyGateway) : ProviderSafetyAdapter(gateway) 
         projectId: String? = null,
         effect: () -> T
     ): T = guarded(SafetyOperation.GitOp(kind, repoPath, remoteUrl), sessionId, projectId, effect)
-}
-
-/** MCP provider: tool calls go through the gateway (and MCP permission manager). */
-class McpSafetyAdapter(gateway: SafetyGateway) : ProviderSafetyAdapter(gateway) {
-    fun <T> callTool(
-        serverId: String,
-        toolName: String,
-        argsSummary: String = "",
-        sessionId: String? = null,
-        projectId: String? = null,
-        effect: () -> T
-    ): T = guarded(
-        SafetyOperation.McpToolCall(serverId, toolName, argsSummary),
-        sessionId, projectId, effect
-    )
 }
 
 /** Network provider: outbound requests go through the gateway. */

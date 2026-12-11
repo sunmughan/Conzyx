@@ -1,8 +1,5 @@
 package com.codeair.mhe.security
 
-import com.codeair.mhe.mcp.McpPermissionManager
-import com.codeair.mhe.mcp.McpPermissionPolicy
-import com.codeair.mhe.mcp.McpServerInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,8 +12,8 @@ import java.io.File
 
 /**
  * M5: SafetyGateway decision tests — single routing point for all side
- * effects, path-audit hard denies, MCP deny precedence, kill switch, and
- * policy persistence by intended scope.
+ * effects, path-audit hard denies, kill switch, and policy persistence
+ * by intended scope.
  */
 class SafetyGatewayTest {
 
@@ -28,8 +25,6 @@ class SafetyGatewayTest {
     private lateinit var policyEngine: PermissionPolicyEngine
     private lateinit var gateway: SafetyGateway
 
-    private val mcpServerId = "gw-test-server"
-
     @Before
     fun setUp() {
         policyDir = tempFolder.newFolder("security")
@@ -39,26 +34,6 @@ class SafetyGatewayTest {
         gateway = SafetyGateway(
             policyEngine = policyEngine,
             workspaceRoot = workspaceRoot
-        )
-    }
-
-    private fun gatewayWithMcp(denyServer: Boolean = true): SafetyGateway {
-        val mcpDir = tempFolder.newFolder("mcp-${System.nanoTime()}")
-        val mcpManager = McpPermissionManager(mcpDir, policyEngine)
-        if (denyServer) {
-            mcpManager.setGlobalServerPolicy(mcpServerId, McpPermissionPolicy.DENY)
-        }
-        val server = McpServerInfo(
-            id = mcpServerId,
-            name = "Test Server",
-            command = "node",
-            isBuiltIn = false
-        )
-        return SafetyGateway(
-            policyEngine = policyEngine,
-            workspaceRoot = workspaceRoot,
-            mcpPermissionManager = mcpManager,
-            mcpServerResolver = { id -> if (id == mcpServerId) server else null }
         )
     }
 
@@ -221,30 +196,6 @@ class SafetyGatewayTest {
             SafetyOperation.GitOp(GitOpKind.PUSH, "project", "https://git.example/r.git")
         )
         assertEquals(SafetyVerdict.DENY, decision.verdict)
-    }
-
-    @Test
-    fun `mcp deny policy cannot be bypassed through the gateway`() {
-        val gw = gatewayWithMcp(denyServer = true)
-        val decision = gw.authorize(SafetyOperation.McpToolCall(mcpServerId, "read_file"))
-        assertEquals(SafetyVerdict.DENY, decision.verdict)
-    }
-
-    @Test
-    fun `mcp prompt policy surfaces a prompt`() {
-        val mcpDir = tempFolder.newFolder("mcp-prompt")
-        val mcpManager = McpPermissionManager(mcpDir, policyEngine)
-        mcpManager.setGlobalServerPolicy(mcpServerId, McpPermissionPolicy.REQUIRE_PROMPT)
-        val server = McpServerInfo(id = mcpServerId, name = "S", command = "node", isBuiltIn = false)
-        val gw = SafetyGateway(
-            policyEngine = policyEngine,
-            workspaceRoot = workspaceRoot,
-            mcpPermissionManager = mcpManager,
-            mcpServerResolver = { server }
-        )
-        val decision = gw.authorize(SafetyOperation.McpToolCall(mcpServerId, "read_file"))
-        assertEquals(SafetyVerdict.PROMPT, decision.verdict)
-        assertNotNull(decision.prompt)
     }
 
     @Test

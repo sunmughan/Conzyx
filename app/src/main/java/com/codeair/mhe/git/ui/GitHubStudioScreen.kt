@@ -242,8 +242,8 @@ fun GitHubStudioScreen(
                 menuItems = listOf(
                     HeaderMenuItem("View diff") { viewingDiff = true },
                     HeaderMenuItem("Refresh") { onRefresh() },
-                    HeaderMenuItem("Back") { onBack() },
                 ),
+                onBack = onBack,
             )
         }
     ) { paddingValues ->
@@ -1369,9 +1369,8 @@ private fun DirectGitHubImportScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
-                menuItems = listOf(
-                    HeaderMenuItem("Back") { onBack() },
-                ),
+                menuItems = emptyList(),
+                onBack = onBack,
             )
         }
     ) { padding ->

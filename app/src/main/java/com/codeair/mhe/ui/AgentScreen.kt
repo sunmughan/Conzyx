@@ -1879,7 +1879,6 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
     val githubConnected = state.githubAuthStatus == GitHubAuthStatus.CONNECTED
     val tools = roleToolsFor(
         githubConnected = githubConnected,
-        mcpServerEnabled = state.mcpServers.any { it.enabled },
     )
     val runs = state.sessionHistory.filter { it.roleId == viewedRole.id }.take(3)
     Surface(
@@ -1929,8 +1928,8 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
                 )
             }
             Text("Can use", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            // HTML §4 order (Terminal / GitHub / File editor / MCP tools /
-            // Checkpoints), all five always shown; unavailable ones are
+            // HTML §4 order (Terminal / GitHub / File editor /
+            // Checkpoints), all four always shown; unavailable ones are
             // greyed out instead of omitted.
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -1960,7 +1959,7 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
             }
             if (!githubConnected) {
                 Text(
-                    "GitHub tools appear here once GitHub is connected; MCP tools appear once an MCP server is enabled.",
+                    "GitHub tools appear here once GitHub is connected.",
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

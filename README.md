@@ -93,7 +93,6 @@ Want the full in-depth guide? Start here:
 - **Intent classification** (bug fix, feature, refactor, review, explanation, test writing)
 - **Context engine** with token-budget-aware relevance ranking over symbols, diffs, and error traces
 - **Persistent project memory** retaining architectural decisions and bug history across sessions
-- **MCP (Model Context Protocol)** support: connect remote MCP servers, manage server processes, and use a secure credential store
 - **Skill packages**: installable expert skill bundles (Compose architect, DevOps packager, and more)
 
 ### 🔁 Autonomous GitHub Workflows
@@ -124,7 +123,6 @@ Want the full in-depth guide? Start here:
 
 ### 🏭 Android App Factory
 
-- AI app blueprints: screens, navigation, data layer, and state models from a high-level concept
 - Project scaffolding for Jetpack Compose, Flutter, React Native, and HTML5 web apps
 - On-device Gradle APK builds, APK signing verification, release keystores, and Play Store listing preparation
 
@@ -348,7 +346,6 @@ Conzyx/
 │       │   ├── factory/          # Android App Factory: blueprints, scaffolding, builds
 │       │   ├── git/              # GitHub automation: workflows, PRs, issues, releases
 │       │   ├── lsp/              # Language server protocol client
-│       │   ├── mcp/              # Model Context Protocol client and servers
 │       │   ├── network/          # GitHub REST client, transports
 │       │   ├── runtime/          # PRoot Linux runtime installer and sessions
 │       │   ├── security/         # Safety gateway, permission engine, auditing
@@ -380,7 +377,7 @@ Conzyx/
 |                                                                    |
 |  +---------------+  +----------------+                            |
 |  | Cloud Hybrid  |  | AI Context     |                            |
-|  | Execution     |  | Engine + MCP   |                            |
+|  | Execution     |  | Engine         |                            |
 |  | Cost controls |  | Multi-provider |                            |
 |  +---------------+  +----------------+                            |
 |                                                                    |

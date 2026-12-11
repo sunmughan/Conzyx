@@ -14,7 +14,6 @@ enum class RoleTool(val label: String) {
     TERMINAL("Terminal"),
     GITHUB("GitHub"),
     FILE_EDITOR("File editor"),
-    MCP_TOOLS("MCP tools"),
     CHECKPOINTS("Checkpoints"),
 }
 
@@ -79,13 +78,11 @@ fun roleRunPrompt(role: RoleAgent, task: String): String =
 /** Tools a provider really has, from live state only — never claimed blindly. */
 fun roleToolsFor(
     githubConnected: Boolean,
-    mcpServerEnabled: Boolean,
 ): List<RoleTool> = buildList {
     add(RoleTool.TERMINAL)
     add(RoleTool.FILE_EDITOR)
     add(RoleTool.CHECKPOINTS)
     if (githubConnected) add(RoleTool.GITHUB)
-    if (mcpServerEnabled) add(RoleTool.MCP_TOOLS)
 }
 
 /** Filter roles by the search query (name or description); blank query keeps all. */
