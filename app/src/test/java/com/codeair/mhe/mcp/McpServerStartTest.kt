@@ -105,6 +105,35 @@ class McpServerStartTest {
     }
 
     @Test
+    fun startSucceedsWhenHandshakeIsSlowButWithinHandshakeTimeout() {
+        // A cold `npx -y` first run downloads the server package before it
+        // answers: the handshake takes seconds, far past the 1s RPC
+        // timeout, but well within the 10s handshake timeout.
+        val slowResponders = mapOf<String, (JSONObject) -> String>(
+            "initialize" to { req ->
+                Thread.sleep(3_000)
+                testRpcOk(
+                    req,
+                    JSONObject()
+                        .put("protocolVersion", McpProtocolVersion.PROTOCOL_VERSION)
+                        .put("capabilities", JSONObject())
+                        .put("serverInfo", JSONObject().put("name", "fake").put("version", "0.1"))
+                )
+            },
+        )
+        val fake = FakeMcpProcess(slowResponders)
+        val session = McpServerSession(
+            testStdioServer("s1"),
+            ScriptedMcpProcessFactory(mutableListOf(fake)),
+            ioTimeoutMs = 1_000,
+            handshakeTimeoutMs = 10_000,
+            restartBackoffMs = 0
+        )
+        assertTrue(session.start(emptyMap()))
+        assertEquals(McpSessionState.RUNNING, session.state)
+    }
+
+    @Test
     fun startDeadStdioReportsFailedWithRealError() {
         val tr = toolRegistry(::deadSessionFactory)
         val result = tr.startServer("s1")

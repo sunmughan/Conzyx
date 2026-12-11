@@ -256,8 +256,10 @@ class GuestMcpProcessFactory(
  * Hardened lifecycle for one stdio MCP server: spawn, initialize handshake,
  * health pings, bounded restarts with backoff, and graceful shutdown.
  *
- * All blocking I/O honors [ioTimeoutMs]; a server that never answers the
- * handshake fails honestly instead of hanging the caller.
+ * All blocking I/O honors [ioTimeoutMs], except the initialize handshake,
+ * which honors [handshakeTimeoutMs]: a cold `npx -y` first run downloads
+ * the server package before it answers, which takes far longer than 15s.
+ * A server that never answers still fails honestly instead of hanging.
  */
 class McpServerSession(
     val server: McpServerInfo,
@@ -266,7 +268,12 @@ class McpServerSession(
     // the unsplit-command / no-npx start failure. Callers must pass a
     // factory explicitly — MainViewModel wires the guest one.
     private val processFactory: McpProcessFactory,
+    // RPC timeout for every call after the handshake.
     private val ioTimeoutMs: Long = 15_000,
+    // Handshake timeout, separate from ioTimeoutMs: the first run of a
+    // seeded `npx -y` server downloads its package before answering, so
+    // the handshake gets 120s instead of being killed at 15s.
+    private val handshakeTimeoutMs: Long = 120_000,
     private val maxRestarts: Int = 3,
     private val restartBackoffMs: Long = 2_000,
     private val clock: () -> Long = System::currentTimeMillis
@@ -418,7 +425,10 @@ class McpServerSession(
     private fun performHandshake(): Boolean {
         val proc = process ?: return false
         val req = McpProtocol.initializeRequest("mobile-harness", "3.0")
-        val deadline = clock() + ioTimeoutMs
+        // Handshake gets its own, longer timeout: a cold `npx -y` first
+        // run is still downloading the server package when the 15s RPC
+        // timeout would otherwise kill the attempt.
+        val deadline = clock() + handshakeTimeoutMs
         proc.writeLine(req.toString())
         while (true) {
             val remaining = deadline - clock()

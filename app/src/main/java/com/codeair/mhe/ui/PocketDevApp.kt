@@ -67,6 +67,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -2727,15 +2728,20 @@ data class HeaderMenuItem(val label: String, val enabled: Boolean = true, val on
  * empty middle, one three-dot right. Every other header action lives
  * inside the three-dot menu. [isWorking] keeps the existing
  * working-state spinner next to the three-dot while the agent runs.
+ * [workspaceMenuItems], when supplied (chat top bar with a project
+ * open), adds a Workspace icon button left of the three-dot menu that
+ * opens a popup with those workspace destinations.
  */
 @Composable
 fun ConzyxHeader(
     onMenuClick: () -> Unit,
     menuItems: List<HeaderMenuItem>,
     isWorking: Boolean = false,
+    workspaceMenuItems: List<HeaderMenuItem>? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var workspaceMenuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = modifier.fillMaxWidth().statusBarsPadding().height(48.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2749,6 +2755,28 @@ fun ConzyxHeader(
                 Modifier.padding(end = 4.dp).size(18.dp),
                 strokeWidth = 2.dp,
             )
+        }
+        if (workspaceMenuItems != null) {
+            Box {
+                IconButton(onClick = { workspaceMenuExpanded = true }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Dashboard, contentDescription = "Workspace")
+                }
+                AnimatedDropdownMenu(
+                    expanded = workspaceMenuExpanded,
+                    onDismissRequest = { workspaceMenuExpanded = false },
+                ) {
+                    workspaceMenuItems.forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text(item.label, maxLines = 1, softWrap = false) },
+                            onClick = {
+                                workspaceMenuExpanded = false
+                                item.onClick()
+                            },
+                            enabled = item.enabled,
+                        )
+                    }
+                }
+            }
         }
         Box {
             IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(40.dp)) {
@@ -5352,11 +5380,26 @@ private fun ProjectsScreen(
                 }
             }
             ProjectSubScreen.IMPORT_GITHUB -> {
+                // Fix 1: auto-load repos the moment this screen opens, from
+                // either entry point, and again once sign-in completes while
+                // the screen is open. No manual refresh tap needed.
+                LaunchedEffect(state.githubAuthStatus) {
+                    if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED && state.githubRepositories.isEmpty()) {
+                        onRefreshGitHub()
+                    }
+                }
                 Column(
-                    Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
+                    Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp).imePadding(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    ProjectSubScreenBar(title = "GitHub", onBack = { projectSubScreen = ProjectSubScreen.IMPORT })
+                    ProjectSubScreenBar(title = "GitHub", onBack = { projectSubScreen = ProjectSubScreen.IMPORT }) {
+                        // Refresh lives on the right side of the header.
+                        if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) {
+                            IconButton(onClick = onRefreshGitHub, enabled = !state.githubRepositoriesLoading) {
+                                Icon(Icons.Default.Refresh, "Refresh repositories")
+                            }
+                        }
+                    }
                     val clipboard = LocalClipboardManager.current
                     val myLogin = state.githubLogin.orEmpty()
                     val repositoryOwners = state.githubRepositories
@@ -5414,13 +5457,7 @@ private fun ProjectsScreen(
                                 Text("Generate new code")
                             }
                         }
-                        GitHubAuthStatus.CONNECTED -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(state.githubMessage ?: "Select a repository", modifier = Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                IconButton(onClick = onRefreshGitHub, enabled = !state.githubRepositoriesLoading) {
-                                    Icon(Icons.Default.Refresh, "Refresh repositories")
-                                }
-                            }
+                        GitHubAuthStatus.CONNECTED -> Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -5443,16 +5480,14 @@ private fun ProjectsScreen(
                                     )
                                 }
                             }
-                            OutlinedTextField(
-                                value = repositorySearch,
-                                onValueChange = { repositorySearch = it },
-                                placeholder = { Text("Search repositories") },
-                                leadingIcon = { Icon(Icons.Default.Search, null) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
+                            // Compact count label, not a big status line.
+                            Text(
+                                text = if (state.githubRepositoriesLoading && state.githubRepositories.isEmpty()) "Loading repositories..." else "${state.githubRepositories.size} repos",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (state.githubRepositoriesLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(filteredRepositories, key = { it.fullName }) { repository ->
                                     Surface(
                                         modifier = Modifier.fillMaxWidth().clickable(enabled = !state.gitCloneRunning) {
@@ -5473,15 +5508,32 @@ private fun ProjectsScreen(
                                     }
                                 }
                             }
+                            if (filteredRepositories.isEmpty() && state.githubRepositories.isNotEmpty()) {
+                                Text(
+                                    "No repositories match \"$repositorySearch\"",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            // Search sits at the bottom, above the action row.
+                            OutlinedTextField(
+                                value = repositorySearch,
+                                onValueChange = { repositorySearch = it },
+                                placeholder = { Text("Search repositories") },
+                                leadingIcon = { Icon(Icons.Default.Search, null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (state.gitCloneRunning) {
                             TextButton(onClick = { onCancelGitClone(); projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Cancel clone") }
                         } else {
                             if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) {
-                                TextButton(onClick = { projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Close") }
-                                TextButton(onClick = { onDisconnectGitHub(); projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Disconnect") }
+                                // Proper styled buttons, not plain text.
+                                Button(onClick = { projectSubScreen = ProjectSubScreen.IMPORT }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Close") }
+                                OutlinedButton(onClick = { onDisconnectGitHub(); projectSubScreen = ProjectSubScreen.IMPORT }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Disconnect") }
                             } else if (state.githubAuthStatus != GitHubAuthStatus.STARTING) {
                                 TextButton(onClick = { projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Cancel") }
                             }
@@ -5787,9 +5839,11 @@ private fun ProjectsScreen(
     } // else: project list
 }
 
-/** Back bar for a Projects sub-screen: back arrow + short title. */
+/** Back bar for a Projects sub-screen: back arrow + short title, with
+ * optional action icons on the right (empty by default, so existing
+ * callers are unchanged). */
 @Composable
-private fun ProjectSubScreenBar(title: String, onBack: () -> Unit) {
+private fun ProjectSubScreenBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -5803,7 +5857,9 @@ private fun ProjectSubScreenBar(title: String, onBack: () -> Unit) {
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        actions()
     }
 }
 
@@ -6896,6 +6952,20 @@ private fun WorkspaceScreen(
                         add(HeaderMenuItem("Back to Projects") { onBack() })
                     },
                     isWorking = state.isRunning,
+                    // Workspace quick-switch, on the chat top bar only:
+                    // Chat is the current screen, so it is not listed.
+                    workspaceMenuItems = if (selectedTab == WorkspaceTab.CHAT) {
+                        listOf(
+                            HeaderMenuItem("Files") { selectedTab = WorkspaceTab.FILES },
+                            HeaderMenuItem("Studio") { selectedTab = WorkspaceTab.STUDIO },
+                            HeaderMenuItem("Browser") { selectedTab = WorkspaceTab.PREVIEW },
+                            HeaderMenuItem("Command") { selectedTab = WorkspaceTab.COMMAND },
+                            HeaderMenuItem("Changes") { selectedTab = WorkspaceTab.CHANGES },
+                            HeaderMenuItem("Terminal") { selectedTab = WorkspaceTab.TERMINAL },
+                        )
+                    } else {
+                        null
+                    },
                 )
             }
         },
