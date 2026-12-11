@@ -383,23 +383,24 @@ fun GitHubStudioScreen(
     }
 }
 
-/** Back bar for a GitHub sub-screen: one back arrow and a short title. */
+/** Back bar for a GitHub sub-screen: a short title, back arrow at the right end. */
 @Composable
 private fun GitHubSubScreenBar(title: String, onBack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-        }
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
     }
 }
 

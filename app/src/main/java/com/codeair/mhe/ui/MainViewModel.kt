@@ -3406,7 +3406,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isRunning: Boolean,
     ): List<ScratchpadItem> = agentChatController.deriveScratchpadItems(roadmap, liveProcess, isRunning)
 
-    /** Opens the project and starts a fresh chat inside it ("+ New chat in <project>"). */
+    /** Opens the project and starts a fresh chat inside it ("New chat" menu item). */
     fun openProjectNewChat(project: Project) {
         openProject(project)
         createChat()

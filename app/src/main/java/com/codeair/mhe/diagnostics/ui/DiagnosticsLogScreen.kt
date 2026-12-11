@@ -147,7 +147,7 @@ fun DiagnosticsLogScreen(onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Diagnostics", fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
+                actions = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }

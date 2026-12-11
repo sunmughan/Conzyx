@@ -1921,7 +1921,7 @@ fun PreviewTab(
 }
 
 /**
- * Back bar for a Browser sub-screen: one back arrow and a short title.
+ * Back bar for a Browser sub-screen: a short title, back arrow at the right end.
  * Every sub-screen shows this at the top so the way back is always visible.
  */
 @Composable
@@ -1930,16 +1930,17 @@ private fun BrowserSubScreenBar(title: String, onBack: () -> Unit) {
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-        }
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
     }
 }
 

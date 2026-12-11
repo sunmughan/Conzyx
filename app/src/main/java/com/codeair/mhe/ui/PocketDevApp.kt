@@ -1354,19 +1354,17 @@ private fun RuntimeSetupPromptScreen(
                         Text("Conzyx", fontWeight = FontWeight.Bold)
                     }
                 },
-                navigationIcon = {
-                    if (currentStep > 0) {
-                        IconButton(onClick = { currentStep = 0 }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                        }
-                    }
-                },
                 actions = {
                     IconButton(onClick = onToggleTheme) {
                         Icon(
                             if (themeMode == AppThemeMode.DARK) Icons.Default.LightMode else Icons.Default.DarkMode,
                             contentDescription = "Toggle theme",
                         )
+                    }
+                    if (currentStep > 0) {
+                        IconButton(onClick = { currentStep = 0 }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -2538,14 +2536,6 @@ private fun StartupErrorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBackToSetup) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to setup",
-                        )
-                    }
-                },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BrandMark(compact = true)
@@ -2558,6 +2548,12 @@ private fun StartupErrorScreen(
                         Icon(
                             if (themeMode == AppThemeMode.DARK) Icons.Default.LightMode else Icons.Default.DarkMode,
                             contentDescription = "Toggle theme",
+                        )
+                    }
+                    IconButton(onClick = onBackToSetup) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to setup",
                         )
                     }
                 },
@@ -2650,6 +2646,10 @@ data class HeaderMenuItem(val label: String, val enabled: Boolean = true, val on
  * [workspaceMenuItems], when supplied (chat top bar with a project
  * open), adds a Workspace icon button left of the three-dot menu that
  * opens a popup with those workspace destinations.
+ * Back is a standalone control on the RIGHT, immediately before the
+ * three-dot menu: back is never an overflow-menu item and never sits
+ * top-left. Screens with no three-dot menu get back at the right end
+ * of their own top bar instead.
  */
 @Composable
 fun ConzyxHeader(
@@ -2658,9 +2658,9 @@ fun ConzyxHeader(
     isWorking: Boolean = false,
     workspaceMenuItems: List<HeaderMenuItem>? = null,
     modifier: Modifier = Modifier,
-    // Standalone back control: back is never an overflow-menu item, so
-    // screens that can go back pass their handler here and get a
-    // top-left back arrow next to the drawer hamburger.
+    // Standalone back control on the right, immediately before the
+    // three-dot menu. Back is never an overflow-menu item and never
+    // sits top-left.
     onBack: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -2669,11 +2669,6 @@ fun ConzyxHeader(
         modifier = modifier.fillMaxWidth().statusBarsPadding().height(48.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) {
-            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-        }
         IconButton(onClick = onMenuClick, modifier = Modifier.size(40.dp)) {
             Icon(Icons.Default.Menu, contentDescription = "Open menu")
         }
@@ -2709,6 +2704,11 @@ fun ConzyxHeader(
                         )
                     }
                 }
+            }
+        }
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
         }
         Box {
@@ -3416,13 +3416,6 @@ private fun ProviderSetupScreen(
         topBar = {
             TopAppBar(
                 title = { Text(if (onboarding) "Set up Conzyx" else "AI Provider & Settings") },
-                navigationIcon = {
-                    if (handleBack != null) {
-                        IconButton(onClick = handleBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                        }
-                    }
-                },
                 actions = {
                     if (onToggleTheme != null) {
                         IconButton(onClick = onToggleTheme) {
@@ -3430,6 +3423,11 @@ private fun ProviderSetupScreen(
                                 if (themeMode == AppThemeMode.DARK) Icons.Default.LightMode else Icons.Default.DarkMode,
                                 contentDescription = "Toggle theme",
                             )
+                        }
+                    }
+                    if (handleBack != null) {
+                        IconButton(onClick = handleBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                         }
                     }
                 },
@@ -4347,16 +4345,17 @@ private fun YouTubeBriefScreen(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
             Text(
                 "YouTube Brief",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
         }
         YouTubeVideoForm(
             initialUrl = initialUrl,
@@ -5470,18 +5469,14 @@ private fun ProjectsScreen(
     } // else: project list
 }
 
-/** Back bar for a Projects sub-screen: back arrow + short title, with
- * optional action icons on the right (empty by default, so existing
- * callers are unchanged). */
+/** Back bar for a Projects sub-screen: short title, optional action
+ * icons, back arrow at the right end. */
 @Composable
 private fun ProjectSubScreenBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-        }
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
@@ -5491,6 +5486,9 @@ private fun ProjectSubScreenBar(title: String, onBack: () -> Unit, actions: @Com
             modifier = Modifier.weight(1f),
         )
         actions()
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
     }
 }
 
@@ -5632,7 +5630,7 @@ private fun ProjectCard(
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Project options") }
                 AnimatedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("+ New chat in ${project.name}", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        text = { Text("New chat", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.Chat, null) },
                         onClick = { menuOpen = false; onNewChat() },
                     )
@@ -5648,22 +5646,6 @@ private fun ProjectCard(
                     )
                 }
             }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onNewChat)
-                .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.AutoMirrored.Filled.Chat, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "+ New chat in ${project.name}",
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
         }
     }
@@ -7911,23 +7893,24 @@ internal fun chatSubScreenParent(sub: ChatSubScreen): ChatSubScreen? = when (sub
     else -> ChatSubScreen.CHAT
 }
 
-/** Back bar for a chat sub-screen: back arrow + short title. */
+/** Back bar for a chat sub-screen: short title, back arrow at the right end. */
 @Composable
 private fun ChatSubScreenBar(title: String, onBack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-        }
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
     }
 }
 
