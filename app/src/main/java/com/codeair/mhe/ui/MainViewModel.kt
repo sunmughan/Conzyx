@@ -257,13 +257,6 @@ data class RuntimeHealthSnapshot(
     val memoryMaxBytes: Long = 0L,
 )
 
-/** GitHub state for one project, read off disk + the API: null repo = no remote origin. */
-data class ProjectGitHubStats(
-    val repoFullName: String? = null,
-    /** Open PR count; null when it could not be loaded (not signed in / network error). */
-    val openPullRequests: Int? = null,
-)
-
 data class AppUiState(
     val startupStage: StartupStage = StartupStage.CHECKING,
     val startupProgress: Float = 0f,
@@ -295,8 +288,6 @@ data class AppUiState(
     /** Branch + auto-checkpoints the New-project dialog chose for an Import-from-GitHub clone; consumed once by the clone. */
     val pendingCloneBranch: String? = null,
     val pendingCloneAutoCheckpoints: Boolean = true,
-    /** Workspace tab a project-detail quick action asked for ("chat"/"terminal"/"files"/"changes"); consumed once by WorkspaceScreen. */
-    val workspaceTabRequest: String? = null,
     val githubAuthStatus: GitHubAuthStatus = GitHubAuthStatus.DISCONNECTED,
     val githubLogin: String? = null,
     val githubUserCode: String? = null,
@@ -3412,66 +3403,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         createChat()
     }
 
-    /** Asks the workspace to open on a tab once ("terminal"/"files"/"changes"/"chat"). */
-    fun requestWorkspaceTab(tab: String) {
-        _state.update { it.copy(workspaceTabRequest = tab) }
-    }
-
-    fun consumeWorkspaceTabRequest() {
-        _state.update { it.copy(workspaceTabRequest = null) }
-    }
-
-    /** Checkpoints for any project by id (the coordinator version only serves the active one). */
-    fun listCheckpointsForProject(projectId: String): List<com.codeair.mhe.workspace.WorkspaceCheckpoint> =
-        checkpointManager.listCheckpoints(projectId)
-
-    /** Real file + folder counts under a project's workspace dir, skipping .git. */
-    fun projectFileCounts(projectId: String): Pair<Int, Int> {
-        val root = File(getApplication<Application>().filesDir, "workspaces/$projectId")
-        if (!root.isDirectory) return 0 to 0
-        var files = 0
-        var folders = 0
-        root.walkTopDown().onEnter { dir -> dir.name != ".git" }.forEach { entry ->
-            if (entry.isFile) files += 1 else if (entry.isDirectory && entry != root) folders += 1
-        }
-        return files to folders
-    }
-
-    /** Linked repo (from the project's git origin) + its real open-PR count. */
-    fun loadProjectGitHubStats(project: Project, onResult: (ProjectGitHubStats) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val config = File(getApplication<Application>().filesDir, "workspaces/${project.id}/.git/config")
-            val originUrl = runCatching {
-                var inOrigin = false
-                config.useLines { lines ->
-                    lines.firstNotNullOfOrNull { line ->
-                        val trimmed = line.trim()
-                        when {
-                            trimmed.startsWith("[remote") -> {
-                                inOrigin = trimmed.contains("\"origin\"")
-                                null
-                            }
-                            trimmed.startsWith("[") -> {
-                                inOrigin = false
-                                null
-                            }
-                            inOrigin && trimmed.startsWith("url =") -> trimmed.removePrefix("url =").trim()
-                            else -> null
-                        }
-                    }
-                }
-            }.getOrNull()
-            val repoFullName = originUrl?.let { repoFullNameFromRemoteUrl(it) }
-            if (repoFullName == null || preferences.githubLogin.isBlank()) {
-                onResult(ProjectGitHubStats(repoFullName = repoFullName, openPullRequests = null))
-                return@launch
-            }
-            val openCount = runCatching {
-                gitHubClient.pullRequests("", repoFullName).count { it.state == "open" }
-            }.getOrNull()
-            onResult(ProjectGitHubStats(repoFullName = repoFullName, openPullRequests = openCount))
-        }
-    }
 
     fun createChat() {
         val current = _state.value

@@ -762,7 +762,6 @@ fun PocketDevApp(
             screen = rootScreen,
             onSelectScreen = selectRootScreen,
             dailyHoursText = formatDailyHours(dailyMillis),
-            onRequestWorkspaceTab = { requestedWorkspaceTab = it },
             projectCreateRequested = projectCreateRequested,
             onProjectCreateRequestedChange = { projectCreateRequested = it },
             projectsListState = projectsListState,
@@ -2797,12 +2796,12 @@ private fun ConzyxDrawer(
             )
             DrawerNavItem("Home", Icons.Default.Home, currentScreen == RootScreen.HOME, badge = "Home") { onNavigate(RootScreen.HOME); onClose() }
             DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
-            DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT, chevron = true) { onNavigate(RootScreen.AGENT); onClose() }
-            DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS, chevron = true) { onNavigate(RootScreen.SKILLS); onClose() }
-            DrawerNavItem("Terminal", Icons.Default.Terminal, false, chevron = true) { onOpenTerminal(); onClose() }
-            DrawerNavItem("GitHub", Icons.Default.Code, false, chevron = true) { onOpenGitHub(); onClose() }
-            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS, chevron = true) { onNavigate(RootScreen.SETTINGS); onClose() }
-            DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false, chevron = true) { onOpenMetaBridge(); onClose() }
+            DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
+            DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
+            DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
+            DrawerNavItem("GitHub", Icons.Default.Code, false) { onOpenGitHub(); onClose() }
+            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS) { onNavigate(RootScreen.SETTINGS); onClose() }
+            DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString(), subtitle = "${tricks.size} tricks built") { onNavigate(RootScreen.TRICKS); onClose() }
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -2952,7 +2951,6 @@ private fun DrawerNavItem(
     label: String,
     icon: ImageVector,
     selected: Boolean,
-    chevron: Boolean = false,
     badge: String? = null,
     trailing: String? = null,
     subtitle: String? = null,
@@ -2982,9 +2980,6 @@ private fun DrawerNavItem(
                 Text(badge, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
             }
         }
-        if (chevron) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 
@@ -3000,7 +2995,6 @@ private fun RootScreenHost(
     onNavigateToAuth: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     dailyHoursText: String = "0 min",
-    onRequestWorkspaceTab: (WorkspaceTab) -> Unit = {},
     projectCreateRequested: Boolean = false,
     onProjectCreateRequestedChange: (Boolean) -> Unit = {},
     // Hoisted to the app root with the drawer, so the workspace and
@@ -3099,11 +3093,7 @@ private fun RootScreenHost(
                     onRenameProject = viewModel::renameProject,
                     onDeleteProject = viewModel::deleteProject,
                     onNewChat = viewModel::openProjectNewChat,
-                    onRequestWorkspaceTab = viewModel::requestWorkspaceTab,
                     onStartGitHubImport = viewModel::startGitHubImportWithOptions,
-                    onLoadProjectGitHubStats = viewModel::loadProjectGitHubStats,
-                    onProjectFileCounts = viewModel::projectFileCounts,
-                    onListCheckpoints = viewModel::listCheckpointsForProject,
                     onSettings = { onSelectScreen(RootScreen.SETTINGS) },
                     onPing = viewModel::pingApi,
                     onToggleTheme = viewModel::toggleTheme,
@@ -4609,11 +4599,7 @@ private fun ProjectsScreen(
     onRenameProject: (String, String) -> Unit,
     onDeleteProject: (String) -> Unit,
     onNewChat: (Project) -> Unit = {},
-    onRequestWorkspaceTab: (String) -> Unit = {},
     onStartGitHubImport: (String, Boolean) -> Unit = { _, _ -> },
-    onLoadProjectGitHubStats: (Project, (ProjectGitHubStats) -> Unit) -> Unit = { _, _ -> },
-    onProjectFileCounts: (String) -> Pair<Int, Int> = { 0 to 0 },
-    onListCheckpoints: (String) -> List<WorkspaceCheckpoint> = { emptyList() },
     onSettings: () -> Unit,
     onPing: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -4667,9 +4653,7 @@ private fun ProjectsScreen(
     var selectedFolderName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTemplate by rememberSaveable { mutableStateOf(com.codeair.mhe.workspace.ProjectTemplate.NONE) }
     val projects = state.projects
-    var detailProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var showRecents by rememberSaveable { mutableStateOf(false) }
-    val detailProject = detailProjectId?.let { id -> projects.firstOrNull { it.id == id } }
     val context = LocalContext.current
     val selectFolderForNewProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -4693,22 +4677,7 @@ private fun ProjectsScreen(
     LaunchedEffect(state.appUpdate?.versionCode) {
         if (state.appUpdate != null) projectSubScreen = ProjectSubScreen.UPDATE
     }
-    if (detailProject != null) {
-        ProjectDetailScreen(
-            project = detailProject,
-            state = state,
-            onBack = { detailProjectId = null },
-            onNewChat = { onNewChat(detailProject) },
-            onOpenTab = { tab ->
-                onOpen(detailProject)
-                onRequestWorkspaceTab(tab)
-            },
-            onOpenDrawer = onOpenDrawer,
-            onLoadGitHubStats = onLoadProjectGitHubStats,
-            onProjectFileCounts = onProjectFileCounts,
-            onListCheckpoints = onListCheckpoints,
-        )
-    } else if (showRecents) {
+    if (showRecents) {
         RecentsScreen(
             sessions = state.sessionHistory,
             projects = projects,
@@ -5299,7 +5268,7 @@ private fun ProjectsScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Quick project",
+                            text = "New chat",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -5425,7 +5394,7 @@ private fun ProjectsScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                "Create a named project or start instantly with a Quick Project.",
+                                "Create a named project or start instantly with New chat.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -5440,27 +5409,10 @@ private fun ProjectsScreen(
                         project = project,
                         taskRunning = state.isRunning && state.activeProject?.id == project.id,
                         terminalRunning = state.projectTerminalRunning && state.activeProject?.id == project.id,
-                        onOpen = { detailProjectId = project.id },
+                        onOpen = { onOpen(project) },
                         onRename = { onRenameProject(project.id, it) },
                         onDelete = { onDeleteProject(project.id) },
                         onNewChat = { onNewChat(project) },
-                    )
-                }
-            }
-            item {
-                Button(
-                    onClick = { projectSubScreen = ProjectSubScreen.NEW },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    colors = pocketCtaColors(),
-                ) {
-                    Text(
-                        "+ New project",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
                     )
                 }
             }
@@ -5731,204 +5683,6 @@ private fun StartFromOption(
 private fun DetailBadge(text: String) {
     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         Text(text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ProjectDetailScreen(
-    project: Project,
-    state: AppUiState,
-    onBack: () -> Unit,
-    onNewChat: () -> Unit,
-    onOpenTab: (String) -> Unit,
-    onOpenDrawer: () -> Unit = {},
-    onLoadGitHubStats: (Project, (ProjectGitHubStats) -> Unit) -> Unit,
-    onProjectFileCounts: (String) -> Pair<Int, Int>,
-    onListCheckpoints: (String) -> List<WorkspaceCheckpoint>,
-) {
-    BackHandler(onBack = onBack)
-    var fileCounts by remember(project.id) { mutableStateOf<Pair<Int, Int>?>(null) }
-    var lastCheckpointMillis by remember(project.id) { mutableStateOf<Long?>(null) }
-    var gitHubStats by remember(project.id) { mutableStateOf<ProjectGitHubStats?>(null) }
-    LaunchedEffect(project.id) {
-        withContext(Dispatchers.IO) {
-            fileCounts = onProjectFileCounts(project.id)
-            lastCheckpointMillis = onListCheckpoints(project.id).maxOfOrNull { it.timestamp }
-        }
-        onLoadGitHubStats(project) { stats -> gitHubStats = stats }
-    }
-    val branch = if (state.activeProject?.id == project.id && state.gitStatusInfo.isGitRepo) {
-        state.gitStatusInfo.currentBranch
-    } else {
-        project.defaultBranch
-    }
-    val lastRun = state.sessionHistory.filter { it.projectId == project.id }.maxByOrNull { it.updatedAt }
-    val (files, folders) = fileCounts ?: (0 to 0)
-
-    Scaffold(
-        topBar = {
-            ConzyxHeader(
-                onMenuClick = onOpenDrawer,
-                menuItems = listOf(
-                    HeaderMenuItem("New chat") { onNewChat() },
-                ),
-                onBack = onBack,
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DetailBadge(branch)
-                        DetailBadge(
-                            when {
-                                gitHubStats == null -> "Checking GitHub…"
-                                gitHubStats?.repoFullName != null -> "GitHub linked"
-                                else -> "Not linked to GitHub"
-                            },
-                        )
-                    }
-                    Text(project.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        project.description.ifBlank { "Mobile agent workspace with skills, terminal and GitHub built in." },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    gitHubStats?.repoFullName?.let { repo ->
-                        Text(repo, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text("Default branch ${project.defaultBranch}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-                    Text(
-                        "Auto checkpoints ${if (project.autoCheckpoints) "on" else "off"}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    if (project.skillTemplate.isNotBlank()) {
-                        Text("Started from skill ${project.skillTemplate}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            item {
-                Text("Quick actions", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = onNewChat,
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            colors = pocketDarkButtonColors(),
-                        ) {
-                            Text("New chat", maxLines = 1, softWrap = false)
-                        }
-                        Button(
-                            onClick = { onOpenTab("terminal") },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            colors = pocketDarkButtonColors(),
-                        ) {
-                            Text("Open terminal", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { onOpenTab("files") },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            colors = pocketDarkButtonColors(),
-                        ) {
-                            Text("View files", maxLines = 1, softWrap = false)
-                        }
-                        Button(
-                            onClick = { onOpenTab("changes") },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            colors = pocketDarkButtonColors(),
-                        ) {
-                            Text("Checkpoints", maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-            item {
-                Text("Project stats", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-            }
-            item {
-                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ProjectStatRow(
-                            label = "Last run",
-                            value = lastRun?.let {
-                                val outcome = when (it.status) {
-                                    com.codeair.mhe.session.AgentSessionStatus.COMPLETED -> "passed"
-                                    com.codeair.mhe.session.AgentSessionStatus.FAILED -> "failed"
-                                    com.codeair.mhe.session.AgentSessionStatus.RUNNING -> "running"
-                                    com.codeair.mhe.session.AgentSessionStatus.INTERRUPTED -> "stopped"
-                                }
-                                "${it.initialPrompt.take(48)} · $outcome"
-                            } ?: "No runs yet",
-                            badge = if (lastRun?.status == com.codeair.mhe.session.AgentSessionStatus.COMPLETED) "Done" else null,
-                        )
-                        ProjectStatRow(
-                            label = "Files",
-                            value = if (fileCounts == null) "Counting…" else "$files files, $folders folders",
-                            onClick = { onOpenTab("files") },
-                            chevron = true,
-                        )
-                        ProjectStatRow(
-                            label = "Checkpoints",
-                            value = lastCheckpointMillis?.let { "Last saved ${formatRelativeTime(it)}" } ?: "No checkpoints yet",
-                            onClick = { onOpenTab("changes") },
-                            chevron = true,
-                        )
-                        ProjectStatRow(
-                            label = "Open pull requests",
-                            value = when {
-                                gitHubStats == null -> "Checking…"
-                                gitHubStats?.repoFullName == null -> "Not linked to GitHub"
-                                gitHubStats?.openPullRequests == null -> "Sign in to GitHub to load"
-                                gitHubStats?.openPullRequests == 0 -> "None open"
-                                else -> "${gitHubStats?.openPullRequests} waiting for review"
-                            },
-                            badge = gitHubStats?.openPullRequests?.takeIf { it > 0 }?.toString(),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProjectStatRow(label: String, value: String, onClick: (() -> Unit)? = null, badge: String? = null, chevron: Boolean = false) {
-    Row(
-        modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-        Spacer(Modifier.width(12.dp))
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-        if (badge != null) {
-            Spacer(Modifier.width(6.dp))
-            DetailBadge(badge)
-        }
-        if (chevron) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 
@@ -6302,16 +6056,6 @@ private fun WorkspaceScreen(
             checkpoint.label.startsWith("Pre-task baseline") && checkpoint.timestamp >= startedAt
         }
     }
-    // Project-detail quick actions ask for a tab by name; apply once, then clear.
-    LaunchedEffect(state.workspaceTabRequest) {
-        when (state.workspaceTabRequest) {
-            "terminal" -> selectedTab = WorkspaceTab.TERMINAL
-            "files" -> selectedTab = WorkspaceTab.FILES
-            "changes" -> selectedTab = WorkspaceTab.CHANGES
-            "chat" -> selectedTab = WorkspaceTab.CHAT
-        }
-        if (state.workspaceTabRequest != null) viewModel?.consumeWorkspaceTabRequest()
-    }
     // CDP live entry (Phase A): the agent's attached browser tab, if any.
     // Null when no attach file exists. The floating live-browser button and
     // the bottom Browser nav both land on the attached tab through this.
@@ -6672,6 +6416,26 @@ private fun WorkspaceScreen(
                         )
                     }
                 }
+            }
+            // Workspace tabs are visible here, not buried in the header
+            // menu: one tap switches tabs, Chats opens the chat list.
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WorkspaceTab.entries.forEach { tab ->
+                    FilterChip(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        label = { Text(tab.label, fontSize = 12.sp) },
+                        leadingIcon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                }
+                AssistChip(
+                    onClick = { showChats = true },
+                    label = { Text("Chats", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                )
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
