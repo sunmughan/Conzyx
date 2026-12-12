@@ -6417,26 +6417,6 @@ private fun WorkspaceScreen(
                     }
                 }
             }
-            // Workspace tabs are visible here, not buried in the header
-            // menu: one tap switches tabs, Chats opens the chat list.
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                WorkspaceTab.entries.forEach { tab ->
-                    FilterChip(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        label = { Text(tab.label, fontSize = 12.sp) },
-                        leadingIcon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-                AssistChip(
-                    onClick = { showChats = true },
-                    label = { Text("Chats", fontSize = 12.sp) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                )
-            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
                 WorkspaceTab.CHAT -> ChatTab(
@@ -9519,8 +9499,8 @@ private fun MessageBubble(
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
         Surface(
-            // Artifact: the user chat bubble is the orange accent.
-            color = if (message.fromUser) PocketOrange else MaterialTheme.colorScheme.surface,
+            // User and AI bubbles share one style: same surface, same text.
+            color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth(if (message.fromUser) .82f else .92f),
         ) {
@@ -9549,7 +9529,7 @@ private fun MessageBubble(
                     MarkdownText(
                         markdown = if (roadmapOnly) roadmapIntro else displayText,
                         modifier = Modifier.padding(start = 14.dp, end = 44.dp),
-                        color = if (message.fromUser) Color(0xFF241107) else MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onSurface,
                         onOpenUri = fileLinkHandler,
                     )
                 } else SelectionContainer {
@@ -9557,7 +9537,7 @@ private fun MessageBubble(
                         MarkdownText(
                             markdown = message.text,
                             modifier = Modifier.padding(start = 14.dp, end = 44.dp),
-                            color = Color(0xFF241107),
+                            color = MaterialTheme.colorScheme.onSurface,
                             onOpenUri = fileLinkHandler,
                         )
                     } else if (isStreaming) {
@@ -9601,8 +9581,7 @@ private fun MessageBubble(
                         Icon(
                             imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                             contentDescription = if (message.fromUser) "Copy prompt" else "Copy response",
-                            tint = if (message.fromUser) Color(0xFF241107).copy(alpha = 0.7f)
-                            else if (copied) MaterialTheme.colorScheme.primary
+                            tint = if (copied) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.size(15.dp),
                         )
