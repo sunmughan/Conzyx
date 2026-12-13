@@ -2629,6 +2629,12 @@ private fun StartupErrorScreen(
 
 private fun formatMegabytes(bytes: Long): String = "%.1f MB".format(bytes / 1_048_576.0)
 
+// Download progress in MB alone reads "0.0 MB · 0%" for the first ~50 KB
+// and on slow links for minutes, which looks exactly like a stuck
+// download. Show KB until the first megabyte so movement is visible.
+private fun formatDownloadBytes(bytes: Long): String =
+    if (bytes < 1_048_576) "${bytes / 1024} KB" else formatMegabytes(bytes)
+
 @OptIn(ExperimentalMaterial3Api::class)
 // Artifact Drawer: avatar + name + close, "Conzyx" title, Home / Agents /
 // GitHub destinations, My Tricks with the real
@@ -5190,7 +5196,7 @@ private fun ProjectsScreen(
                         if (total > 0) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                         else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text(
-                            if (total > 0) "Downloading ${formatMegabytes(downloaded)} / ${formatMegabytes(total)} · ${(progress * 100).toInt()}%" else "Downloading ${formatMegabytes(downloaded)}",
+                            if (total > 0) "Downloading ${formatDownloadBytes(downloaded)} / ${formatMegabytes(total)} · ${(progress * 100).toInt()}%" else "Downloading ${formatDownloadBytes(downloaded)}",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -5219,7 +5225,7 @@ private fun ProjectsScreen(
                             },
                             modifier = Modifier.height(52.dp),
                         ) {
-                            Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; else -> "Update now" })
+                            Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; state.appUpdateError != null -> "Retry update"; else -> "Update now" })
                         }
                     }
                 }

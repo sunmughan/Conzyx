@@ -224,23 +224,15 @@ class AppUpdater(
         val target = File(directory, "mobile-harness-${BuildConfig.APP_VARIANT}.apk")
 
         val resumeFrom = if (partial.exists()) partial.length() else 0L
-        val (stream, totalBytes, startOffset) = openDownloadStream(info.apkUrl, info.sizeBytes, resumeFrom)
-        val append = startOffset > 0
-        try {
-            java.io.FileOutputStream(partial, append).use { output ->
-                val buffer = ByteArray(128 * 1024)
-                var downloaded = startOffset
-                while (true) {
-                    val count = stream.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
-                    downloaded += count
-                    progress(downloaded, totalBytes)
-                }
-            }
-        } finally {
-            activeDownloadConnection = null
-            stream.close()
+        // A partial that already holds every byte (download finished but
+        // the process died before verify/install) must not go back to the
+        // network: Range: bytes=<full-size>- is answered 416, and the old
+        // code threw that error on every retry without ever clearing the
+        // partial — a permanent failure loop. Verify what is on disk
+        // instead; the catch below deletes it if it does not verify.
+        if (resumeAction(resumeFrom, info.sizeBytes) != ResumeAction.ALREADY_COMPLETE) {
+            progress(resumeFrom, maxOf(info.sizeBytes, resumeFrom))
+            downloadToPartial(info, partial, resumeFrom, progress)
         }
 
         try {
@@ -259,6 +251,73 @@ class AppUpdater(
         if (target.exists()) target.delete()
         check(partial.renameTo(target)) { "Could not prepare the downloaded update" }
         return target
+    }
+
+    enum class ResumeAction { FRESH, RESUME, ALREADY_COMPLETE }
+
+    /**
+     * Streams the APK into [partial], resuming from [resumeFrom] when the
+     * server honors Range. A stall watchdog disconnects the connection
+     * when no byte has arrived for [STALL_TIMEOUT_MS]: connect/read
+     * timeouts alone left the UI sitting at "0.0 MB · 0%" with no error
+     * and no way to tell connecting from dead (DNS is outside
+     * connectTimeout, and a slow trickle resets readTimeout forever).
+     * The watchdog turns every stall into a visible, retryable error.
+     */
+    private fun downloadToPartial(
+        info: AppUpdateInfo,
+        partial: File,
+        resumeFrom: Long,
+        progress: (Long, Long) -> Unit,
+    ) {
+        val lastBytes = java.util.concurrent.atomic.AtomicLong(resumeFrom)
+        val lastProgressAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Thread {
+            while (!finished.get()) {
+                Thread.sleep(5_000)
+                if (!finished.get() && System.currentTimeMillis() - lastProgressAt.get() > STALL_TIMEOUT_MS) {
+                    activeDownloadConnection?.disconnect()
+                    break
+                }
+            }
+        }.apply { isDaemon = true; name = "app-update-stall-watchdog"; start() }
+        try {
+            val (stream, totalBytes, startOffset) = openDownloadStream(info.apkUrl, info.sizeBytes, resumeFrom)
+            try {
+                java.io.FileOutputStream(partial, startOffset > 0).use { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    var downloaded = startOffset
+                    lastBytes.set(downloaded)
+                    lastProgressAt.set(System.currentTimeMillis())
+                    progress(downloaded, totalBytes)
+                    while (true) {
+                        val count = stream.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        downloaded += count
+                        if (downloaded != lastBytes.get()) {
+                            lastBytes.set(downloaded)
+                            lastProgressAt.set(System.currentTimeMillis())
+                        }
+                        progress(downloaded, totalBytes)
+                    }
+                }
+            } finally {
+                stream.close()
+            }
+        } catch (e: java.io.IOException) {
+            // Raw socket errors surface as "timeout" or null in the UI;
+            // say what happened and that retrying resumes the partial.
+            throw java.io.IOException(
+                "Update download stalled or failed (${e.message ?: e.javaClass.simpleName}). " +
+                    "Check your connection and tap Retry update — the download resumes where it stopped.",
+                e,
+            )
+        } finally {
+            finished.set(true)
+            activeDownloadConnection = null
+        }
     }
 
     private val redirectStatusCodes = setOf(
@@ -298,7 +357,27 @@ class AppUpdater(
      * at (0 when the server ignored the Range request).
      */
     private fun openDownloadStream(urlStr: String, fallbackSize: Long, resumeFrom: Long = 0L): Triple<InputStream, Long, Long> {
-        val connection = openConnectionFollowingRedirects(urlStr) { hopUrl, conn ->
+        val connection = openDownloadConnection(urlStr, resumeFrom)
+        val code = connection.responseCode
+        if (code == 416 && resumeFrom > 0) {
+            // Range not satisfiable: the partial is at/past the real end
+            // (complete or stale). Restart from zero instead of failing
+            // every retry the same way.
+            connection.disconnect()
+            return openDownloadStream(urlStr, fallbackSize, resumeFrom = 0L)
+        }
+        check(code in 200..299) { "Update download failed (HTTP $code)" }
+        val startOffset = if (code == HttpURLConnection.HTTP_PARTIAL) resumeFrom else 0L
+        val remaining = connection.contentLengthLong.takeIf { it > 0 }
+        val total = if (remaining != null) startOffset + remaining else maxOf(fallbackSize, startOffset)
+        return Triple(connection.inputStream, total, startOffset)
+    }
+
+    private fun openDownloadConnection(urlStr: String, resumeFrom: Long): HttpURLConnection =
+        openConnectionFollowingRedirects(urlStr) { hopUrl, conn ->
+            // Publish before connecting so cancel/watchdog can interrupt
+            // the connect phase too, not only the read loop.
+            activeDownloadConnection = conn
             conn.connectTimeout = 15_000
             conn.readTimeout = 30_000
             if (authToken.isNotBlank() && isGitHubDomain(hopUrl)) {
@@ -309,14 +388,6 @@ class AppUpdater(
                 conn.setRequestProperty("Range", "bytes=$resumeFrom-")
             }
         }
-        val code = connection.responseCode
-        check(code in 200..299) { "Update download failed (HTTP $code)" }
-        val startOffset = if (code == HttpURLConnection.HTTP_PARTIAL) resumeFrom else 0L
-        val remaining = connection.contentLengthLong.takeIf { it > 0 }
-        val total = if (remaining != null) startOffset + remaining else maxOf(fallbackSize, startOffset)
-        activeDownloadConnection = connection
-        return Triple(connection.inputStream, total, startOffset)
-    }
 
     private fun fetchStringWithAuth(urlStr: String): String? {
         return try {
@@ -358,6 +429,14 @@ class AppUpdater(
         .digest(bytes).joinToString("") { "%02x".format(it) }
 
     companion object {
+        /** No byte for this long = stalled download, fail loudly. */
+        const val STALL_TIMEOUT_MS = 45_000L
+
+        fun resumeAction(partialBytes: Long, sizeBytes: Long): ResumeAction = when {
+            sizeBytes > 0 && partialBytes >= sizeBytes -> ResumeAction.ALREADY_COMPLETE
+            partialBytes > 0 -> ResumeAction.RESUME
+            else -> ResumeAction.FRESH
+        }
         /**
          * The single decision point for GitHub self-update: allowed everywhere
          * except Google Play builds. [AppUpdater.check] and [AppUpdater.download]

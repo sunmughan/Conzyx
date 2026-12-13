@@ -132,6 +132,22 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun testResumeAction() {
+        // No partial: fresh download.
+        assertEquals(AppUpdater.ResumeAction.FRESH, AppUpdater.resumeAction(0, 10_675_977))
+        // Partial smaller than the APK: resume with Range.
+        assertEquals(AppUpdater.ResumeAction.RESUME, AppUpdater.resumeAction(5_000_000, 10_675_977))
+        // Partial already holds every byte: verify on disk, never send
+        // Range: bytes=<full-size>- (GitHub answers 416 and every retry
+        // failed the same way without clearing the partial).
+        assertEquals(AppUpdater.ResumeAction.ALREADY_COMPLETE, AppUpdater.resumeAction(10_675_977, 10_675_977))
+        assertEquals(AppUpdater.ResumeAction.ALREADY_COMPLETE, AppUpdater.resumeAction(11_000_000, 10_675_977))
+        // Unknown size: resume and let the 416 retry-fresh path decide.
+        assertEquals(AppUpdater.ResumeAction.RESUME, AppUpdater.resumeAction(5_000_000, -1))
+        assertEquals(AppUpdater.ResumeAction.FRESH, AppUpdater.resumeAction(0, -1))
+    }
+
+    @Test
     fun testSelfUpdateDisallowedOnPlayBuilds() {
         // QA C5: a Google Play build must never offer or fetch a GitHub APK.
         // check() and download() both consult this single decision point.
