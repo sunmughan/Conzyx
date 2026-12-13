@@ -125,7 +125,6 @@ import com.codeair.mhe.model.RoleAgent
 import com.codeair.mhe.model.RoleTool
 import com.codeair.mhe.model.TeamStepStatus
 import com.codeair.mhe.model.builtinRoleAgents
-import com.codeair.mhe.model.filterRoleAgents
 import com.codeair.mhe.model.formatTeamLogTime
 import com.codeair.mhe.model.roleToolsFor
 import com.codeair.mhe.model.teamRoleOrder
@@ -224,19 +223,18 @@ internal fun recentRunSubtitle(session: PersistedAgentSession): String {
 }
 
 /**
- * Agents is one purpose per screen (HTML §4 already draws them apart):
- * LIST is the agents list, DETAIL is one agent with its engine and run
- * controls, RUN is the live run, TEAM is team execution, SETUP is the
- * engine, provider, model and update setup. Nothing is hidden: every
- * section of the old single screen lives on exactly one of these.
+ * Agents hub sub-screens: the list, one agent's screen (detail, live
+ * run, and agent setup together, so tapping an agent opens its
+ * configuration directly), and the team screen reached from the list.
+ * One screen, one purpose. Back goes to the parent below.
  */
-internal enum class AgentSubScreen { LIST, DETAIL, RUN, TEAM, SETUP }
+internal enum class AgentSubScreen { LIST, DETAIL, TEAM }
 
 /** Back goes to the screen the user came from; LIST is the entry. Pure. */
 internal fun agentSubScreenParent(sub: AgentSubScreen): AgentSubScreen? = when (sub) {
     AgentSubScreen.LIST -> null
     AgentSubScreen.DETAIL -> AgentSubScreen.LIST
-    AgentSubScreen.RUN, AgentSubScreen.TEAM, AgentSubScreen.SETUP -> AgentSubScreen.DETAIL
+    AgentSubScreen.TEAM -> AgentSubScreen.LIST
 }
 
 /**
@@ -334,7 +332,6 @@ fun AgentScreen(
     var antigravityCode by rememberSaveable { mutableStateOf("") }
     var viewedAgent by rememberSaveable { mutableStateOf(state.agentKind) }
     var viewedRoleId by rememberSaveable { mutableStateOf("builder") }
-    var roleSearch by rememberSaveable { mutableStateOf("") }
     var showAddRole by rememberSaveable { mutableStateOf(false) }
     var subScreen by rememberSaveable { mutableStateOf(AgentSubScreen.LIST) }
     BackHandler(enabled = subScreen != AgentSubScreen.LIST) {
@@ -343,7 +340,7 @@ fun AgentScreen(
     val allRoles = remember(state.customRoleAgents) { builtinRoleAgents() + state.customRoleAgents }
     val viewedRole = allRoles.firstOrNull { it.id == viewedRoleId } ?: allRoles.first()
     // Model text for the viewed role, shared by the detail section and the
-    // Engine setup row, so both stay in sync.
+    // Agent setup section, so both stay in sync.
     val detailModelText = when {
         (viewedRole.provider ?: state.agentKind) == AgentKind.ANTIGRAVITY ->
             formatAntigravityModelName(state.antigravityModel.ifBlank { "Select model" })
@@ -859,11 +856,28 @@ fun AgentScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
-                menuItems = listOf(
-                    HeaderMenuItem("New chat") { onNewChat() },
-                    HeaderMenuItem("Open project chat") { onOpenProjectChat() },
-                    HeaderMenuItem("Project settings") { onOpenProjectSettings() },
-                ),
+                // Menu matches the screen showing: no chat actions on
+                // the Agents screens.
+                menuItems = when (subScreen) {
+                    AgentSubScreen.LIST -> listOf(
+                        HeaderMenuItem("Add agent") { showAddRole = true },
+                        HeaderMenuItem("Team") { subScreen = AgentSubScreen.TEAM },
+                    )
+                    AgentSubScreen.DETAIL -> buildList {
+                        add(HeaderMenuItem("Check for updates") { onCheckAgentUpdates() })
+                        if (viewedRole.custom) {
+                            add(
+                                HeaderMenuItem("Remove agent") {
+                                    onRemoveRole(viewedRole.id)
+                                    subScreen = AgentSubScreen.LIST
+                                },
+                            )
+                        }
+                    }
+                    AgentSubScreen.TEAM -> listOf(
+                        HeaderMenuItem("Open team chat") { onOpenTeamChat() },
+                    )
+                },
                 isWorking = state.isRunning,
             )
         },
@@ -878,23 +892,30 @@ fun AgentScreen(
         ) {
             when (subScreen) {
                 AgentSubScreen.LIST -> {
-                    // ── 1. Role agents list (HTML §4): the role list leads the
-                    // screen, as in the design; the provider selector below picks
-                    // the engine the roles run on. One row per role preset with a
-                    // Ready / Idle badge, a search field, and a "+" that adds a
-                    // custom role preset.
+                    // ── 1. Agents list: one row per agent with a Ready /
+                    // Idle badge and a "+" that adds a custom agent.
+                    // Tapping a row opens that agent's configuration
+                    // directly.
                     item {
                         AgentListSection(
                             state = state,
-                            roles = filterRoleAgents(allRoles, roleSearch),
-                            searchQuery = roleSearch,
-                            onSearch = { roleSearch = it },
+                            roles = allRoles,
                             onAddRole = { showAddRole = true },
-                            onView = { role -> viewedRoleId = role.id; subScreen = AgentSubScreen.DETAIL },
-                            onRunRole = onRunRole,
+                            onView = { role ->
+                                viewedRoleId = role.id
+                                viewedAgent = role.provider ?: state.agentKind
+                                subScreen = AgentSubScreen.DETAIL
+                            },
                             onRemoveRole = onRemoveRole,
-                            viewedRole = viewedRole,
                             activeRoleId = viewedRoleId,
+                        )
+                    }
+                    // Team is its own thing, reached from the list, not
+                    // stuffed under one agent.
+                    item {
+                        AgentNavRow(
+                            title = "Team",
+                            onClick = { subScreen = AgentSubScreen.TEAM },
                         )
                     }
                     if (showAddRole) {
@@ -1121,7 +1142,7 @@ fun AgentScreen(
                                 )
                                 when (runState) {
                                     AgentRunButtonState.IDLE -> Button(
-                                        onClick = { onRunAgent(viewedAgent) },
+                                        onClick = { onRunRole(viewedRole) },
                                         enabled = state.agentInstalling == null,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = PocketOrange,
@@ -1131,7 +1152,7 @@ fun AgentScreen(
                                         shape = RoundedCornerShape(12.dp),
                                     ) {
                                         Text(
-                                            "Run agent",
+                                            "Run ${viewedRole.name}",
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             softWrap = false,
@@ -1139,7 +1160,7 @@ fun AgentScreen(
                                         )
                                     }
                                     AgentRunButtonState.DONE -> Button(
-                                        onClick = { onRunAgent(viewedAgent) },
+                                        onClick = { onRunRole(viewedRole) },
                                         enabled = state.agentInstalling == null,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -1262,71 +1283,30 @@ fun AgentScreen(
                             state = state,
                             viewedRole = viewedRole,
                             modelText = detailModelText,
-                            onRunRole = onRunRole,
                         )
                     }
-                    item {
-                        AgentNavRow(
-                            title = "Agent run",
-                            onClick = { subScreen = AgentSubScreen.RUN },
-                        )
+                    // Live run steps belong on the agent screen itself,
+                    // shown only while a run is actually going.
+                    if (state.isRunning || state.liveProcess.isNotEmpty()) {
+                        item {
+                            AgentRunSection(
+                                state = state,
+                                onRunAgent = onRunAgent,
+                                onStopRun = onStopRun,
+                                onRunInBackground = { onRunAgentInBackground(state.agentKind) },
+                            )
+                        }
                     }
+                    // Agent setup lives on this same screen: tapping an
+                    // agent opens its configuration directly, no hunting
+                    // through intermediate rows.
                     item {
-                        AgentNavRow(
-                            title = "Team",
-                            onClick = { subScreen = AgentSubScreen.TEAM },
-                        )
-                    }
-                    item {
-                        AgentNavRow(
-                            title = "Engine setup",
-                            onClick = { subScreen = AgentSubScreen.SETUP },
-                        )
-                    }
-                }
-                AgentSubScreen.RUN -> {
-                    item {
-                        AgentSubScreenBar(
-                            title = "Agent run",
-                            onBack = { subScreen = AgentSubScreen.DETAIL },
-                        )
-                    }
-                    // ── 1d. Agent run (HTML §4): live steps for the real
-                    // current run, with Stop run and Run in background.
-                    item {
-                        AgentRunSection(
-                            state = state,
-                            onRunAgent = onRunAgent,
-                            onStopRun = onStopRun,
-                            onRunInBackground = { onRunAgentInBackground(state.agentKind) },
-                        )
-                    }
-                }
-                AgentSubScreen.TEAM -> {
-                    item {
-                        AgentSubScreenBar(
-                            title = "Team",
-                            onBack = { subScreen = AgentSubScreen.DETAIL },
-                        )
-                    }
-                    // ── 1e. Team execution / status (HTML §4): Builder →
-                    // Tester → Reviewer in order through the real orchestrator,
-                    // with shared context, a timestamped team log, team chat,
-                    // and Stop team.
-                    item {
-                        TeamStatusSection(
-                            state = state,
-                            onStartTeam = onStartTeam,
-                            onStopTeam = onStopTeam,
-                            onOpenTeamChat = onOpenTeamChat,
-                        )
-                    }
-                }
-                AgentSubScreen.SETUP -> {
-                    item {
-                        AgentSubScreenBar(
-                            title = "Engine setup",
-                            onBack = { subScreen = AgentSubScreen.DETAIL },
+                        Text(
+                            "Agent setup",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     // ── 2. Primary Configuration Card (Antigravity OR Custom OR Provider) ──
@@ -1584,6 +1564,26 @@ fun AgentScreen(
                         }
                     }
                 }
+                AgentSubScreen.TEAM -> {
+                    item {
+                        AgentSubScreenBar(
+                            title = "Team",
+                            onBack = { subScreen = AgentSubScreen.LIST },
+                        )
+                    }
+                    // ── 1e. Team execution / status (HTML §4): Builder →
+                    // Tester → Reviewer in order through the real orchestrator,
+                    // with shared context, a timestamped team log, team chat,
+                    // and Stop team.
+                    item {
+                        TeamStatusSection(
+                            state = state,
+                            onStartTeam = onStartTeam,
+                            onStopTeam = onStopTeam,
+                            onOpenTeamChat = onOpenTeamChat,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1652,23 +1652,18 @@ private fun AgentNavRow(title: String, onClick: () -> Unit) {
 
 
 /**
- * HTML §4 Agents list: one row per role agent (a preset over a real
- * provider) with a Ready / Idle badge from its provider's real install
- * state, a search field that really filters, and a "+" that adds a
- * custom role preset. Rows select the role; Run starts a run with
- * that role's instructions on its provider.
+ * Agents list: one row per agent (a preset over a real provider) with
+ * a Ready / Idle badge from its provider's real install state and a
+ * "+" that adds a custom agent. Tapping a row opens that agent's
+ * configuration screen directly.
  */
 @Composable
 private fun AgentListSection(
     state: AppUiState,
     roles: List<RoleAgent>,
-    searchQuery: String,
-    onSearch: (String) -> Unit,
     onAddRole: () -> Unit,
     onView: (RoleAgent) -> Unit,
-    onRunRole: (RoleAgent) -> Unit,
     onRemoveRole: (String) -> Unit,
-    viewedRole: RoleAgent? = null,
     activeRoleId: String? = null,
 ) {
     Surface(
@@ -1690,22 +1685,6 @@ private fun AgentListSection(
                 IconButton(onClick = onAddRole, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Default.Add, contentDescription = "Add agent", modifier = Modifier.size(18.dp))
                 }
-            }
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearch,
-                placeholder = { Text("Search agents", fontSize = 13.sp, maxLines = 1) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-            )
-            if (roles.isEmpty()) {
-                Text(
-                    "No agents match \"$searchQuery\".",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             roles.forEach { role ->
                 val provider = role.provider ?: state.agentKind
@@ -1752,27 +1731,6 @@ private fun AgentListSection(
                         }
                     }
                 }
-            }
-            // HTML §4: one green "Run an agent" button runs the viewed role, below the rows.
-            val runTarget = viewedRole ?: roles.firstOrNull()
-            Button(
-                onClick = { runTarget?.let { onRunRole(it) } },
-                enabled = runTarget != null,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PocketOrange,
-                    contentColor = Color(0xFF0D0D0D),
-                ),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    "Run an agent",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                )
             }
         }
     }
@@ -1875,7 +1833,7 @@ private fun AddRoleDialog(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelText: String, onRunRole: (RoleAgent) -> Unit) {
+private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelText: String) {
     val provider = viewedRole.provider ?: state.agentKind
     val githubConnected = state.githubAuthStatus == GitHubAuthStatus.CONNECTED
     val tools = roleToolsFor(
@@ -2024,24 +1982,6 @@ private fun AgentDetailSection(state: AppUiState, viewedRole: RoleAgent, modelTe
                 lineHeight = 15.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
-                onClick = { onRunRole(viewedRole) },
-                enabled = !state.terminalAccessBlocked && state.agentInstalling == null,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PocketOrange,
-                    contentColor = Color(0xFF0D0D0D),
-                ),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Text(
-                    "Run ${viewedRole.name}",
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

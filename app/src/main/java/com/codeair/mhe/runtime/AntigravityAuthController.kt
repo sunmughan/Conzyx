@@ -14,6 +14,30 @@ import kotlinx.coroutines.withContext
 internal fun sanitizeAntigravityEmail(email: String): String =
     email.lowercase().replace(Regex("[^a-z0-9._-]"), "_")
 
+/**
+ * A saved Antigravity session survives closing the app: on reopen it is
+ * restored from the credential on disk instead of demanding a fresh
+ * sign-in. Only a credential the provider actually rejected (marked
+ * auth-expired when a run fails with an auth error) needs reconnecting.
+ */
+internal fun shouldRestoreAntigravitySession(credentialValid: Boolean, authExpired: Boolean): Boolean =
+    credentialValid && !authExpired
+
+/**
+ * A sign-in attempt that never produces the browser URL (or never
+ * finishes after the code is pasted) must fail loudly with a working
+ * Reconnect, never sit alive forever swallowing reconnect taps.
+ */
+internal fun antigravityLoginTimedOut(
+    startedAtMillis: Long,
+    nowMillis: Long,
+    status: AntigravityAuthStatus,
+): Boolean = when (status) {
+    AntigravityAuthStatus.STARTING -> nowMillis - startedAtMillis > 60_000
+    AntigravityAuthStatus.COMPLETING -> nowMillis - startedAtMillis > 120_000
+    else -> false
+}
+
 internal fun antigravityAccountFolderName(email: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
         .digest(email.lowercase().toByteArray(Charsets.UTF_8))
@@ -41,6 +65,7 @@ class AntigravityAuthController(
     private val logoutOutput = File(context.cacheDir, "antigravity-logout-output.log")
     @Volatile private var process: Process? = null
     @Volatile private var codeSubmitted = false
+    @Volatile private var codeSubmittedAtMillis = 0L
 
     private val prefs = context.getSharedPreferences("antigravity_auth_store", Context.MODE_PRIVATE)
 
@@ -281,6 +306,49 @@ class AntigravityAuthController(
             accounts = accounts,
             autoRoundRobin = isAutoRoundRobin(),
         )
+        restoreSavedSession(accounts, initiallySignedIn)
+    }
+
+    /**
+     * Closing and reopening the app must not expire the session. The
+     * credential on disk is the session: if it is still valid and the
+     * provider has not rejected it, come back signed in (repairing the
+     * signed-in preference if it drifted). If the official credential
+     * file is gone but the active account's saved copy is valid, put it
+     * back. Only when no valid credential exists anywhere is the user
+     * really signed out.
+     */
+    private fun restoreSavedSession(accounts: List<AntigravityAccount>, initiallySignedIn: Boolean) {
+        val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
+        if (active != null && shouldRestoreAntigravitySession(
+                isCredentialValid(officialCredentialFile()),
+                active.isAuthExpired,
+            )
+        ) {
+            onSignedInChanged(true, active.email)
+            mutableState.value = mutableState.value.copy(
+                status = AntigravityAuthStatus.SIGNED_IN,
+                message = "Connected as ${active.email}",
+                accountEmail = active.email,
+            )
+            return
+        }
+        if (active != null && !active.isAuthExpired &&
+            isCredentialValid(accountCredentialFile(active.email)) &&
+            activateAccount(active.email)
+        ) {
+            return
+        }
+        val anyUsableCredential = isCredentialValid(officialCredentialFile()) ||
+            accounts.any { !it.isAuthExpired && isCredentialValid(accountCredentialFile(it.email)) }
+        if (initiallySignedIn && !anyUsableCredential) {
+            onSignedInChanged(false, null)
+            mutableState.value = mutableState.value.copy(
+                status = AntigravityAuthStatus.SIGNED_OUT,
+                message = null,
+                accountEmail = null,
+            )
+        }
     }
 
     private fun officialCredentialFile() = File(
@@ -291,15 +359,25 @@ class AntigravityAuthController(
     fun hasOfficialCredential(): Boolean = officialCredentialFile().isFile
 
     suspend fun beginLogin() = withContext(Dispatchers.IO) {
-        if (process?.isAlive == true) return@withContext
+        // Reconnect works in place: an explicit sign-in always replaces
+        // any earlier attempt. The old early-return left a stuck agy
+        // process alive forever, so reconnect taps did nothing until
+        // the whole app was closed and reopened.
+        process?.let { stale -> if (stale.isAlive) stale.destroy() }
+        process = null
         if (!installer.isAgentInstalled(com.codeair.mhe.model.AgentKind.ANTIGRAVITY)) {
-            mutableState.value = AntigravityAuthState(
-                AntigravityAuthStatus.ERROR,
+            mutableState.value = mutableState.value.copy(
+                status = AntigravityAuthStatus.ERROR,
+                authorizationUrl = null,
                 message = "Install Antigravity CLI before signing in.",
             )
             return@withContext
         }
-        mutableState.value = AntigravityAuthState(AntigravityAuthStatus.STARTING, message = "Starting Google sign-in…")
+        mutableState.value = mutableState.value.copy(
+            status = AntigravityAuthStatus.STARTING,
+            authorizationUrl = null,
+            message = "Starting Google sign-in…",
+        )
         codeSubmitted = false
         authOutput.delete()
         val runtime = installer.installedRuntime()
@@ -325,6 +403,7 @@ class AntigravityAuthController(
             extraBinds = installer.antigravityCredentialBinds(),
         )
         process = running
+        val loginStartedAt = System.currentTimeMillis()
         val native = running as? NativeSpawnProcess ?: error("Unsupported Antigravity authentication process")
         var offset = 0L
         val output = StringBuilder()
@@ -337,6 +416,17 @@ class AntigravityAuthController(
         var workspaceTrustCompleted = false
         try {
             while (running.isAlive || native.outputFile.length() > offset) {
+                // A newer sign-in attempt replaced this one; stop
+                // touching shared state.
+                if (process !== running) break
+                val phaseStartedAt = if (mutableState.value.status == AntigravityAuthStatus.COMPLETING) {
+                    maxOf(loginStartedAt, codeSubmittedAtMillis)
+                } else {
+                    loginStartedAt
+                }
+                if (antigravityLoginTimedOut(phaseStartedAt, System.currentTimeMillis(), mutableState.value.status)) {
+                    error("Google sign-in did not finish. Tap Reconnect to try again.")
+                }
                 val available = native.outputFile.length() - offset
                 if (available <= 0) {
                     delay(80)
@@ -388,8 +478,8 @@ class AntigravityAuthController(
                 }
                 val url = extractGoogleOAuthUrl(clean)
                 if (url != null && mutableState.value.authorizationUrl == null) {
-                    mutableState.value = AntigravityAuthState(
-                        AntigravityAuthStatus.AWAITING_CODE,
+                    mutableState.value = mutableState.value.copy(
+                        status = AntigravityAuthStatus.AWAITING_CODE,
                         authorizationUrl = url,
                         message = "Finish signing in with Google, then paste the one-time code.",
                     )
@@ -473,9 +563,10 @@ class AntigravityAuthController(
                 error("Antigravity login closed before producing an authorization URL (exit $exit).")
             }
         } catch (error: Throwable) {
-            if (mutableState.value.status != AntigravityAuthStatus.SIGNED_IN) {
-                mutableState.value = AntigravityAuthState(
-                    AntigravityAuthStatus.ERROR,
+            if (process === running && mutableState.value.status != AntigravityAuthStatus.SIGNED_IN) {
+                mutableState.value = mutableState.value.copy(
+                    status = AntigravityAuthStatus.ERROR,
+                    authorizationUrl = null,
                     message = error.message?.take(240) ?: "Antigravity sign-in failed",
                 )
             }
@@ -483,8 +574,10 @@ class AntigravityAuthController(
             if (running.isAlive) running.destroy()
             runCatching { running.outputStream.close() }
             native.outputFile.delete() // OAuth terminal output is intentionally ephemeral.
-            process = null
-            codeSubmitted = false
+            if (process === running) {
+                process = null
+                codeSubmitted = false
+            }
         }
     }
 
@@ -498,6 +591,7 @@ class AntigravityAuthController(
         running.outputStream.write((value + "\r\n").toByteArray())
         running.outputStream.flush()
         codeSubmitted = true
+        codeSubmittedAtMillis = System.currentTimeMillis()
         mutableState.value = mutableState.value.copy(
             status = AntigravityAuthStatus.COMPLETING,
             message = "Completing Google sign-in…",
@@ -559,6 +653,10 @@ class AntigravityAuthController(
     }
 
     fun invalidateSession(message: String) {
+        // The provider rejected this credential: mark it so the
+        // restore-on-reopen path does not resurrect a dead session.
+        // Reconnect stays available in place from the error state.
+        markCurrentAccountAuthExpired()
         onSignedInChanged(false, null)
         mutableState.value = mutableState.value.copy(status = AntigravityAuthStatus.ERROR, message = message)
     }

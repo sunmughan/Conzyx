@@ -934,11 +934,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        if (antigravityAuthController.hasOfficialCredential() &&
-            (!preferences.antigravitySignedIn || preferences.antigravityAccountEmail.isBlank())
-        ) {
-            viewModelScope.launch { antigravityAuthController.beginLogin() }
-        }
+        // No sign-in process is spawned at startup: the controller
+        // restores a saved session from the credential on disk, and a
+        // genuinely expired session reconnects in place on tap. The old
+        // auto-login left an agy process waiting for a code, which then
+        // swallowed every reconnect tap until the app was restarted.
         if (!preferences.legacySeededCredentialRemoved) {
             vault.remove(ProviderKind.CUSTOM.name)
             preferences.legacySeededCredentialRemoved = true

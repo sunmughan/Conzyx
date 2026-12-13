@@ -347,3 +347,56 @@ class AntigravityMultiAccountTest {
         assertTrue(name.isNotBlank())
     }
 }
+
+/**
+ * Session persistence across app close/reopen and in-place reconnect:
+ * a valid saved credential restores signed-in, a provider-rejected
+ * (auth-expired) one does not, and a stuck sign-in attempt times out
+ * into a reconnectable error instead of swallowing reconnect taps.
+ */
+class AntigravitySessionRestoreTest {
+
+    @Test
+    fun `valid credential restores session on reopen`() {
+        assertTrue(shouldRestoreAntigravitySession(credentialValid = true, authExpired = false))
+    }
+
+    @Test
+    fun `auth expired credential does not restore`() {
+        assertFalse(shouldRestoreAntigravitySession(credentialValid = true, authExpired = true))
+    }
+
+    @Test
+    fun `missing credential does not restore`() {
+        assertFalse(shouldRestoreAntigravitySession(credentialValid = false, authExpired = false))
+        assertFalse(shouldRestoreAntigravitySession(credentialValid = false, authExpired = true))
+    }
+
+    @Test
+    fun `starting sign-in times out after a minute`() {
+        val start = 1_000_000L
+        assertFalse(antigravityLoginTimedOut(start, start + 59_000, AntigravityAuthStatus.STARTING))
+        assertTrue(antigravityLoginTimedOut(start, start + 61_000, AntigravityAuthStatus.STARTING))
+    }
+
+    @Test
+    fun `awaiting code never times out while user is in browser`() {
+        val start = 1_000_000L
+        assertFalse(antigravityLoginTimedOut(start, start + 3_600_000, AntigravityAuthStatus.AWAITING_CODE))
+    }
+
+    @Test
+    fun `completing times out after two minutes`() {
+        val start = 1_000_000L
+        assertFalse(antigravityLoginTimedOut(start, start + 119_000, AntigravityAuthStatus.COMPLETING))
+        assertTrue(antigravityLoginTimedOut(start, start + 121_000, AntigravityAuthStatus.COMPLETING))
+    }
+
+    @Test
+    fun `signed in and error states never time out`() {
+        val start = 1_000_000L
+        assertFalse(antigravityLoginTimedOut(start, start + 3_600_000, AntigravityAuthStatus.SIGNED_IN))
+        assertFalse(antigravityLoginTimedOut(start, start + 3_600_000, AntigravityAuthStatus.ERROR))
+        assertFalse(antigravityLoginTimedOut(start, start + 3_600_000, AntigravityAuthStatus.SIGNED_OUT))
+    }
+}
