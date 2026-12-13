@@ -5156,6 +5156,8 @@ private fun ProjectsScreen(
                         val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
                         val downloading = state.appUpdateStatus == AppUpdateStatus.DOWNLOADING
                         val installing = state.appUpdateStatus == AppUpdateStatus.INSTALLING
+                        val readyToInstall = state.appUpdateStatus == AppUpdateStatus.READY_TO_INSTALL ||
+                            state.appUpdateStatus == AppUpdateStatus.PERMISSION_REQUIRED
                         val total = state.appUpdateTotalBytes
                         val downloaded = state.appUpdateDownloadedBytes
                         val progress = if (total > 0) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f
@@ -5183,7 +5185,7 @@ private fun ProjectsScreen(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (!canInstall) {
+                    if (!canInstall && readyToInstall) {
                         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
                                 Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
@@ -5201,7 +5203,8 @@ private fun ProjectsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (installing) Text("Download verified. Opening Android installer…", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                    if (readyToInstall) Text("Download verified. Tap Install update to open the Android installer.", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                    if (installing) Text("Android installer opened. Tap Install in the system prompt to finish. If no prompt appeared, tap Open installer again.", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
                     state.appUpdateError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (downloading) {
@@ -5212,10 +5215,13 @@ private fun ProjectsScreen(
                         TextButton(onClick = { projectSubScreen = ProjectSubScreen.LIST }) { Text("Later") }
                         Spacer(Modifier.weight(1f))
                         Button(
-                            enabled = !downloading && !installing,
+                            enabled = !downloading,
                             colors = pocketCtaColors(),
                             onClick = {
-                                if (!canInstall && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                if (!canInstall && (readyToInstall || installing) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    // Install step only: system permission
+                                    // screen for Conzyx, then straight back
+                                    // into the installer on return.
                                     permissionLauncher.launch(
                                         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
                                     )
@@ -5225,7 +5231,14 @@ private fun ProjectsScreen(
                             },
                             modifier = Modifier.height(52.dp),
                         ) {
-                            Text(when { !canInstall -> "Grant permission"; downloading -> "Downloading…"; installing -> "Installing…"; state.appUpdateError != null -> "Retry update"; else -> "Update now" })
+                            Text(when {
+                                downloading -> "Downloading…"
+                                !canInstall && (readyToInstall || installing) -> "Grant permission"
+                                readyToInstall -> "Install update"
+                                installing -> "Open installer again"
+                                state.appUpdateError != null -> "Retry update"
+                                else -> "Update now"
+                            })
                         }
                     }
                 }

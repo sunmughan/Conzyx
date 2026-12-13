@@ -65,6 +65,8 @@ class RuntimeCoordinator(
 ) {
     @Volatile private var setupCompletionHandled: Boolean = false
     private var appUpdateDownloadJob: Job? = null
+    // Downloaded + verified update APK awaiting the user's Install tap.
+    @Volatile private var downloadedUpdateApk: java.io.File? = null
     @Volatile private var activeAppUpdater: AppUpdater? = null
 
     /**
@@ -430,11 +432,20 @@ class RuntimeCoordinator(
         // APK from a Play-distributed build even if state is stale.
         if (BuildConfig.IS_PLAY_BUILD) return
         val info = host.state().appUpdate ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !host.appContext.packageManager.canRequestPackageInstalls()) {
-            host.updateState { it.copy(appUpdateStatus = AppUpdateStatus.PERMISSION_REQUIRED) }
+        if (host.state().appUpdateStatus == AppUpdateStatus.DOWNLOADING) return
+        // Already downloaded and verified: this tap is the install prompt.
+        // Permission is checked here, at the install step only — never
+        // before the download and never at app start.
+        downloadedUpdateApk?.takeIf { it.isFile }?.let { apk ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !host.appContext.packageManager.canRequestPackageInstalls()
+            ) {
+                host.updateState { it.copy(appUpdateStatus = AppUpdateStatus.PERMISSION_REQUIRED, appUpdateError = null) }
+                return
+            }
+            launchUpdateInstaller(apk)
             return
         }
-        if (host.state().appUpdateStatus == AppUpdateStatus.DOWNLOADING) return
         // Installing relaunches the process — an in-flight agent task
         // would be killed with no warning. The offer stays; the user can
         // install after stopping the task.
@@ -462,16 +473,32 @@ class RuntimeCoordinator(
             activeAppUpdater = null
             if (!isActive) return@launch
             result.onSuccess { apk ->
-                host.updateState { it.copy(appUpdateStatus = AppUpdateStatus.INSTALLING) }
-                runCatching { AndroidAppInstaller.install(host.appContext, apk, safetyGateway) }.onFailure { error ->
-                    host.updateState { it.copy(appUpdateStatus = AppUpdateStatus.ERROR, appUpdateError = error.message ?: "Could not start the Android installer") }
-                }
+                // Stop at an explicit install prompt: the user taps
+                // "Install update", grants install permission if Android
+                // asks, and only then does the system installer open.
+                // Never auto-install into a silent "Installing" state.
+                downloadedUpdateApk = apk
+                host.updateState { it.copy(appUpdateStatus = AppUpdateStatus.READY_TO_INSTALL, appUpdateError = null) }
             }.onFailure { error ->
                 host.updateState { it.copy(appUpdateStatus = AppUpdateStatus.ERROR, appUpdateError = error.message ?: "Update download failed") }
             }
         }
         appUpdateDownloadJob = job
         job.invokeOnCompletion { if (appUpdateDownloadJob === job) appUpdateDownloadJob = null }
+    }
+
+    private fun launchUpdateInstaller(apk: java.io.File) {
+        host.updateState { it.copy(appUpdateStatus = AppUpdateStatus.INSTALLING, appUpdateError = null) }
+        runCatching { AndroidAppInstaller.install(host.appContext, apk, safetyGateway) }.onFailure { error ->
+            // Visible failure with the APK kept, so the same button retries
+            // the installer instead of re-downloading or hanging.
+            host.updateState {
+                it.copy(
+                    appUpdateStatus = AppUpdateStatus.ERROR,
+                    appUpdateError = "Could not open the Android installer: ${error.message ?: error.javaClass.simpleName}. Tap Install update to try again.",
+                )
+            }
+        }
     }
 
     fun cancelAppUpdateDownload() {
@@ -490,6 +517,7 @@ class RuntimeCoordinator(
         // to AVAILABLE (the old behavior) re-offered the same update that
         // just failed verification/download, looping the user back into
         // the same failure. The offer returns on the next update check.
+        downloadedUpdateApk = null
         host.updateState { it.copy(appUpdate = null, appUpdateStatus = null, appUpdateError = null) }
     }
 

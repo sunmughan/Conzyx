@@ -2861,6 +2861,7 @@ private fun AppUpdateChannelSection(
                         appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE ->
                             "Update available: v${appUpdate.versionName}"
                         appUpdateStatus == AppUpdateStatus.DOWNLOADING -> "Downloading update…"
+                        appUpdateStatus == AppUpdateStatus.READY_TO_INSTALL -> "Update downloaded — tap Install update"
                         appUpdateStatus == AppUpdateStatus.INSTALLING -> "Installing update…"
                         appUpdateStatus == AppUpdateStatus.ERROR -> "Last update check failed"
                         appUpdateStatus == AppUpdateStatus.PERMISSION_REQUIRED -> "Update needs install permission"
@@ -2909,7 +2910,7 @@ private fun AppUpdateChannelSection(
                 // Update now (10.39): starts the real download/install for
                 // the available update; the system notification for it is
                 // posted by the update check itself (see RuntimeCoordinator).
-                if (appUpdate != null && appUpdateStatus == AppUpdateStatus.AVAILABLE && !BuildConfig.IS_PLAY_BUILD) {
+                if (appUpdate != null && appUpdateStatus in setOf(AppUpdateStatus.AVAILABLE, AppUpdateStatus.READY_TO_INSTALL, AppUpdateStatus.PERMISSION_REQUIRED, AppUpdateStatus.INSTALLING, AppUpdateStatus.ERROR) && !BuildConfig.IS_PLAY_BUILD) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
@@ -2917,7 +2918,7 @@ private fun AppUpdateChannelSection(
                             colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Update now", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            Text(if (appUpdateStatus == AppUpdateStatus.AVAILABLE) "Update now" else "Install update", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                         // Later (SE-27): collapses this accordion; the
                         // update stays available and also arrives as a

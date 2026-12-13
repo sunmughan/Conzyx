@@ -82,10 +82,12 @@ object AndroidAppInstaller {
                     .setPackage(context.packageName)
                     .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                     .putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
-                // The status fill-in extras are supplied by the system at
-                // send time, which works with an immutable PendingIntent.
+                // The system fills EXTRA_STATUS and the user-action intent
+                // into this PendingIntent at send time; an immutable one
+                // silently drops that fill-in, so the install prompt never
+                // appears and the UI sits on "Installing" forever.
                 val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_IMMUTABLE
+                    PendingIntent.FLAG_MUTABLE
                 } else {
                     0
                 }
