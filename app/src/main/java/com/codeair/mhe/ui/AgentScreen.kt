@@ -218,22 +218,8 @@ internal fun recentRunSubtitle(session: PersistedAgentSession): String {
 }
 
 /**
- * Agents hub: the agents list, and Agent setup. Tapping an agent opens
- * Agent setup directly. Nothing else lives here: no role detail, no
- * run screen, no team screen.
- */
-internal enum class AgentSubScreen { LIST, SETUP }
-
-/** Back goes to the screen the user came from; LIST is the entry. Pure. */
-internal fun agentSubScreenParent(sub: AgentSubScreen): AgentSubScreen? = when (sub) {
-    AgentSubScreen.LIST -> null
-    AgentSubScreen.SETUP -> AgentSubScreen.LIST
-}
-
-/**
- * Agents hub: one focused screen at a time (see [AgentSubScreen]).
- * The hub owns all state; each sub-screen only renders its own job.
- * Model pickers stay bottom sheets, opened only when choosing a model.
+ * Agent setup, opened directly from the Agents menu. There is no
+ * agents list screen. Model pickers stay bottom sheets.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -327,10 +313,6 @@ fun AgentScreen(
     var antigravitySearch by rememberSaveable { mutableStateOf("") }
     var antigravityCode by rememberSaveable { mutableStateOf("") }
     var viewedAgent by rememberSaveable { mutableStateOf(state.agentKind) }
-    var subScreen by rememberSaveable { mutableStateOf(AgentSubScreen.LIST) }
-    BackHandler(enabled = subScreen != AgentSubScreen.LIST) {
-        subScreen = agentSubScreenParent(subScreen) ?: AgentSubScreen.LIST
-    }
 
     val orderedAgents = remember(state.primaryAgentKind) {
         val primary = state.primaryAgentKind
@@ -843,12 +825,9 @@ fun AgentScreen(
                 onMenuClick = onOpenDrawer,
                 // Menu matches the screen showing. The list has no
                 // extra actions; setup only checks for updates.
-                menuItems = when (subScreen) {
-                    AgentSubScreen.LIST -> emptyList()
-                    AgentSubScreen.SETUP -> listOf(
-                        HeaderMenuItem("Check for updates") { onCheckAgentUpdates() },
-                    )
-                },
+                menuItems = listOf(
+                    HeaderMenuItem("Check for updates") { onCheckAgentUpdates() },
+                ),
                 isWorking = state.isRunning,
             )
         },
@@ -861,32 +840,10 @@ fun AgentScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            when (subScreen) {
-                AgentSubScreen.LIST -> {
-                    // Agents list: only the real agents. Tapping one
-                    // opens Agent setup directly.
-                    item {
-                        AgentListSection(
-                            state = state,
-                            agents = orderedAgents,
-                            onView = { agent ->
-                                viewedAgent = agent
-                                if (agent == AgentKind.CUSTOM ||
-                                    agent == state.agentKind ||
-                                    state.installedAgentVersions.containsKey(agent)
-                                ) {
-                                    onSelectAgent(agent)
-                                }
-                                subScreen = AgentSubScreen.SETUP
-                            },
-                        )
-                    }
-                }
-                AgentSubScreen.SETUP -> {
                     item {
                         AgentSubScreenBar(
                             title = stringResource(R.string.agent_setup),
-                            onBack = { subScreen = AgentSubScreen.LIST },
+                            onBack = onOpenDrawer,
                         )
                     }
                     // ── 1b. Compact 3-Way Segmented Engine Selector ──
@@ -1343,7 +1300,6 @@ fun AgentScreen(
                             )
                         }
                     }
-                }
             }
         }
     }
@@ -1374,61 +1330,6 @@ private fun AgentSubScreenBar(title: String, onBack: () -> Unit) {
     }
 }
 
-@Composable
-private fun AgentListSection(
-    state: AppUiState,
-    agents: List<AgentKind>,
-    onView: (AgentKind) -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(AstryxRadiusContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.agents), fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            agents.forEach { agent ->
-                val installed = agent == AgentKind.CUSTOM ||
-                    agent == state.agentKind ||
-                    state.installedAgentVersions.containsKey(agent)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onView(agent) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (agent == AgentKind.CUSTOM) "Your API" else agent.title,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            when {
-                                agent == state.agentKind -> "Active"
-                                installed -> "Installed"
-                                else -> "Not installed"
-                            },
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-    }
-}
 @Composable
 private fun AgentAntigravityCard(
     state: AppUiState,
