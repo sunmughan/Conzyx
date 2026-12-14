@@ -194,10 +194,12 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("terminal_shell", "bash") ?: "bash"
         set(value) { preferences.edit().putString("terminal_shell", value).commit() }
 
-    /**
-     * Settings → General: app language code. Only English ships in the app,
-     * so the picker offers English alone; the stored value stays "en".
-     */
+    /** Last version code whose What's New screen was seen. 0 = fresh install. */
+    var lastSeenVersionCode: Int
+        get() = preferences.getInt("last_seen_version_code", 0)
+        set(value) { preferences.edit().putInt("last_seen_version_code", value).commit() }
+
+    /** Settings → General: app language code, "en" or "hi". */
     var appLanguage: String
         get() = preferences.getString("app_language", "en") ?: "en"
         set(value) { preferences.edit().putString("app_language", value).commit() }

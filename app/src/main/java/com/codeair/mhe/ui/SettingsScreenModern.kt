@@ -629,10 +629,20 @@ fun SettingsScreen(
                                     )
                                     GeneralPickerRow(
                                         label = "Language",
-                                        subtitle = "English",
+                                        subtitle = if (appLanguage == "hi") "Hindi" else "English",
                                         value = null,
                                         onClick = { picker = GeneralPicker.LANGUAGE },
                                     )
+                                    var showBackupRestore by remember { mutableStateOf(false) }
+                                    GeneralPickerRow(
+                                        label = "Backup & Restore",
+                                        subtitle = "Projects, chats and settings in one file",
+                                        value = null,
+                                        onClick = { showBackupRestore = true },
+                                    )
+                                    if (showBackupRestore) {
+                                        BackupRestoreDialog(onDismiss = { showBackupRestore = false })
+                                    }
                                     when (picker) {
                                         GeneralPicker.MODE -> GeneralPickerDialog(
                                             title = "Default mode",
@@ -670,14 +680,16 @@ fun SettingsScreen(
                                         )
                                         GeneralPicker.LANGUAGE -> GeneralPickerDialog(
                                             title = "Language",
-                                            options = listOf("English"),
-                                            selected = "English",
-                                            note = "Only English is available in this version.",
+                                            options = listOf("English", "Hindi"),
+                                            selected = if (appLanguage == "hi") "Hindi" else "English",
+                                            note = null,
                                             onDismiss = { picker = null },
-                                            onSelect = {
-                                                appPrefs.appLanguage = "en"
-                                                appLanguage = "en"
+                                            onSelect = { label ->
+                                                val code = if (label == "Hindi") "hi" else "en"
+                                                appPrefs.appLanguage = code
+                                                appLanguage = code
                                                 picker = null
+                                                (context as? android.app.Activity)?.recreate()
                                             },
                                         )
                                         null -> Unit

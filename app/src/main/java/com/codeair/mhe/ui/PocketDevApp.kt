@@ -523,6 +523,44 @@ fun PocketDevApp(
         )
     }
 
+    // What's New: once after an update, never on a fresh install.
+    val whatsNewPrefs = remember { com.codeair.mhe.data.AppPreferences(context) }
+    var showWhatsNew by remember {
+        mutableStateOf(
+            state.startupStage == StartupStage.READY &&
+                shouldShowWhatsNew(whatsNewPrefs.lastSeenVersionCode, BuildConfig.VERSION_CODE),
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(state.startupStage) {
+        if (state.startupStage == StartupStage.READY) {
+            if (whatsNewPrefs.lastSeenVersionCode == 0) {
+                whatsNewPrefs.lastSeenVersionCode = BuildConfig.VERSION_CODE
+            } else if (shouldShowWhatsNew(whatsNewPrefs.lastSeenVersionCode, BuildConfig.VERSION_CODE)) {
+                showWhatsNew = true
+            }
+        }
+    }
+    if (showWhatsNew) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                whatsNewPrefs.lastSeenVersionCode = BuildConfig.VERSION_CODE
+                showWhatsNew = false
+            },
+            title = { Text(androidx.compose.ui.res.stringResource(com.codeair.mhe.R.string.whats_new)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WHATS_NEW_NOTES.forEach { note -> Text("• $note") }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    whatsNewPrefs.lastSeenVersionCode = BuildConfig.VERSION_CODE
+                    showWhatsNew = false
+                }) { Text(androidx.compose.ui.res.stringResource(com.codeair.mhe.R.string.got_it)) }
+            },
+        )
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {

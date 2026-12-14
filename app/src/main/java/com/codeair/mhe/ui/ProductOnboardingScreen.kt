@@ -44,6 +44,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
+import com.codeair.mhe.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -159,6 +162,10 @@ fun ProductOnboardingScreen(
         ),
     )
 
+    var showRestore by remember { mutableStateOf(false) }
+    if (showRestore) {
+        BackupRestoreDialog(onDismiss = { showRestore = false }, onRestored = onComplete)
+    }
     val pagerState = rememberPagerState(pageCount = { slides.size })
     val scope = rememberCoroutineScope()
 
@@ -283,6 +290,9 @@ fun ProductOnboardingScreen(
                             colors = darkButtonColors(),
                         ) {
                             Text("I have an account", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                        TextButton(onClick = { showRestore = true }) {
+                            Text(stringResource(R.string.restore_from_backup), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                     1 -> {

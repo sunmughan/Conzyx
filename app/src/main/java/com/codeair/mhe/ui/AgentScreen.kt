@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -880,7 +881,7 @@ fun AgentScreen(
                 AgentSubScreen.SETUP -> {
                     item {
                         AgentSubScreenBar(
-                            title = "Agent setup",
+                            title = stringResource(R.string.agent_setup),
                             onBack = { subScreen = AgentSubScreen.LIST },
                         )
                     }
@@ -1379,7 +1380,7 @@ private fun AgentListSection(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Agents", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text(stringResource(R.string.agents), fontWeight = FontWeight.Bold, fontSize = 17.sp)
             agents.forEach { agent ->
                 val installed = agent == AgentKind.CUSTOM ||
                     agent == state.agentKind ||

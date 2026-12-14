@@ -1,7 +1,11 @@
 package com.codeair.mhe
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
+import com.codeair.mhe.data.AppPreferences
+import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +17,15 @@ import com.codeair.mhe.ui.PocketDevApp
 import com.codeair.mhe.ui.theme.PocketTheme
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        val language = runCatching { AppPreferences(newBase).appLanguage }.getOrDefault("en")
+        val locale = if (language == "hi") Locale("hi") else Locale.ENGLISH
+        Locale.setDefault(locale)
+        val config = Configuration(newBase.resources.configuration)
+        config.setLocale(locale)
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         AppCrashLogger.log("MainActivity.onCreate entered")
         try {

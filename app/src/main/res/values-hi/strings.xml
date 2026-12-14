@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Conzyx</string>
+    <string name="agents">एजेंट</string>
+    <string name="agent_setup">एजेंट सेटअप</string>
+    <string name="backup_restore">बैकअप और रिस्टोर</string>
+    <string name="backup_restore_note">प्रोजेक्ट, चैट और सेटिंग एक फ़ाइल में। पासवर्ड लगाओ तो फ़ाइल एन्क्रिप्ट होगी और API keys भी आएंगी। रिस्टोर यहाँ की चीज़ें कभी नहीं मिटाता।</string>
+    <string name="backup_password">पासवर्ड (वैकल्पिक)</string>
+    <string name="create_backup">बैकअप बनाओ</string>
+    <string name="restore_backup">रिस्टोर करो</string>
+    <string name="backup_done">बैकअप सेव हो गया</string>
+    <string name="restore_done">%1$d प्रोजेक्ट, %2$d फ़ाइलें, %3$d API keys रिस्टोर हुए। सब देखने के लिए ऐप फिर खोलो।</string>
+    <string name="whats_new">नया क्या है</string>
+    <string name="got_it">समझ गया</string>
+    <string name="language">भाषा</string>
+    <string name="general">सामान्य</string>
+    <string name="settings">सेटिंग</string>
+    <string name="restore_from_backup">बैकअप से रिस्टोर करो</string>
+    <string name="skip_setup">बाद में करूँगा</string>
+</resources>
