@@ -170,7 +170,7 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, APP_UPDATE, LEGAL }
+private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, MACHINE, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, LEGAL }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -465,34 +465,10 @@ fun SettingsScreen(
                 }
                 item {
                     SettingsRow(
-                        title = "Developer tools",
-                        subtitle = "Core tools + $installedCount optional toolchain${if (installedCount == 1) "" else "s"}",
-                        icon = Icons.Default.Code,
-                        onClick = { expanded = SettingsSection.TOOLS },
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Linux runtime",
-                        subtitle = "Ubuntu 20.04 PRoot · ARM64",
+                        title = "Machine details",
+                        subtitle = "Developer tools, Linux runtime, environment and updates",
                         icon = Icons.Default.Terminal,
-                        onClick = { expanded = SettingsSection.RUNTIME },
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Environment updates",
-                        subtitle = "Core, Python, Android & AI agent runtimes",
-                        icon = Icons.Default.Refresh,
-                        onClick = { expanded = SettingsSection.ENVIRONMENT },
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "App update",
-                        subtitle = "Update channel and manifest",
-                        icon = Icons.Default.Download,
-                        onClick = { expanded = SettingsSection.APP_UPDATE },
+                        onClick = { expanded = SettingsSection.MACHINE },
                     )
                 }
                 item {
@@ -539,10 +515,7 @@ fun SettingsScreen(
                             SettingsSection.ACCOUNT -> "Account"
                             SettingsSection.USAGE -> "Usage"
                             SettingsSection.APPEARANCE -> "Appearance"
-                            SettingsSection.TOOLS -> "Developer tools"
-                            SettingsSection.RUNTIME -> "Linux runtime"
-                            SettingsSection.ENVIRONMENT -> "Environment updates"
-                            SettingsSection.APP_UPDATE -> "App update"
+                            SettingsSection.MACHINE -> "Machine details"
                             SettingsSection.PERMISSIONS -> "Permissions & Safety"
                             SettingsSection.PERMISSION_CHECKS -> "Permissions checks"
                             SettingsSection.CONTRIBUTORS -> "Contributors"
@@ -957,7 +930,8 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    SettingsSection.TOOLS -> {
+                    SettingsSection.MACHINE -> {
+                        item { Text("Developer tools", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 val installedCount = state.installedDevStacks.count { it != DevStack.WEB }
@@ -1236,8 +1210,7 @@ fun SettingsScreen(
                                     }
                             }
                         }
-                    }
-                    SettingsSection.RUNTIME -> {
+                        item { Text("Linux runtime", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 RuntimeInfoRow("Architecture", "ARM64 (aarch64)")
@@ -1355,15 +1328,13 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                    }
-                    SettingsSection.ENVIRONMENT -> {
+                        item { Text("Environment updates", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 EnvironmentUpdateCenter()
                             }
                         }
-                    }
-                    SettingsSection.APP_UPDATE -> {
+                        item { Text("App update", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AppUpdateChannelSection(
