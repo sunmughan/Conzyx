@@ -9938,6 +9938,10 @@ private fun ChangesTab(
 ) {
     var expandedPath by rememberSaveable { mutableStateOf<String?>(null) }
     var newCheckpointLabel by rememberSaveable { mutableStateOf("") }
+    // Rollback is a separate section below the files, collapsed by default,
+    // so tapping "Files changed" lands on the file list, not checkpoints.
+    var rollbackExpanded by rememberSaveable { mutableStateOf(false) }
+    var showAllCheckpoints by rememberSaveable { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Surface(
@@ -9952,67 +9956,14 @@ private fun ChangesTab(
                 }
             }
         }
-        if (changes.isEmpty()) item { EmptyState(Icons.Default.Code, "No changes yet", "Ask Conzyx to update your project.") }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Rollback / Checkpoints", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Snapshots of the whole workspace. Rolling back restores every file to the checkpoint.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = newCheckpointLabel,
-                            onValueChange = { newCheckpointLabel = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Checkpoint name (optional)") },
-                        )
-                        Button(onClick = {
-                            // Blank is fine: the manager names it "Checkpoint: HH:mm:ss".
-                            onCreateCheckpoint(newCheckpointLabel)
-                            newCheckpointLabel = ""
-                        }) { Text("Create") }
-                    }
-                    if (checkpoints.isEmpty()) {
-                        Text("No checkpoints yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        checkpoints.forEach { checkpoint ->
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(checkpoint.label, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${checkpoint.formattedDate} · ${checkpoint.fileCount} files",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                OutlinedButton(onClick = { onRollbackCheckpoint(checkpoint.id) }) {
-                                    Text("Rollback")
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                OutlinedButton(onClick = { onDeleteCheckpoint(checkpoint.id) }) {
-                                    Text("Delete")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // Files first: this is what "Files changed" opens.
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(Modifier.height(6.dp))
                 Text("Files changed (${changes.size})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 Text("Tap a file to review its diff. Keep or undo below.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (changes.isEmpty()) item { EmptyState(Icons.Default.Code, "No changes yet", "Ask Conzyx to update your project.") }
         items(changes, key = { it.path }) { change ->
             val expanded = expandedPath == change.path
             Card(Modifier.fillMaxWidth()) {
@@ -10083,6 +10034,107 @@ private fun ChangesTab(
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 OutlinedButton(onClick = onUndo, Modifier.weight(1f)) { Text("Undo task") }
                 Button(onClick = onKeep, Modifier.weight(1f)) { Text("Keep changes") }
+            }
+        }
+        // Rollback / Checkpoints: separate section, after the files.
+        item {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(6.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { rollbackExpanded = !rollbackExpanded },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Rollback / Checkpoints (${checkpoints.size})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Snapshots of the whole workspace. Rolling back restores every file to the checkpoint.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            if (rollbackExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (rollbackExpanded) "Hide checkpoints" else "Show checkpoints",
+                        )
+                    }
+                    if (rollbackExpanded) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newCheckpointLabel,
+                                onValueChange = { newCheckpointLabel = it },
+                                modifier = Modifier.weight(1f).height(44.dp),
+                                singleLine = true,
+                                placeholder = { Text("Checkpoint name (optional)", fontSize = 13.sp) },
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            Button(
+                                onClick = {
+                                    // Blank is fine: the manager names it "Checkpoint: HH:mm:ss".
+                                    onCreateCheckpoint(newCheckpointLabel)
+                                    newCheckpointLabel = ""
+                                },
+                                modifier = Modifier.height(44.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            ) { Text("Create", fontSize = 13.sp) }
+                        }
+                        if (checkpoints.isEmpty()) {
+                            Text("No checkpoints yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            visibleCheckpoints(checkpoints, showAllCheckpoints).forEach { checkpoint ->
+                                Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                    Text(
+                                        checkpointDisplayLabel(checkpoint.label),
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "${checkpoint.formattedDate} · ${checkpoint.fileCount} files",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                        )
+                                        TextButton(
+                                            onClick = { onRollbackCheckpoint(checkpoint.id) },
+                                            modifier = Modifier.height(32.dp),
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        ) { Text("Rollback", fontSize = 12.sp) }
+                                        TextButton(
+                                            onClick = { onDeleteCheckpoint(checkpoint.id) },
+                                            modifier = Modifier.height(32.dp),
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error,
+                                            ),
+                                        ) { Text("Delete", fontSize = 12.sp) }
+                                    }
+                                }
+                            }
+                            if (checkpoints.size > CHECKPOINT_VISIBLE_LIMIT) {
+                                TextButton(
+                                    onClick = { showAllCheckpoints = !showAllCheckpoints },
+                                    modifier = Modifier.height(32.dp),
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Text(
+                                        if (showAllCheckpoints) "Show less" else "Show all ${checkpoints.size} checkpoints",
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
