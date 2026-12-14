@@ -176,7 +176,7 @@ class AppPreferences(private val context: Context) {
         set(value) { preferences.edit().putLong("last_tools_auto_update_check_millis", value).commit() }
 
     var executionMode: String
-        get() = preferences.getString("execution_mode", ExecutionMode.CODE.name) ?: ExecutionMode.CODE.name
+        get() = preferences.getString("execution_mode", ExecutionMode.BUILD.name) ?: ExecutionMode.BUILD.name
         set(value) { preferences.edit().putString("execution_mode", value).commit() }
 
     /** Settings → General: save a checkpoint before every agent edit. On by default, as the design shows. */
@@ -672,7 +672,7 @@ class AppPreferences(private val context: Context) {
                                 }.getOrNull()
                             }
                         } ?: emptyList(),
-                        mode = runCatching { ExecutionMode.valueOf(obj.getString("mode")) }
+                        mode = runCatching { ExecutionMode.fromStored(obj.getString("mode")) }
                             .getOrDefault(ExecutionMode.UNIFIED),
                         createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
                         roleId = obj.optString("roleId").takeIf { it.isNotBlank() },
@@ -770,7 +770,7 @@ class AppPreferences(private val context: Context) {
                             summary = r.optString("summary", ""),
                             rawMarkdown = r.optString("rawMarkdown", ""),
                             isApproved = r.optBoolean("isApproved", false),
-                            mode = runCatching { ExecutionMode.valueOf(r.optString("mode", ExecutionMode.UNIFIED.name)) }.getOrDefault(ExecutionMode.UNIFIED),
+                            mode = ExecutionMode.fromStored(r.optString("mode", ExecutionMode.UNIFIED.name)),
                             createdAtMillis = r.optLong("createdAtMillis", System.currentTimeMillis()),
                             steps = r.optJSONArray("steps")?.let { stepsArr ->
                                 (0 until stepsArr.length()).mapNotNull { sIdx ->
@@ -808,7 +808,7 @@ class AppPreferences(private val context: Context) {
             }
             com.codeair.mhe.ui.RoadmapParser.attachParsedRoadmaps(
                 loaded,
-                runCatching { ExecutionMode.valueOf(preferences.getString("execution_mode", ExecutionMode.UNIFIED.name) ?: ExecutionMode.UNIFIED.name) }.getOrDefault(ExecutionMode.UNIFIED),
+                ExecutionMode.fromStored(preferences.getString("execution_mode", ExecutionMode.UNIFIED.name)),
             )
         // Crash fix (2026-10-13): a persisted transcript could contain two messages
         // with the same id (two "interrupted-<sessionId>" rows). The chat

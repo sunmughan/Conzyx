@@ -86,11 +86,11 @@ class GeneralSettingsTest {
     @Test
     fun testCodeModeIsDirect() {
         // Code is a real mode, stored and restored by name.
-        assertEquals(ExecutionMode.CODE, ExecutionMode.fromStored("CODE"))
-        assertEquals(ExecutionMode.CODE, ExecutionMode.fromStored("code"))
-        assertEquals("Code", ExecutionMode.CODE.title)
+        assertEquals(ExecutionMode.BUILD, ExecutionMode.fromStored("CODE"))
+        assertEquals(ExecutionMode.BUILD, ExecutionMode.fromStored("code"))
+        assertEquals("Build", ExecutionMode.BUILD.title)
         // Code behaves like Build: full tools, no roadmap approval gate.
-        assertTrue(ExecutionMode.CODE.isDirect)
+        assertTrue(ExecutionMode.BUILD.isDirect)
         assertTrue(ExecutionMode.BUILD.isDirect)
         assertFalse(ExecutionMode.PLAN.isDirect)
         assertFalse(ExecutionMode.UNIFIED.isDirect)

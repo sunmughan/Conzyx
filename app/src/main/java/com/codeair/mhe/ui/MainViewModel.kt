@@ -5857,14 +5857,6 @@ Your objective: Directly understand the user request, plan internally, and immed
 - Once finished, summarize what was accomplished with full verification details.
 </execution_mode>
 """.trimIndent()
-            mode == ExecutionMode.CODE -> """
-<execution_mode name="CODE">
-You are running in CODE mode.
-Your objective: Directly understand the user request, plan internally, and immediately begin implementing all required changes end-to-end, using the repo, the terminal and GitHub tools.
-- Read relevant files, edit code, execute build/test commands, verify changes, and report progress.
-- Once finished, summarize what was accomplished with full verification details.
-</execution_mode>
-""".trimIndent()
             mode == ExecutionMode.UNIFIED -> """
 <execution_mode name="UNIFIED">
 You are running in UNIFIED mode (Plan and Build).

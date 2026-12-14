@@ -9033,20 +9033,20 @@ private fun ModeExplanationCard(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
                     Row(modifier = Modifier.padding(3.dp)) {
-                        ModeSegOption("Code", active = isCodeMode, onClick = { onSelectMode(ExecutionMode.CODE) })
+                        ModeSegOption("Build", active = isCodeMode, onClick = { onSelectMode(ExecutionMode.BUILD) })
                         ModeSegOption("Chat", active = !isCodeMode, onClick = { onSelectMode(ExecutionMode.PLAN) })
                     }
                 }
             }
             Text(
-                if (isCodeMode) "Code mode gives the agent your repo, terminal and GitHub tools."
+                if (isCodeMode) "Build mode gives the agent your repo, terminal and GitHub tools."
                 else "Chat mode answers questions only, with no file changes.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            // Repo and terminal access are Code mode itself: Chat mode
+            // Repo and terminal access are Build mode itself: Chat mode
             // answers without changing files, so both switches follow it.
-            val setMode: (Boolean) -> Unit = { on -> onSelectMode(if (on) ExecutionMode.CODE else ExecutionMode.PLAN) }
+            val setMode: (Boolean) -> Unit = { on -> onSelectMode(if (on) ExecutionMode.BUILD else ExecutionMode.PLAN) }
             ModeToggleRow(
                 label = "Repo access",
                 subtitle = if (branch != null) "${projectName ?: "No project open"} / $branch branch"
@@ -9092,7 +9092,7 @@ private fun ModeExplanationCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    if (isCodeMode) "Code mode is on. Ask for a change and I will edit, test and commit it here."
+                    if (isCodeMode) "Build mode is on. Ask for a change and I will edit, test and commit it here."
                     else "Chat mode is on. Ask a question and I will answer without changing files.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurface,

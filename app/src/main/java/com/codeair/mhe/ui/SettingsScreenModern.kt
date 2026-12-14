@@ -170,7 +170,7 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, MACHINE, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, LEGAL }
+private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, MACHINE, CONTRIBUTORS, PERMISSIONS, NOTIFICATIONS, LEGAL, APP_UPDATE }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -466,7 +466,7 @@ fun SettingsScreen(
                 item {
                     SettingsRow(
                         title = "Machine details",
-                        subtitle = "Developer tools, Linux runtime, environment and updates",
+                        subtitle = "Developer tools, Linux runtime and environment",
                         icon = Icons.Default.Terminal,
                         onClick = { expanded = SettingsSection.MACHINE },
                     )
@@ -477,14 +477,6 @@ fun SettingsScreen(
                         subtitle = "Granular execution boundaries & audit trails",
                         icon = Icons.Default.Lock,
                         onClick = { expanded = SettingsSection.PERMISSIONS },
-                    )
-                }
-                item {
-                    SettingsRow(
-                        title = "Permissions checks",
-                        subtitle = "System & agent permissions",
-                        icon = Icons.Default.Lock,
-                        onClick = { expanded = SettingsSection.PERMISSION_CHECKS },
                     )
                 }
                 item {
@@ -506,6 +498,14 @@ fun SettingsScreen(
                         onClick = { expanded = SettingsSection.LEGAL },
                     )
                 }
+                item {
+                    SettingsRow(
+                        title = "App update",
+                        subtitle = "Update channel and manifest",
+                        icon = Icons.Default.Download,
+                        onClick = { expanded = SettingsSection.APP_UPDATE },
+                    )
+                }
             } else {
                 item {
                     SettingsBackBar(
@@ -517,9 +517,9 @@ fun SettingsScreen(
                             SettingsSection.APPEARANCE -> "Appearance"
                             SettingsSection.MACHINE -> "Machine details"
                             SettingsSection.PERMISSIONS -> "Permissions & Safety"
-                            SettingsSection.PERMISSION_CHECKS -> "Permissions checks"
                             SettingsSection.CONTRIBUTORS -> "Contributors"
                             SettingsSection.LEGAL -> "Legal"
+                            SettingsSection.APP_UPDATE -> "App update"
                             null -> "Settings"
                         },
                         onBack = { expanded = null },
@@ -608,7 +608,7 @@ fun SettingsScreen(
                                     when (picker) {
                                         GeneralPicker.MODE -> GeneralPickerDialog(
                                             title = "Default mode",
-                                            options = listOf(ExecutionMode.CODE, ExecutionMode.PLAN, ExecutionMode.BUILD, ExecutionMode.UNIFIED).map { it.title },
+                                            options = listOf(ExecutionMode.PLAN, ExecutionMode.BUILD, ExecutionMode.UNIFIED).map { it.title },
                                             selected = state.executionMode.title,
                                             onDismiss = { picker = null },
                                             onSelect = { title ->
@@ -1334,7 +1334,8 @@ fun SettingsScreen(
                                 EnvironmentUpdateCenter()
                             }
                         }
-                        item { Text("App update", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                    SettingsSection.APP_UPDATE -> {
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AppUpdateChannelSection(
@@ -1536,68 +1537,6 @@ fun SettingsScreen(
                                         Text("View Security Audit Log", fontSize = 12.sp, maxLines = 1, softWrap = false)
                                     }
                                 }
-                            }
-                        }
-                    }
-                    SettingsSection.PERMISSION_CHECKS -> {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                // Read live on every composition (no remember): the user may
-                                // grant a permission in system settings and come straight back.
-                                val notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
-                                val batteryUnrestricted = BackgroundProtectionHelper.isBatteryOptimizationIgnored(context)
-                                    // Lead (SE-24): checks happen when a feature needs the
-                                    // permission, not only at setup.
-                                    Text(
-                                        "Conzyx checks each permission at the moment a feature needs it, not only at setup.",
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    PermissionCheckRow("Notifications", "Task results and approvals", if (notificationsOn) "Allowed" else "Ask")
-                                    // Microphone (10.38): real runtime permission state.
-                                    val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                    PermissionCheckRow("Microphone", "Needed for voice commands", if (micGranted) "Allowed" else "Ask")
-                                    // Files (10.38): imports and exports go through the
-                                    // system picker, so access is asked for on every pick —
-                                    // "Ask" is the honest state, never "Allowed".
-                                    PermissionCheckRow("Files", "Needed for imports and exports", "Ask")
-                                    PermissionCheckRow("Battery optimization", "Background work while locked", if (batteryUnrestricted) "Allowed" else "Limited")
-                                    // Background runs (SE-24): same battery-optimization
-                                    // state as the row above, under the design's label.
-                                    PermissionCheckRow("Background runs", "Some phones stop long jobs when the app is closed", if (batteryUnrestricted) "Allowed" else "Limited")
-                                    PermissionCheckRow("Shell execution", "Agent terminal commands", if (state.allowShellExec) "Allowed" else "Ask")
-                                    PermissionCheckRow("Network access", "Outbound HTTP and curl", if (state.allowNetworkAccess) "Allowed" else "Ask")
-                                    PermissionCheckRow("Delete files", "Deleting files without a prompt", if (state.allowFileDeletion) "Allowed" else "Ask")
-                                    PermissionCheckRow("Git push", "Pushing commits to remote", if (state.allowGitPush) "Allowed" else "Ask")
-                                    PermissionCheckRow("Install device APKs", "Background APK installs", if (state.allowApkInstall) "Allowed" else "Ask")
-                                    PermissionCheckRow("External services", "Calls to external APIs", if (state.allowExternalServices) "Allowed" else "Ask")
-                                    PermissionCheckRow("Environment variables", "Reading env vars", if (state.allowAccessEnv) "Allowed" else "Ask")
-                                    // Open system settings (SE-25): dark filled button.
-                                    Button(
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                                                        .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
-                                                )
-                                            }.onFailure {
-                                                runCatching {
-                                                    context.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                                                }.onFailure {
-                                                    Toast.makeText(context, "Could not open system settings", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text("Open system settings", maxLines = 1, softWrap = false)
-                                    }
-                                    Text(
-                                        "If a check fails, the feature shows why and what to tap, instead of failing silently.",
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                             }
                         }
                     }
@@ -2575,21 +2514,6 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
             }
         },
     )
-}
-
-@Composable
-private fun PermissionCheckRow(label: String, detail: String, state: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        PermissionStateChip(state)
-    }
 }
 
 @Composable
