@@ -161,7 +161,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.codeair.mhe.runtime.MetaAutomationRunner
 import com.codeair.mhe.update.AppUpdateInfo
 import com.codeair.mhe.auth.model.AppUser
 import com.codeair.mhe.auth.model.AuthState
@@ -171,7 +170,7 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, INTEGRATIONS, APP_UPDATE, LEGAL }
+private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, TOOLS, RUNTIME, ENVIRONMENT, CONTRIBUTORS, PERMISSIONS, PERMISSION_CHECKS, NOTIFICATIONS, APP_UPDATE, LEGAL }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -220,7 +219,6 @@ fun SettingsScreen(
     onNewChat: () -> Unit = {},
     onConnectGitHub: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
-    onOpenMeta: () -> Unit = {},
     onInstallAppUpdate: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -459,14 +457,6 @@ fun SettingsScreen(
                 }
                 item {
                     SettingsRow(
-                        title = "Integrations",
-                        subtitle = "GitHub and Meta bridge",
-                        icon = Icons.Default.Code,
-                        onClick = { expanded = SettingsSection.INTEGRATIONS },
-                    )
-                }
-                item {
-                    SettingsRow(
                         title = "Appearance",
                         subtitle = when (state.themeMode) { AppThemeMode.DARK -> "Dark theme"; AppThemeMode.LIGHT -> "Light theme"; AppThemeMode.SYSTEM -> "Follow system" },
                         icon = Icons.Default.DarkMode,
@@ -548,7 +538,6 @@ fun SettingsScreen(
                             SettingsSection.NOTIFICATIONS -> "Notifications"
                             SettingsSection.ACCOUNT -> "Account"
                             SettingsSection.USAGE -> "Usage"
-                            SettingsSection.INTEGRATIONS -> "Integrations"
                             SettingsSection.APPEARANCE -> "Appearance"
                             SettingsSection.TOOLS -> "Developer tools"
                             SettingsSection.RUNTIME -> "Linux runtime"
@@ -954,69 +943,6 @@ fun SettingsScreen(
                                         fontSize = 11.5.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                            }
-                        }
-                    }
-                    SettingsSection.INTEGRATIONS -> {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                // Integrations (10.8, 10.29-10.33): one row per connection
-                                // with its REAL live status. Meta status is read from the
-                                // guest worker when this accordion opens (a status exec, not
-                                // a guess); while it loads the row says so.
-                                val integrationsScope = rememberCoroutineScope()
-                                var metaLiveState by remember { mutableStateOf<String?>(null) }
-                                LaunchedEffect(expanded == SettingsSection.INTEGRATIONS) {
-                                    if (expanded == SettingsSection.INTEGRATIONS && metaLiveState == null) {
-                                        metaLiveState = "Checking…"
-                                        integrationsScope.launch {
-                                            val status = runCatching {
-                                                withContext(Dispatchers.IO) {
-                                                    MetaAutomationRunner(RuntimeInstaller(context)).status()
-                                                }
-                                            }.getOrNull()
-                                            metaLiveState = when {
-                                                status == null -> "Not installed"
-                                                status.socialRunning || status.jobRunning -> "Live"
-                                                else -> "Stopped"
-                                            }
-                                        }
-                                    }
-                                }
-                                    IntegrationRow(
-                                        title = "GitHub",
-                                        subtitle = "Repos, workflows, PRs, issues",
-                                        status = when (state.githubAuthStatus) {
-                                            GitHubAuthStatus.CONNECTED -> "Live"
-                                            GitHubAuthStatus.STARTING, GitHubAuthStatus.AWAITING_USER -> "Connecting…"
-                                            GitHubAuthStatus.ERROR -> "Error"
-                                            else -> "Not connected"
-                                        },
-                                        statusDetail = state.githubLogin?.let { "@$it" },
-                                        onClick = {
-                                            if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) onOpenGitHub()
-                                            else onConnectGitHub()
-                                        },
-                                    )
-                                    IntegrationRow(
-                                        title = "Meta bridge",
-                                        subtitle = "Facebook and LinkedIn checks",
-                                        status = metaLiveState ?: "Checking…",
-                                        onClick = onOpenMeta,
-                                    )
-                                    Button(
-                                        onClick = {
-                                            // Manage connections: the first thing that needs
-                                            // managing wins — GitHub sign-in when disconnected,
-                                            // otherwise the Meta bridge dialog.
-                                            if (state.githubAuthStatus != GitHubAuthStatus.CONNECTED) onConnectGitHub()
-                                            else onOpenMeta()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text("Manage connections", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                                    }
                             }
                         }
                     }
@@ -2605,30 +2531,6 @@ private fun GeneralPickerDialog(
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", maxLines = 1, softWrap = false) } },
     )
-}
-
-@Composable
-private fun IntegrationRow(
-    title: String,
-    subtitle: String,
-    status: String,
-    statusDetail: String? = null,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            statusDetail?.let {
-                Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        PermissionStateChip(status)
-    }
 }
 
 @Composable

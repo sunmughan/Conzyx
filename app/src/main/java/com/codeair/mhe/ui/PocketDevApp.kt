@@ -3254,9 +3254,6 @@ private fun RootScreenHost(
                             viewModel.openProject(project)
                         }
                     },
-                    onOpenMeta = {
-                        viewModel.requestMetaDialog()
-                    },
                     onInstallAppUpdate = viewModel::installAppUpdate,
                     onSetThemeMode = viewModel::setThemeMode,
                     onSetExecutionMode = viewModel::setExecutionMode,
