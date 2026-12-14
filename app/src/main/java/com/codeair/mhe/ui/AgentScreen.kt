@@ -1300,7 +1300,6 @@ fun AgentScreen(
                             )
                         }
                     }
-            }
         }
     }
 }
