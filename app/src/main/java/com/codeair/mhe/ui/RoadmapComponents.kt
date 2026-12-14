@@ -106,7 +106,7 @@ fun ModeSelectorBar(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 4.dp),
+            .padding(horizontal = 14.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -130,7 +130,7 @@ fun ModeSelectorBar(
                     1.dp,
                     if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 ),
-                modifier = Modifier.heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 34.dp),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp),
@@ -178,7 +178,7 @@ fun ScratchpadPill(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 36.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp),

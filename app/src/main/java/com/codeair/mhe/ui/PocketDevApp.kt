@@ -2714,6 +2714,7 @@ fun ConzyxHeader(
     // three-dot menu. Back is never an overflow-menu item and never
     // sits top-left.
     onBack: (() -> Unit)? = null,
+    headerAction: @Composable () -> Unit = {},
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var workspaceMenuExpanded by remember { mutableStateOf(false) }
@@ -2725,6 +2726,7 @@ fun ConzyxHeader(
             Icon(Icons.Default.Menu, contentDescription = "Open menu")
         }
         Spacer(Modifier.weight(1f))
+        headerAction()
         if (isWorking) {
             CircularProgressIndicator(
                 Modifier.padding(end = 4.dp).size(18.dp),
@@ -6427,6 +6429,16 @@ private fun WorkspaceScreen(
                         add(HeaderMenuItem("Command palette") { showCommandPalette = true })
                     },
                     isWorking = state.isRunning,
+                    headerAction = {
+                        if (selectedTab == WorkspaceTab.CHAT) {
+                            ScratchpadPill(
+                                items = state.scratchpadItems,
+                                isRunning = state.isRunning,
+                                isExpanded = state.scratchpadExpanded,
+                                onToggleExpand = onToggleScratchpad,
+                            )
+                        }
+                    },
                     onBack = requestLeave,
                     // Workspace quick-switch, on the chat top bar only:
                     // Chat is the current screen, so it is not listed.
@@ -8147,24 +8159,11 @@ private fun ChatTab(
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         AnimatedVisibility(
-            visible = showWorkspaceControls && scratchpadItems.isNotEmpty(),
+            visible = scratchpadExpanded && scratchpadItems.isNotEmpty(),
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
             Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ScratchpadPill(
-                        items = scratchpadItems,
-                        isRunning = isRunning,
-                        isExpanded = scratchpadExpanded,
-                        onToggleExpand = onToggleScratchpad,
-                    )
-                }
                 if (scratchpadExpanded) {
                     Box(
                         modifier = Modifier
@@ -8697,7 +8696,7 @@ private fun ChatTab(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = "Customize",
+                                    text = "Modes",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -9921,7 +9920,7 @@ private fun ChangesTab(
         item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Checkpoints", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text("Rollback / Checkpoints", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Snapshots of the whole workspace. Rolling back restores every file to the checkpoint.",
                         fontSize = 12.sp,
@@ -9968,6 +9967,14 @@ private fun ChangesTab(
                         }
                     }
                 }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(6.dp))
+                Text("Files changed (${changes.size})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("Tap a file to review its diff. Keep or undo below.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         items(changes, key = { it.path }) { change ->
