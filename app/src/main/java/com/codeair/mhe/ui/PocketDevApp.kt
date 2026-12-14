@@ -653,6 +653,7 @@ fun PocketDevApp(
                 onStartLogin = viewModel::startAntigravityLogin,
                 onSubmitCode = viewModel::submitAntigravityCode,
                 onContinue = viewModel::finishAntigravityOnboarding,
+                onSkip = viewModel::skipAiSetup,
                 onSelectAgent = viewModel::chooseOnboardingAgent,
                 onToggleTheme = viewModel::toggleTheme,
             )
@@ -662,6 +663,7 @@ fun PocketDevApp(
             agentKind = state.agentKind,
             initialStep = 1,
             onSave = viewModel::finishOnboarding,
+            onSkip = viewModel::skipAiSetup,
             onDiscover = viewModel::discoverModels,
             onValidate = viewModel::validateProvider,
             onSelectAgent = viewModel::chooseOnboardingAgent,
@@ -847,6 +849,7 @@ private fun AntigravityOnboardingScreen(
     onStartLogin: () -> Unit,
     onSubmitCode: (String) -> Unit,
     onContinue: () -> Unit,
+    onSkip: () -> Unit = {},
     onSelectAgent: (AgentKind) -> Unit,
     onToggleTheme: () -> Unit,
 ) {
@@ -939,6 +942,12 @@ private fun AntigravityOnboardingScreen(
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
                 Text("Use another coding agent", fontSize = 12.sp)
+            }
+            TextButton(
+                onClick = onSkip,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("I will do it later", fontSize = 12.sp)
             }
             Surface(color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f), shape = RoundedCornerShape(14.dp)) {
                 Text(
@@ -3405,6 +3414,7 @@ private fun ProviderSetupScreen(
     initialStep: Int = if (onboarding) 0 else 1,
     onBack: (() -> Unit)? = null,
     onSave: (ProviderProfile, String) -> Unit,
+    onSkip: () -> Unit = {},
     onDiscover: suspend (ProviderProfile, String) -> ModelDiscoveryResult,
     onValidate: suspend (ProviderProfile, String, List<DiscoveredModel>) -> ConnectionValidation,
     onSelectAgent: (AgentKind) -> Unit,
@@ -3527,6 +3537,12 @@ private fun ProviderSetupScreen(
                     },
                     onChangeAgent = { showAgentPicker = true },
                 )
+            }
+            if (onboarding) {
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) {
+                    Text("I will do it later", fontSize = 13.sp)
+                }
             }
         }
     }
@@ -4202,6 +4218,40 @@ private fun ProviderCredentialsStep(
                         lineHeight = 15.sp,
                     )
                 }
+            }
+            OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isValidating = true
+                            status = "Testing connection…"
+                            statusDetails = null
+                            statusOk = true
+                            try {
+                                when (val result = onValidate(models)) {
+                                    is ConnectionValidation.Success -> {
+                                        status = result.message
+                                        statusOk = true
+                                    }
+                                    is ConnectionValidation.Failure -> {
+                                        status = result.message
+                                        statusDetails = result.providerMessage
+                                        statusOk = false
+                                    }
+                                }
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                status = "Connection test failed: ${error.message?.take(120) ?: "unknown error"}"
+                                statusOk = false
+                            } finally {
+                                isValidating = false
+                            }
+                        }
+                    },
+                    enabled = baseUrl.isNotBlank() && model.isNotBlank() && hasKey && !isDiscovering && !isValidating,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text("Test connection")
             }
             Button(
                     onClick = {
@@ -6023,6 +6073,30 @@ private fun WorkspaceScreen(
     onWorkspaceTabConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    var showTerminalLeavePrompt by remember { mutableStateOf(false) }
+    val requestLeave: () -> Unit = {
+        if (state.projectTerminalRunning) showTerminalLeavePrompt = true else onBack()
+    }
+    if (showTerminalLeavePrompt) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showTerminalLeavePrompt = false },
+            title = { Text("Terminal is running") },
+            text = { Text("Stop it, or keep it running in the background?") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showTerminalLeavePrompt = false
+                    onTerminalStop()
+                    onBack()
+                }) { Text("Stop and leave") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showTerminalLeavePrompt = false
+                    onBack()
+                }) { Text("Keep running") }
+            },
+        )
+    }
     val isAndroidProject = state.androidProjectDetected
     val bindFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -6089,8 +6163,8 @@ private fun WorkspaceScreen(
         state.liveProcess.lastOrNull()?.detail,
         state.pendingApproval,
     ) {
-        if (!state.isRunning || chatItemCount <= 0 || userScrolledUp || chatListState.isScrollInProgress) return@LaunchedEffect
-        if (!chatListState.canScrollForward) {
+        if (chatItemCount <= 0) return@LaunchedEffect
+        if (shouldAutoScrollChat(userScrolledUp, chatListState.canScrollForward, chatListState.isScrollInProgress)) {
             chatListState.scrollToItem(chatItemCount - 1)
         }
     }
@@ -6135,7 +6209,7 @@ private fun WorkspaceScreen(
     // register their own handlers later in this composition, so back still
     // dismisses them before this handler runs.
     BackHandler(onBack = {
-        if (selectedTab != WorkspaceTab.CHAT) selectedTab = WorkspaceTab.CHAT else onBack()
+        if (selectedTab != WorkspaceTab.CHAT) selectedTab = WorkspaceTab.CHAT else requestLeave()
     })
     var lastHandledPreviewUrl by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.previewUrl, state.previewReady) {
@@ -6356,7 +6430,7 @@ private fun WorkspaceScreen(
                         add(HeaderMenuItem("Command palette") { showCommandPalette = true })
                     },
                     isWorking = state.isRunning,
-                    onBack = onBack,
+                    onBack = requestLeave,
                     // Workspace quick-switch, on the chat top bar only:
                     // Chat is the current screen, so it is not listed.
                     workspaceMenuItems = if (selectedTab == WorkspaceTab.CHAT) {

@@ -585,6 +585,12 @@ class RuntimeCoordinator(
         autoUpdateToolsAndSkills()
     }
 
+    /** Skip AI setup: enter the app now, set up later from Agent setup. */
+    fun skipAiSetup() {
+        preferences.onboardingComplete = true
+        host.updateState { it.copy(onboardingComplete = true, startupStage = StartupStage.READY) }
+    }
+
     fun finishAntigravityOnboarding() {
         if (host.state().antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN) {
             host.updateState { it.copy(toastMessage = "Sign in to Antigravity first") }

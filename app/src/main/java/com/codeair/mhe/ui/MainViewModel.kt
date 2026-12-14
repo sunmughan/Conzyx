@@ -1479,6 +1479,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runtimeCoordinator.finishAntigravityOnboarding()
 
     /** Lets first-run users escape a provider/login failure without losing saved credentials. */
+    fun skipAiSetup() = runtimeCoordinator.skipAiSetup()
+
     fun chooseOnboardingAgent(kind: AgentKind) =
         runtimeCoordinator.chooseOnboardingAgent(kind)
 
