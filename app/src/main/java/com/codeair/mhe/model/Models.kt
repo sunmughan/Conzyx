@@ -180,7 +180,10 @@ data class ProviderProfile(
     val openRouterProviderOrder: String = "",
     /** Whether OpenRouter may use providers outside [openRouterProviderOrder]. */
     val openRouterAllowFallbacks: Boolean = true,
+    /** Custom HTTP headers, one "Name: value" per line. Sent on every provider call. */
+    val customHeaders: String = "",
 ) {
+    val customHeaderMap: Map<String, String> get() = parseCustomHeaders(customHeaders)
     /** Effective base URL: fixed kinds always resolve to their constant, ignoring stored drift. */
     val resolvedBaseUrl: String get() = if (kind.fixedBaseUrl) kind.defaultBaseUrl else baseUrl
 
@@ -493,3 +496,18 @@ data class ActivityItem(
     val isComplete: Boolean = true,
     val isCommand: Boolean = false,
 )
+
+
+/** Parses "Name: value" lines. Bad lines and auth headers are dropped. Pure. */
+fun parseCustomHeaders(raw: String): Map<String, String> {
+    val blocked = setOf("authorization", "x-api-key", "content-type", "content-length", "host")
+    return raw.lineSequence().mapNotNull { line ->
+        val split = line.indexOf(':')
+        if (split <= 0) return@mapNotNull null
+        val name = line.substring(0, split).trim()
+        val value = line.substring(split + 1).trim()
+        if (name.isBlank() || value.isBlank() || name.lowercase() in blocked) null
+        else if (!name.all { it.isLetterOrDigit() || it == '-' || it == '_' }) null
+        else name to value
+    }.toMap()
+}

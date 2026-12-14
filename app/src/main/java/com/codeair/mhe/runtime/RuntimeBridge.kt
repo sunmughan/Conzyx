@@ -141,6 +141,10 @@ object RuntimeLaunchConfigBuilder {
                 environment["ANTHROPIC_MODEL"] = "claude-sonnet-4-6"
             }
         }
+        if (profile.customHeaderMap.isNotEmpty()) {
+            environment["ANTHROPIC_CUSTOM_HEADERS"] =
+                profile.customHeaderMap.entries.joinToString("\n") { "${it.key}: ${it.value}" }
+        }
         val runtimeModel = environment["ANTHROPIC_MODEL"] ?: profile.model
         if (profile.kind.protocol != com.codeair.mhe.model.ProviderProtocol.CLAUDE_LOGIN) {
             environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] = runtimeModel

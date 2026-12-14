@@ -194,6 +194,11 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("terminal_shell", "bash") ?: "bash"
         set(value) { preferences.edit().putString("terminal_shell", value).commit() }
 
+    /** Chat WebSearch toggle: agent searches the web and cites sources. */
+    var webSearchEnabled: Boolean
+        get() = preferences.getBoolean("web_search_enabled", false)
+        set(value) { preferences.edit().putBoolean("web_search_enabled", value).commit() }
+
     /** Last version code whose What's New screen was seen. 0 = fresh install. */
     var lastSeenVersionCode: Int
         get() = preferences.getInt("last_seen_version_code", 0)
@@ -284,6 +289,7 @@ class AppPreferences(private val context: Context) {
             .putString("provider_dsh_api", profile.dshApi)
             .putString("provider_openrouter_order", profile.openRouterProviderOrder)
             .putBoolean("provider_openrouter_allow_fallbacks", profile.openRouterAllowFallbacks)
+            .putString("provider_custom_headers", profile.customHeaders)
         if (agent != null) {
             val prefix = providerPrefix(agent)
             editor
@@ -293,6 +299,7 @@ class AppPreferences(private val context: Context) {
                 .putString("${prefix}dsh_api", profile.dshApi)
                 .putString("${prefix}openrouter_order", profile.openRouterProviderOrder)
                 .putBoolean("${prefix}openrouter_allow_fallbacks", profile.openRouterAllowFallbacks)
+                .putString("${prefix}custom_headers", profile.customHeaders)
         }
         editor.commit()
     }
@@ -373,6 +380,11 @@ class AppPreferences(private val context: Context) {
                 preferences.getBoolean("${sourcePrefix}openrouter_allow_fallbacks", true)
             } else {
                 true
+            },
+            customHeaders = if (useStoredValues) {
+                preferences.getString("${sourcePrefix}custom_headers", "").orEmpty()
+            } else {
+                ""
             },
         )
     }

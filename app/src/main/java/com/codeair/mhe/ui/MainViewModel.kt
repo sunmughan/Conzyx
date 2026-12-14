@@ -2075,7 +2075,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // the pingApi throw fixed in v3.5.4. A failed vault read degrades
         // to "no saved secret", never a throw.
         val key = secret.ifBlank { runCatching { vault.get(profile.kind.name) }.getOrNull().orEmpty() }
-        return providerApi.discoverModels(profile.baseUrl, key, providerProtocolForAgent(profile, _state.value.agentKind))
+        return providerApi.discoverModels(profile.baseUrl, key, providerProtocolForAgent(profile, _state.value.agentKind), profile.customHeaderMap)
     }
 
     suspend fun validateProvider(
@@ -2095,6 +2095,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             models,
             profile.openRouterProviderOrder,
             profile.openRouterAllowFallbacks,
+            profile.customHeaderMap,
         )
     }
 
@@ -2125,6 +2126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     emptyList(),
                     profile.openRouterProviderOrder,
                     profile.openRouterAllowFallbacks,
+                    profile.customHeaderMap,
                 )
                 when (result) {
                     is ConnectionValidation.Success -> _state.update {
@@ -4353,7 +4355,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             enqueuePromptForActiveChat(prompt, attachments, roleId = roleId, teamRoleId = teamRoleId)
             return
         }
-        val requestText = prompt.trim().ifBlank { "Please review the attached files." }
+        val baseText = prompt.trim().ifBlank { "Please review the attached files." }
+        val requestText = if (preferences.webSearchEnabled) {
+            "Use web search for current facts before answering, and cite the sources you used.\n\n$baseText"
+        } else {
+            baseText
+        }
         beginSession(project, requestText, attachments, roleId = roleId, teamRoleId = teamRoleId)
     }
 

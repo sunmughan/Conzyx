@@ -8649,6 +8649,30 @@ private fun ChatTab(
                                     )
                                 }
                             }
+                            var webSearchOn by remember { mutableStateOf(AppPreferences(context).webSearchEnabled) }
+                            Row(
+                                modifier = Modifier
+                                    .clickable {
+                                        webSearchOn = !webSearchOn
+                                        AppPreferences(context).webSearchEnabled = webSearchOn
+                                        toolsOpen = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (webSearchOn) PocketOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = if (webSearchOn) "WebSearch: On" else "WebSearch: Off",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                             Row(
                                 modifier = Modifier
                                     .clickable {

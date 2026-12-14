@@ -301,6 +301,9 @@ fun AgentScreen(
     var openRouterAllowFallbacks by rememberSaveable(state.provider.openRouterAllowFallbacks) {
         mutableStateOf(state.provider.openRouterAllowFallbacks)
     }
+    var customHeaders by rememberSaveable(state.provider.customHeaders) {
+        mutableStateOf(state.provider.customHeaders)
+    }
     var apiKey by remember(selectedKind) { mutableStateOf(getSavedApiKey(selectedKind)) }
     var savedKeys by remember(selectedKind, state.activeApiKeyName) {
         mutableStateOf(getSavedApiKeys(selectedKind))
@@ -390,6 +393,7 @@ fun AgentScreen(
                 dshApi = dshApi,
                 openRouterProviderOrder = openRouterProviderOrder,
                 openRouterAllowFallbacks = openRouterAllowFallbacks,
+                customHeaders = customHeaders,
             )
             when (val result = onDiscoverModels(profile, effectiveKey)) {
                 is ModelDiscoveryResult.Success -> {
@@ -1170,6 +1174,8 @@ fun AgentScreen(
                                 dshApi = dshApi,
                                 openRouterProviderOrder = openRouterProviderOrder,
                                 openRouterAllowFallbacks = openRouterAllowFallbacks,
+                                customHeaders = customHeaders,
+                                onCustomHeaders = { customHeaders = it; status = null; statusProviderMessage = null },
                                 apiKey = apiKey,
                                 models = models,
                                 isDiscovering = isDiscovering,
@@ -1272,6 +1278,7 @@ fun AgentScreen(
                                             dshApi = dshApi,
                                             openRouterProviderOrder = openRouterProviderOrder,
                                             openRouterAllowFallbacks = openRouterAllowFallbacks,
+                                            customHeaders = customHeaders,
                                         )
                                         if (kind == ProviderKind.CLAUDE) {
                                             onSaveProvider(profile, apiKey.trim())
@@ -2319,6 +2326,8 @@ private fun AgentProviderCard(
     dshApi: String,
     openRouterProviderOrder: String,
     openRouterAllowFallbacks: Boolean,
+    customHeaders: String = "",
+    onCustomHeaders: (String) -> Unit = {},
     apiKey: String,
     models: List<DiscoveredModel>,
     isDiscovering: Boolean,
@@ -2454,6 +2463,19 @@ private fun AgentProviderCard(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
+                        )
+                        OutlinedTextField(
+                            value = customHeaders,
+                            onValueChange = onCustomHeaders,
+                            label = { Text("Custom headers") },
+                            placeholder = { Text("X-Custom-Header: value") },
+                            supportingText = {
+                                Text("Optional. One Name: value per line, sent on every provider call.")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            minLines = 1,
+                            maxLines = 4,
                         )
                         if (selectedKind == ProviderKind.LLM_ROUTER) {
                             OutlinedTextField(
@@ -3119,6 +3141,31 @@ private fun AgentUpdateBlock(
                     if (updating) {
                         state.agentUpdateMessage?.let { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(
+                                if (downloaded != null || total != null) {
+                                    buildString {
+                                        append(formatAgentBytes(downloaded ?: 0L))
+                                        total?.let { append(" / ${formatAgentBytes(it)}") }
+                                    }
+                                } else {
+                                    "Processing files"
+                                },
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                buildString {
+                                    append("${(fraction * 100).toInt()}%")
+                                    state.agentUpdateBytesPerSecond?.takeIf { it > 0L }?.let {
+                                        append(" · ${formatAgentBytes(it)}/s")
+                                    }
+                                },
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = { onCancelUpdate(agent) }) {
                                 Text("Cancel update", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, maxLines = 1)

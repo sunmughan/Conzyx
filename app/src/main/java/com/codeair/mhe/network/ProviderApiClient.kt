@@ -30,6 +30,7 @@ class ProviderApiClient {
         baseUrl: String,
         apiKey: String,
         protocol: ProviderProtocol,
+        customHeaders: Map<String, String> = emptyMap(),
     ): ModelDiscoveryResult = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) {
             return@withContext ModelDiscoveryResult.Failure("Enter a base URL first.")
@@ -44,7 +45,7 @@ class ProviderApiClient {
             // not reduce discovery to the models allowed by that key's preferences.
             // The saved key is still used for validation and all inference requests.
             val discoveryKey = if (isOpenRouterCatalogEndpoint(endpoint)) "" else apiKey
-            val response = request(endpoint, "GET", discoveryKey, protocol = protocol)
+            val response = request(endpoint, "GET", discoveryKey, protocol = protocol, customHeaders = customHeaders)
             when {
                 response.code == 401 || response.code == 403 -> {
                     authError = true
@@ -76,6 +77,7 @@ class ProviderApiClient {
         discoveredModels: List<DiscoveredModel>,
         openRouterProviderOrder: String = "",
         openRouterAllowFallbacks: Boolean = true,
+        customHeaders: Map<String, String> = emptyMap(),
     ): ConnectionValidation = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
             return@withContext ConnectionValidation.Failure("Base URL, model, and API key are required.")
@@ -85,7 +87,7 @@ class ProviderApiClient {
         // Gateways may need to cold-start a model before returning the first token.
         // A ten-second validation timeout produced false "network" failures even
         // though discovery and the endpoint itself were healthy.
-        val response = request(endpoint, "POST", apiKey, body, protocol, connectTimeoutMs = 12_000, readTimeoutMs = 45_000)
+        val response = request(endpoint, "POST", apiKey, body, protocol, connectTimeoutMs = 12_000, readTimeoutMs = 45_000, customHeaders = customHeaders)
         when {
             response.code in 200..299 -> ConnectionValidation.Success(
                 if (protocol == ProviderProtocol.ANTHROPIC || protocol == ProviderProtocol.ANTHROPIC_GATEWAY || protocol == ProviderProtocol.OPENROUTER) {
@@ -147,6 +149,7 @@ class ProviderApiClient {
         userPrompt: String,
         openRouterProviderOrder: String = "",
         openRouterAllowFallbacks: Boolean = true,
+        customHeaders: Map<String, String> = emptyMap(),
     ): String = withContext(Dispatchers.IO) {
         require(baseUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()) {
             "Base URL, model, and API key are required."
@@ -156,7 +159,7 @@ class ProviderApiClient {
         }
         val endpoint = messagesEndpoint(baseUrl, protocol)
         val body = completionBody(model, protocol, systemPrompt, userPrompt, openRouterProviderOrder, openRouterAllowFallbacks)
-        val response = request(endpoint, "POST", apiKey, body, protocol, connectTimeoutMs = 15_000, readTimeoutMs = 120_000)
+        val response = request(endpoint, "POST", apiKey, body, protocol, connectTimeoutMs = 15_000, readTimeoutMs = 120_000, customHeaders = customHeaders)
         when {
             response.code in 200..299 -> parseCompletionText(response.body, protocol)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: throw IllegalStateException("The provider returned an empty response. Try again.")
@@ -296,13 +299,14 @@ class ProviderApiClient {
         protocol: ProviderProtocol,
         connectTimeoutMs: Int = 12_000,
         readTimeoutMs: Int = 20_000,
+        customHeaders: Map<String, String> = emptyMap(),
     ): HttpResult {
         // QA Medium: one transient 429/5xx used to be final. Retry with
         // backoff, honoring the server's Retry-After header.
         var attempt = 0
         while (true) {
             val result = runCatching {
-                attemptRequest(endpoint, method, apiKey, body, protocol, connectTimeoutMs, readTimeoutMs)
+                attemptRequest(endpoint, method, apiKey, body, protocol, connectTimeoutMs, readTimeoutMs, customHeaders)
             }.getOrElse {
                 return HttpResult(0, "", it.message ?: "Network connection failed")
             }
@@ -324,6 +328,7 @@ class ProviderApiClient {
         protocol: ProviderProtocol,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
+        customHeaders: Map<String, String> = emptyMap(),
     ): AttemptResult {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -343,6 +348,7 @@ class ProviderApiClient {
                 setRequestProperty("x-api-key", apiKey)
                 setRequestProperty("anthropic-version", "2023-06-01")
             }
+            customHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
             if (body != null) doOutput = true
         }
         if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
