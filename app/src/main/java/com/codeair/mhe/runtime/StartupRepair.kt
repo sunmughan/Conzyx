@@ -51,3 +51,40 @@ fun repairCoreExecBits(files: List<File>): Boolean {
     }
     return files.all { it.isFile && it.canExecute() }
 }
+
+/**
+ * Self-repair snapshot: before a broken core is rebuilt, the marker
+ * files that remember installed stacks and agents are copied aside.
+ * After the rebuild they are restored only where the new core has no
+ * marker of its own, so repair never forgets what was installed and
+ * never overwrites fresher state. Projects live outside the rootfs
+ * and are never touched by repair.
+ */
+fun snapshotRepairMarkers(markers: List<File>, snapshotDir: File): Int {
+    snapshotDir.mkdirs()
+    var copied = 0
+    markers.forEach { marker ->
+        if (marker.isFile) {
+            runCatching {
+                marker.copyTo(File(snapshotDir, marker.name), overwrite = true)
+                copied++
+            }
+        }
+    }
+    return copied
+}
+
+fun restoreRepairMarkers(markers: List<File>, snapshotDir: File): Int {
+    var restored = 0
+    markers.forEach { marker ->
+        val snapshot = File(snapshotDir, marker.name)
+        if (!marker.exists() && snapshot.isFile) {
+            runCatching {
+                marker.parentFile?.mkdirs()
+                snapshot.copyTo(marker, overwrite = false)
+                restored++
+            }
+        }
+    }
+    return restored
+}

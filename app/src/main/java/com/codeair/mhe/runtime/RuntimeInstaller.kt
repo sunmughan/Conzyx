@@ -346,7 +346,15 @@ class RuntimeInstaller(private val context: Context) {
             // The old code deleted the live rootfs before the rename: a
             // kill or storage failure in between destroyed the runtime.
             // Swap via a backup so a failed activation restores the old one.
+            // Self-repair: remember installed stacks/agents before the
+            // swap, restore their markers into the rebuilt core after.
+            val repairMarkers = listOf(
+                devStacksFile, claudeMarker, dshMarker, agyMarker, codexMarker,
+            )
+            val repairSnapshot = File(runtimeDir, "repair-snapshot")
+            snapshotRepairMarkers(repairMarkers, repairSnapshot)
             activateStagingDir(staging, rootfs, File(runtimeDir, "ubuntu.previous"))
+            restoreRepairMarkers(repairMarkers, repairSnapshot)
             check(ensureRootfsCompatibilityLinks()) { "Core runtime has an invalid Linux filesystem layout" }
             writeResolver()
             if (archive.parentFile == downloads) archive.delete()
