@@ -6221,6 +6221,25 @@ private fun WorkspaceScreen(
     }
     var showChats by rememberSaveable { mutableStateOf(false) }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
+    // Modes shows the Build/Unified/Plan pills below and the Scratchpad
+    // pill in the header together; toggling Modes off hides both.
+    var showWorkspaceControls by rememberSaveable { mutableStateOf(false) }
+    var dismissedScratchpadKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val scratchpadKey = scratchpadDismissalKey(state.scratchpadItems)
+    val scratchpadVisibility = scratchpadHeaderVisibility(
+        items = state.scratchpadItems,
+        isRunning = state.isRunning,
+        modesVisible = showWorkspaceControls,
+        dismissed = dismissedScratchpadKey == scratchpadKey,
+    )
+    // A completed task list stays highlighted briefly, then leaves on
+    // its own. Clicking the highlighted pill dismisses it sooner.
+    LaunchedEffect(scratchpadVisibility, scratchpadKey) {
+        if (scratchpadVisibility == ScratchpadHeaderVisibility.COMPLETED_HIGHLIGHT) {
+            delay(5_000)
+            dismissedScratchpadKey = scratchpadKey
+        }
+    }
     // More hub "Quick open" (or Ctrl+K) requests the palette: the ViewModel
     // bumps state.paletteRequest and the sheet opens here.
     LaunchedEffect(state.paletteRequest) {
@@ -6430,12 +6449,21 @@ private fun WorkspaceScreen(
                     },
                     isWorking = state.isRunning,
                     headerAction = {
-                        if (selectedTab == WorkspaceTab.CHAT) {
+                        if (selectedTab == WorkspaceTab.CHAT &&
+                            scratchpadVisibility != ScratchpadHeaderVisibility.HIDDEN
+                        ) {
+                            val completed = scratchpadVisibility ==
+                                ScratchpadHeaderVisibility.COMPLETED_HIGHLIGHT
                             ScratchpadPill(
-                                items = state.scratchpadItems,
-                                isRunning = state.isRunning,
                                 isExpanded = state.scratchpadExpanded,
-                                onToggleExpand = onToggleScratchpad,
+                                isCompletedHighlight = completed,
+                                onClick = {
+                                    if (completed) {
+                                        dismissedScratchpadKey = scratchpadKey
+                                    } else {
+                                        onToggleScratchpad()
+                                    }
+                                },
                             )
                         }
                     },
@@ -6598,7 +6626,13 @@ private fun WorkspaceScreen(
                     onOpenModel = onOpenModel,
                     scratchpadItems = state.scratchpadItems,
                     scratchpadExpanded = state.scratchpadExpanded,
+                    scratchpadVisible =
+                        scratchpadVisibility != ScratchpadHeaderVisibility.HIDDEN,
                     onToggleScratchpad = onToggleScratchpad,
+                    showWorkspaceControls = showWorkspaceControls,
+                    onToggleWorkspaceControls = {
+                        showWorkspaceControls = !showWorkspaceControls
+                    },
                     onAddRoadmapComment = onAddRoadmapComment,
                     onApproveAndBuildRoadmap = onApproveAndBuildRoadmap,
                     onEnsureMessageRoadmap = onEnsureMessageRoadmap,
@@ -7896,7 +7930,10 @@ private fun ChatTab(
     onOpenModel: () -> Unit = {},
     scratchpadItems: List<ScratchpadItem> = emptyList(),
     scratchpadExpanded: Boolean = false,
+    scratchpadVisible: Boolean = false,
     onToggleScratchpad: () -> Unit = {},
+    showWorkspaceControls: Boolean = false,
+    onToggleWorkspaceControls: () -> Unit = {},
     onAddRoadmapComment: (roadmapId: String, text: String, stepId: String?) -> Unit = { _, _, _ -> },
     onApproveAndBuildRoadmap: (roadmap: ActiveRoadmap, additionalInstructions: String?) -> Unit = { _, _ -> },
     onEnsureMessageRoadmap: (String) -> Unit = {},
@@ -7950,7 +7987,6 @@ private fun ChatTab(
     var inputLineCount by remember { mutableStateOf(1) }
     var inputSectionHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
-    var showWorkspaceControls by rememberSaveable { mutableStateOf(false) }
     var toolsOpen by rememberSaveable { mutableStateOf(false) }
     var toolsMenuHeightPx by remember { mutableStateOf(0) }
     val plusRotation by animateFloatAsState(
@@ -8159,7 +8195,7 @@ private fun ChatTab(
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         AnimatedVisibility(
-            visible = scratchpadExpanded && scratchpadItems.isNotEmpty(),
+            visible = scratchpadVisible && scratchpadExpanded && scratchpadItems.isNotEmpty(),
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
@@ -8486,7 +8522,7 @@ private fun ChatTab(
                     .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 AnimatedVisibility(
-                    visible = showWorkspaceControls,
+                    visible = modesControlsVisibility(showWorkspaceControls).showModePills,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) {
@@ -8673,7 +8709,7 @@ private fun ChatTab(
                                 modifier = Modifier
                                     .clickable {
                                         toolsOpen = false
-                                        showWorkspaceControls = !showWorkspaceControls
+                                        onToggleWorkspaceControls()
                                     }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,

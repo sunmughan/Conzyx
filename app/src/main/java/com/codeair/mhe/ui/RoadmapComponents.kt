@@ -156,28 +156,33 @@ fun ModeSelectorBar(
 }
 
 /**
- * Antigravity / Cursor-like Scratchpad Pill:
- * Displays running, finished, and pending task statuses in an ultra-compact, elegant pill.
+ * Header Scratchpad pill. The label is exactly "Scratchpad": no dot,
+ * count, or status text. A completed task list is shown highlighted;
+ * clicking it dismisses the pill.
  */
 @Composable
 fun ScratchpadPill(
-    items: List<ScratchpadItem>,
     isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
+    isCompletedHighlight: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    isRunning: Boolean = false,
 ) {
-    if (items.isEmpty()) return
-
-    val finishedCount = items.count { it.status == TaskStatus.FINISHED }
-    val runningCount = if (isRunning) items.count { it.status == TaskStatus.RUNNING } else 0
-    val pendingCount = items.count { it.status == TaskStatus.PENDING }
-
     Surface(
-        onClick = onToggleExpand,
+        onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        color = if (isCompletedHighlight) {
+            PocketOrange.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+        },
+        border = BorderStroke(
+            width = if (isCompletedHighlight) 1.5.dp else 1.dp,
+            color = if (isCompletedHighlight) {
+                PocketOrange
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            },
+        ),
         modifier = modifier.heightIn(min = 36.dp),
     ) {
         Row(
@@ -186,54 +191,32 @@ fun ScratchpadPill(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                "📋 Scratchpad",
+                SCRATCHPAD_PILL_LABEL,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (isCompletedHighlight) {
+                    PocketOrange
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
             )
-
-            if (runningCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .background(PocketOrange, CircleShape)
-                )
-                Text(
-                    "$runningCount running",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PocketOrange,
-                )
-            }
-
-            if (finishedCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape)
-                )
-                Text(
-                    "$finishedCount done",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            if (pendingCount > 0 && runningCount == 0 && finishedCount == 0) {
-                Text(
-                    "$pendingCount pending",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
             Icon(
-                imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = if (isExpanded) "Collapse scratchpad" else "Expand scratchpad",
+                imageVector = if (isExpanded) {
+                    Icons.Default.KeyboardArrowUp
+                } else {
+                    Icons.Default.KeyboardArrowDown
+                },
+                contentDescription = when {
+                    isCompletedHighlight -> "Dismiss scratchpad"
+                    isExpanded -> "Collapse scratchpad"
+                    else -> "Expand scratchpad"
+                },
                 modifier = Modifier.size(15.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (isCompletedHighlight) {
+                    PocketOrange
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
     }
