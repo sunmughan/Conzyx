@@ -414,6 +414,9 @@ fun PocketDevApp(
     // (e.g. GitHub Studio) survives the switch from the root screens to
     // the workspace; WorkspaceScreen consumes it once.
     var requestedWorkspaceTab by rememberSaveable { mutableStateOf<WorkspaceTab?>(null) }
+    // Current workspace tab, hoisted so the global approval banner knows
+    // when the in chat approval card is already on screen (Chat tab).
+    var workspaceTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
     // Drawer (Freebuff layout): one drawer for every screen, hoisted here
     // (not in RootScreenHost) so the workspace and overlays open the same
     // menu as the root screens. The quick terminal state lives here for
@@ -601,9 +604,16 @@ fun PocketDevApp(
                 onSearch = { clearOverlays(); showGlobalSearch = true },
                 onClose = { drawerScope.launch { drawerState.close() } },
                 drawerOpen = drawerState.targetValue == DrawerValue.Open,
+                pendingApproval = state.pendingApproval != null,
+                onOpenApproval = {
+                    clearOverlays()
+                    requestedWorkspaceTab = WorkspaceTab.CHAT
+                    state.activeProject?.let { viewModel.openProject(it) }
+                },
             )
         },
     ) {
+    Box(Modifier.fillMaxSize()) {
     when {
         state.startupStage == StartupStage.CHECKING -> StartupLoadingScreen(
             state = state,
@@ -795,6 +805,7 @@ fun PocketDevApp(
             viewModel = viewModel,
             initialWorkspaceTab = requestedWorkspaceTab,
             onWorkspaceTabConsumed = { requestedWorkspaceTab = null },
+            onSelectedTabChanged = { workspaceTab = it },
             )
         }
         else -> RootScreenHost(
@@ -813,6 +824,25 @@ fun PocketDevApp(
             onQuickTerminalChange = { showQuickTerminal = it },
             onOpenDrawer = { drawerScope.launch { drawerState.open() } },
         )
+    }
+    // Approval must be visible outside the chat too: a pending approval
+    // blocks the agent, so it shows as a banner on Home, Projects, the
+    // chat list screens and every workspace tab except Chat itself,
+    // where the in chat card already shows. Buttons work right here,
+    // the user never has to hunt inside a chat to approve.
+    val approvalRequest = state.pendingApproval
+    if (approvalRequest != null && state.startupStage == StartupStage.READY &&
+        !(state.workspaceVisible && workspaceTab == WorkspaceTab.CHAT)
+    ) {
+        ApprovalBanner(
+            request = approvalRequest,
+            projectName = state.activeProject?.name,
+            onApprovalWithLevel = viewModel::answerApprovalWithLevel,
+            modifier = Modifier.align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
     }
     if (showMetaAutomation) {
         MetaAutomationDialog(
@@ -2788,6 +2818,8 @@ private fun ConzyxDrawer(
     // True while the drawer is open: the drawer content slides + fades in
     // with it (Freebuff video 22-26s), instead of popping in instantly.
     drawerOpen: Boolean = false,
+    pendingApproval: Boolean = false,
+    onOpenApproval: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val store = remember { TricksStore(context) }
@@ -2833,6 +2865,9 @@ private fun ConzyxDrawer(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
             )
+            if (pendingApproval) {
+                DrawerNavItem("Approval needed", Icons.Default.Warning, false, badge = "1", subtitle = "Agent is waiting for your decision") { onOpenApproval(); onClose() }
+            }
             DrawerNavItem("Home", Icons.Default.Home, currentScreen == RootScreen.HOME, badge = "Home") { onNavigate(RootScreen.HOME); onClose() }
             DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
             DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
@@ -6054,6 +6089,7 @@ private fun WorkspaceScreen(
     // (GitHub Studio). Consumed once; null means "open on Chat as usual".
     initialWorkspaceTab: WorkspaceTab? = null,
     onWorkspaceTabConsumed: () -> Unit = {},
+    onSelectedTabChanged: (WorkspaceTab) -> Unit = {},
 ) {
     val context = LocalContext.current
     var showTerminalLeavePrompt by remember { mutableStateOf(false) }
@@ -6153,6 +6189,7 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
+    LaunchedEffect(selectedTab) { onSelectedTabChanged(selectedTab) }
     // Gap fix (drawer 2.10): land on the requested tab (GitHub Studio)
     // once, then clear the request so later opens land on Chat.
     LaunchedEffect(initialWorkspaceTab) {
@@ -6311,6 +6348,7 @@ private fun WorkspaceScreen(
         ChatSwitcherDialog(
             chats = state.projectChats,
             activeChatId = state.activeChatId,
+            pendingApproval = state.pendingApproval != null,
             switchingEnabled = !state.isRunning,
             onDismiss = { showChats = false },
             onCreate = {
@@ -7115,6 +7153,7 @@ private fun ChatSwitcherDialog(
     onRename: (String, String) -> Unit = { _, _ -> },
     onDelete: (String) -> Unit = {},
     allowCreate: Boolean = true,
+    pendingApproval: Boolean = false,
 ) {
     var renamingChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
@@ -7153,7 +7192,8 @@ private fun ChatSwitcherDialog(
                                 Column(Modifier.weight(1f)) {
                                     Text(chat.title, fontWeight = if (chat.id == activeChatId) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        if (chat.id == activeChatId) "Current chat" else "Saved conversation",
+                                        if (chat.id == activeChatId && pendingApproval) "Approval needed in this chat"
+                                        else if (chat.id == activeChatId) "Current chat" else "Saved conversation",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -7184,7 +7224,11 @@ private fun ChatSwitcherDialog(
                                         }
                                     }
                                 }
-                                if (chat.id == activeChatId) {
+                                if (chat.id == activeChatId && pendingApproval) {
+                                    Surface(shape = RoundedCornerShape(10.dp), color = PocketOrange) {
+                                        Text("1 approval", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF241107), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
+                                    }
+                                } else if (chat.id == activeChatId) {
                                     Icon(Icons.Default.Check, "Current", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 }
                             }
@@ -9844,6 +9888,54 @@ private fun AttachmentChip(
                 IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, "Remove attachment", Modifier.size(15.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApprovalBanner(
+    request: ToolRequest,
+    projectName: String?,
+    onApprovalWithLevel: (com.codeair.mhe.security.PermissionLevel, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, PocketOrange),
+        shadowElevation = 8.dp,
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, null, tint = PocketOrange, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Approval needed", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Surface(shape = RoundedCornerShape(10.dp), color = PocketOrange) {
+                    Text("1", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF241107), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                }
+            }
+            Text(
+                listOfNotNull(projectName, request.explanation).joinToString(": "),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { onApprovalWithLevel(com.codeair.mhe.security.PermissionLevel.DENY, false) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text("Reject", fontSize = 13.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = { onApprovalWithLevel(com.codeair.mhe.security.PermissionLevel.CHAT, true) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text("Chat", fontSize = 13.sp, maxLines = 1) }
+                Button(
+                    onClick = { onApprovalWithLevel(com.codeair.mhe.security.PermissionLevel.ONCE, true) },
+                    modifier = Modifier.weight(1.2f).heightIn(min = 48.dp),
+                ) { Text("Approve once", fontSize = 13.sp, maxLines = 1) }
             }
         }
     }
