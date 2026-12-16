@@ -219,6 +219,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
@@ -2146,14 +2147,47 @@ private fun RuntimeInstallationScreen(
                         )
                         Spacer(Modifier.weight(1f))
                         state.startupBytes?.let { (downloaded, total) ->
+                            val filePercent = if (total > 0L) (downloaded * 100L / total).toInt() else 0
+                            val speed = state.startupSpeedBytesPerSec
                             Text(
-                                "${formatMegabytes(downloaded)} / ${formatMegabytes(total)}",
+                                "${formatMegabytes(downloaded)} / ${formatMegabytes(total)}" +
+                                    "  $filePercent%" +
+                                    if (speed > 0L) "  ${formatMegabytes(speed)}/s" else "",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
                 }
+            }
+            // Stall warning: if no new byte arrives for 15 seconds the user
+            // sees exactly that, instead of a silent frozen screen.
+            var lastBytesSeen by remember { mutableLongStateOf(-1L) }
+            var lastBytesAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            var stallSeconds by remember { mutableLongStateOf(0L) }
+            val currentBytes = state.startupBytes?.first ?: -1L
+            LaunchedEffect(currentBytes) {
+                if (currentBytes != lastBytesSeen) {
+                    lastBytesSeen = currentBytes
+                    lastBytesAt = System.currentTimeMillis()
+                    stallSeconds = 0L
+                }
+            }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(1_000L)
+                    stallSeconds = (System.currentTimeMillis() - lastBytesAt) / 1_000L
+                }
+            }
+            if (currentBytes >= 0L && stallSeconds >= 15L) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "No data for $stallSeconds seconds. Check internet, download resumes automatically from where it stopped.",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
             }
             Spacer(Modifier.height(14.dp))
             SetupLogPanel(

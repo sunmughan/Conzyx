@@ -220,6 +220,11 @@ class RuntimeCoordinator(
                     startupProgress = snapshot.progress,
                     startupMessage = snapshot.message,
                     startupBytes = snapshot.totalBytes?.let { total -> (snapshot.downloadedBytes ?: 0L) to total },
+                    startupSpeedBytesPerSec = snapshot.speedBytesPerSec,
+                    // Live download numbers must always be visible, also when
+                    // setup auto resumed after the app was reopened. The old
+                    // generic loading screen hid them and looked frozen.
+                    showDetailedSetupProgress = true,
                     startupLogs = snapshot.logs,
                     startupIndeterminate = snapshot.indeterminate,
                     startupError = null,

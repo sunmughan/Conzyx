@@ -19,6 +19,7 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -3408,25 +3409,71 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
             return
         }
         val temporary = File(destination.parentFile, "${destination.name}.part")
+        var lastError: Throwable? = null
+        // A stalled or dropped connection must never hang setup silently:
+        // read timeout is short, the partial file is kept, and the download
+        // resumes with a Range request. Three attempts, then the exact
+        // error reaches the setup screen with a Retry button.
+        repeat(3) { attempt ->
+            try {
+                downloadOnce(url, temporary, maxBytes, onBytes)
+                val actual = digest(temporary, algorithm)
+                if (!actual.equals(expectedChecksum, ignoreCase = true)) {
+                    // Fail closed: an unverified bundle must never be renamed
+                    // into place, extracted, or executed.
+                    runCatching { temporary.delete() }
+                    error("Bundle checksum mismatch: expected $expectedChecksum, got $actual. Unverified bundle discarded.")
+                }
+                destination.delete()
+                check(temporary.renameTo(destination)) { "Could not finish download" }
+                return
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (error.message.orEmpty().startsWith("Bundle checksum mismatch")) throw error
+                lastError = error
+                if (attempt < 2) delay(2_000L * (attempt + 1))
+            }
+        }
+        throw IllegalStateException(
+            "Download failed after 3 attempts: " + (lastError?.message ?: "network error") +
+                ". Check internet and tap Retry, download resumes where it stopped.",
+            lastError,
+        )
+    }
+
+    private suspend fun downloadOnce(
+        url: String,
+        temporary: File,
+        maxBytes: Long,
+        onBytes: suspend (downloaded: Long, total: Long) -> Unit,
+    ) {
         var existing = temporary.takeIf(File::isFile)?.length() ?: 0L
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 20_000
-        connection.readTimeout = 120_000
+        // 30 seconds without a single byte means the connection is dead,
+        // not slow. The old 120 seconds looked like a frozen setup screen.
+        connection.readTimeout = 30_000
         connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", "Conzyx")
+        connection.setRequestProperty("Accept-Encoding", "identity")
         if (existing > 0L) connection.setRequestProperty("Range", "bytes=$existing-")
-        check(connection.responseCode in 200..299) { "Download failed with HTTP ${connection.responseCode}" }
-        val resumed = connection.responseCode == HttpURLConnection.HTTP_PARTIAL && existing > 0L
-        if (!resumed) {
-            temporary.delete()
-            existing = 0L
-        }
-        val total = connection.contentLengthLong.takeIf { it >= 0L }?.plus(existing) ?: -1L
         activeDownloadConnections.add(connection)
         try {
+            check(connection.responseCode in 200..299) { "Download failed with HTTP ${connection.responseCode}" }
+            val resumed = connection.responseCode == HttpURLConnection.HTTP_PARTIAL && existing > 0L
+            if (!resumed) {
+                temporary.delete()
+                existing = 0L
+            }
+            val total = connection.contentLengthLong.takeIf { it >= 0L }?.plus(existing) ?: -1L
+            onBytes(existing, total)
             connection.inputStream.use { input ->
                 FileOutputStream(temporary, resumed).use { output ->
                     val buffer = ByteArray(128 * 1024)
                     var downloaded = existing
+                    var lastReportAt = 0L
+                    var lastReported = -1L
                     while (true) {
                         coroutineContext.ensureActive()
                         val count = input.read(buffer)
@@ -3434,24 +3481,23 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
                         output.write(buffer, 0, count)
                         downloaded += count
                         check(downloaded <= maxBytes) { "Download exceeds the maximum archive size" }
-                        onBytes(downloaded, total)
+                        // Report at most four times a second. Reporting every
+                        // 128 KB chunk made the setup screen rewrite its state
+                        // file and recompose hundreds of times per bundle.
+                        val now = System.currentTimeMillis()
+                        if (now - lastReportAt >= 250L || downloaded == total) {
+                            lastReportAt = now
+                            lastReported = downloaded
+                            onBytes(downloaded, total)
+                        }
                     }
+                    if (lastReported != downloaded) onBytes(downloaded, total)
                 }
             }
         } finally {
             activeDownloadConnections.remove(connection)
             connection.disconnect()
         }
-        val actual = digest(temporary, algorithm)
-        if (!actual.equals(expectedChecksum, ignoreCase = true)) {
-            // Fail closed: an unverified bundle must never be renamed into
-            // place, extracted, or executed. Delete it and abort; only a
-            // fresh, owner-approved manifest hash may retry the download.
-            runCatching { temporary.delete() }
-            error("Bundle checksum mismatch: expected $expectedChecksum, got $actual. Unverified bundle discarded.")
-        }
-        destination.delete()
-        check(temporary.renameTo(destination)) { "Could not finish download" }
     }
 
     private fun fetchText(url: String): String {

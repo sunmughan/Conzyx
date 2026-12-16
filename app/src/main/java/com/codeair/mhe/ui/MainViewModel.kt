@@ -262,6 +262,7 @@ data class AppUiState(
     val startupProgress: Float = 0f,
     val startupMessage: String = "Checking this device…",
     val startupBytes: Pair<Long, Long>? = null,
+    val startupSpeedBytesPerSec: Long = 0L,
     val startupLogs: List<String> = emptyList(),
     val startupIndeterminate: Boolean = false,
     val startupError: String? = null,

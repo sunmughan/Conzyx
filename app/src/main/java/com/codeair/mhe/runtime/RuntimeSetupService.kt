@@ -37,6 +37,7 @@ data class RuntimeSetupSnapshot(
     val progress: Float = 0f,
     val downloadedBytes: Long? = null,
     val totalBytes: Long? = null,
+    val speedBytesPerSec: Long = 0L,
     val indeterminate: Boolean = false,
     val logs: List<String> = emptyList(),
     val errorMessage: String? = null,
@@ -99,6 +100,16 @@ object RuntimeSetupController {
         if (!isDownloadUpdate || current.logs.lastOrNull()?.startsWith(DOWNLOAD_PREFIX) != true) {
             appendLog(context, sanitizedLine)
         }
+        val nowMs = System.currentTimeMillis()
+        val speed = if (isDownloadUpdate && lastDownloadBytes > 0L &&
+            (event.downloadedBytes ?: 0L) > lastDownloadBytes && nowMs > lastDownloadAtMs
+        ) {
+            ((event.downloadedBytes ?: 0L) - lastDownloadBytes) * 1000L / (nowMs - lastDownloadAtMs)
+        } else if (isDownloadUpdate) current.speedBytesPerSec else 0L
+        if (isDownloadUpdate) {
+            lastDownloadBytes = event.downloadedBytes ?: 0L
+            lastDownloadAtMs = nowMs
+        }
         set(
             context,
             current.copy(
@@ -112,6 +123,7 @@ object RuntimeSetupController {
                 progress = maxOf(current.progress, event.fraction.coerceIn(0f, 1f)),
                 downloadedBytes = event.downloadedBytes,
                 totalBytes = event.totalBytes,
+                speedBytesPerSec = speed,
                 indeterminate = event.indeterminate,
                 logs = logs,
                 errorMessage = null,
@@ -185,9 +197,22 @@ object RuntimeSetupController {
 
     fun fullLog(context: Context): String = logFile(context).readTailText(MAX_LOG_BYTES.toInt())
 
+    private var lastPersistAtMs = 0L
+    private var lastDownloadBytes = 0L
+    private var lastDownloadAtMs = 0L
+
     private fun set(context: Context, value: RuntimeSetupSnapshot) {
         mutableSnapshot.value = value
-        persist(context, value)
+        // Download ticks arrive four times a second; writing the JSON state
+        // file on every tick is disk churn on the download path. Persist
+        // download progress every two seconds, everything else at once.
+        val nowMs = System.currentTimeMillis()
+        val isDownloadTick = value.status == RuntimeSetupStatus.RUNNING &&
+            value.downloadedBytes != null && value.totalBytes != null
+        if (!isDownloadTick || nowMs - lastPersistAtMs >= 2_000L) {
+            lastPersistAtMs = nowMs
+            persist(context, value)
+        }
     }
 
     private fun persist(context: Context, value: RuntimeSetupSnapshot) {
