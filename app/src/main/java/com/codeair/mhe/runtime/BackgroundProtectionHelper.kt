@@ -60,6 +60,13 @@ object BackgroundProtectionHelper {
      * Checks if the device manufacturer is known for aggressive background process killing
      * (Xiaomi, Oppo, Realme, OnePlus, Vivo, Huawei, Samsung).
      */
+    fun isXiaomiDevice(): Boolean {
+        val manufacturer = Build.MANUFACTURER.lowercase()
+        return manufacturer.contains("xiaomi") ||
+            manufacturer.contains("redmi") ||
+            manufacturer.contains("poco")
+    }
+
     fun isOemDeviceWithAggressiveKiller(): Boolean {
         val manufacturer = Build.MANUFACTURER.lowercase()
         return manufacturer.contains("xiaomi") ||

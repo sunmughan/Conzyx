@@ -987,12 +987,8 @@ private fun BackgroundTaskSetupScreen(
     var notificationGranted by remember { mutableStateOf(notificationsAllowed()) }
     var batteryWhitelisted by remember { mutableStateOf(batteryWhitelisted()) }
     var batterySettingsOpened by rememberSaveable { mutableStateOf(false) }
-    // User attestation, set only by tapping "I set App battery usage to
-    // Unrestricted" AFTER returning from the real system screen. The app
-    // cannot verify that choice itself, so it must never be inferred from
-    // the whitelist or from merely dismissing a dialog.
-    var batteryUnrestrictedConfirmed by rememberSaveable { mutableStateOf(false) }
-    val batteryGranted = batteryUnrestrictedConfirmed
+    // Auto checked on return from Settings. No user attestation button.
+    val batteryGranted = batteryWhitelisted
     var notificationDenied by rememberSaveable { mutableStateOf(false) }
     var taskProtectionConfirmed by rememberSaveable { mutableStateOf(false) }
 
@@ -1006,9 +1002,7 @@ private fun BackgroundTaskSetupScreen(
         if (notificationGranted) currentStep = 1
     }
     val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        // Re-check on return, but NEVER auto-advance: returning from Settings
-        // proves nothing about the Unrestricted radio, which only the user
-        // can confirm (see batteryUnrestrictedConfirmed).
+        // Auto check on return, then the primary button becomes Continue.
         batteryWhitelisted = batteryWhitelisted()
         batterySettingsOpened = true
     }
@@ -1030,11 +1024,7 @@ private fun BackgroundTaskSetupScreen(
     }
     val currentDescription = when (currentStep) {
         0 -> "See live progress and receive an alert when Claude finishes or needs your attention."
-        1 -> if (BackgroundProtectionHelper.isOemDeviceWithAggressiveKiller()) {
-            "Allow Conzyx to continue tasks without pausing when switching to recents. On ${BackgroundProtectionHelper.getOemName()} devices, also enable Autostart. This opens system Settings: there, open App battery usage and select Unrestricted, then confirm here."
-        } else {
-            "Allow Conzyx to continue a task when you lock the phone or switch to another app. This opens system Settings: there, open App battery usage and select Unrestricted, then confirm here."
-        }
+        1 -> "Let Conzyx keep working in the background.\nIn Settings, set App battery usage to Unrestricted."
         else -> if (BackgroundProtectionHelper.isOemDeviceWithAggressiveKiller()) {
             "Keep the CPU & network active while tasks run. Make sure battery optimization is set to Unrestricted."
         } else {
@@ -1134,11 +1124,13 @@ private fun BackgroundTaskSetupScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(currentDescription, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.Top) {
-                        Icon(Icons.Default.Shield, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text(currentPrivacyNote, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.sp)
+                    if (currentStep != 1) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            Icon(Icons.Default.Shield, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(currentPrivacyNote, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.sp)
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
                     Button(
@@ -1160,7 +1152,7 @@ private fun BackgroundTaskSetupScreen(
                                         ),
                                     )
                                 }
-                                1 -> if (batteryGranted) {
+                                1 -> if (batterySettingsOpened) {
                                     currentStep = 2
                                 } else {
                                     // Open the REAL system screen path (app info -> App battery
@@ -1196,7 +1188,7 @@ private fun BackgroundTaskSetupScreen(
                         Text(
                             when (currentStep) {
                                 0 -> if (notificationGranted) "Next" else if (notificationDenied) "Open notification settings" else "Allow notifications"
-                                1 -> if (batteryGranted) "Next" else "Open battery settings"
+                                1 -> if (batterySettingsOpened) "Continue" else "Open battery settings"
                                 else -> "Enable and finish"
                             },
                             fontWeight = FontWeight.Bold,
@@ -1204,78 +1196,36 @@ private fun BackgroundTaskSetupScreen(
                         Spacer(Modifier.width(8.dp))
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(18.dp))
                     }
-                    if (currentStep == 1) {
-                        // Surface both states honestly: the whitelist is readable
-                        // and shown for what it is; the Unrestricted radio is not
-                        // readable, so it is only ever user-confirmed, never
-                        // inferred from this line or from returning to the app.
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            if (batteryWhitelisted) {
-                                "System Doze exemption: granted. This alone does not set App battery usage to Unrestricted."
-                            } else {
-                                "System Doze exemption: not granted. The Unrestricted choice on the system screen is what matters here."
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                        )
-                    }
-                    if (currentStep == 1 && batterySettingsOpened && !batteryGranted) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                batteryUnrestrictedConfirmed = true
-                                currentStep = 2
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(13.dp),
-                        ) {
-                            Text(
-                                "I set App battery usage to Unrestricted",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (BackgroundProtectionHelper.isOemDeviceWithAggressiveKiller() && (currentStep == 1 || currentStep == 2)) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
+                    if (currentStep == 1 && BackgroundProtectionHelper.isXiaomiDevice()) {
+                        TextButton(
                             onClick = { BackgroundProtectionHelper.openOemBackgroundSettings(context) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(13.dp),
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
                         ) {
-                            Icon(Icons.Default.Settings, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Open ${BackgroundProtectionHelper.getOemName()} Autostart Settings",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Text("Open Autostart settings", fontSize = 12.sp)
                         }
                     }
-                    if (currentStep < 2 && !currentGranted) {
+                    if (currentStep < 2 && !currentGranted && !(currentStep == 1 && batterySettingsOpened)) {
                         TextButton(
                             onClick = { currentStep += 1 },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
                         ) {
-                            Text(if (currentStep == 0) "Continue without notifications" else "Continue without battery exemption")
+                            Text("Skip for now", fontSize = 12.sp)
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "You can change these settings later. Android may still stop exceptionally heavy work when the device is low on memory.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.5.sp,
-                lineHeight = 15.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (currentStep != 1) {
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "You can change these settings later. Android may still stop exceptionally heavy work when the device is low on memory.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.5.sp,
+                    lineHeight = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Spacer(Modifier.height(28.dp))
         }
     }
