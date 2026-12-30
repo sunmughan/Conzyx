@@ -6380,7 +6380,6 @@ private fun WorkspaceScreen(
                             HeaderMenuItem("Files") { selectedTab = WorkspaceTab.FILES },
                             HeaderMenuItem("Studio") { selectedTab = WorkspaceTab.STUDIO },
                             HeaderMenuItem("Browser") { selectedTab = WorkspaceTab.PREVIEW },
-                            HeaderMenuItem("Command") { selectedTab = WorkspaceTab.COMMAND },
                             HeaderMenuItem("Changes") { selectedTab = WorkspaceTab.CHANGES },
                             HeaderMenuItem(
                                 if (state.agentTerminalRunningProjects.isNotEmpty() ||
