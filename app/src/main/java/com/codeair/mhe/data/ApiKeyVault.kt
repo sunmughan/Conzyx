@@ -123,8 +123,11 @@ class ApiKeyVault(context: Context) {
 
     @Synchronized
     fun get(providerId: String): String? {
-        val active = list(providerId).firstOrNull { it.isActive } ?: return null
-        return getEncrypted(secretKey(providerId, active.id))
+        // A saved key must never read as missing because the active entry
+        // alone fails to decrypt. Fall back to any saved credential that
+        // decrypts, active first, so Task stopped No API key cannot fire
+        // while a usable saved key exists for this provider.
+        return credentials(providerId).firstOrNull()?.secret
     }
 
     private fun getEncrypted(storageId: String): String? = runCatching {

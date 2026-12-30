@@ -6083,10 +6083,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runtimeRecoveryStatus = statusText,
             runtimeRecoveryAttempt = attempt,
             runtimeRecoveryCanResume = false,
-            liveProcess = it.liveProcess + ActivityItem(
-                "Connection interrupted",
-                "Network disturbance detected. Reconnecting… (${remainingSeconds}s remaining, attempt $attempt)",
-            ),
+            liveProcess = it.liveProcess,
         ) }
         if (isActiveProject && (chatId == null || chatId == _state.value.activeChatId)) persistMessages(includeLiveProcess = true) else persistProjectMessages(projectId, chatId)
 
@@ -6109,7 +6106,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val currentRemaining = (((maxDurationMillis - updatedElapsed) / 1000L).coerceAtLeast(1L))
             updateSessionScoped(projectId, chatId) { it.copy(
                 runtimeRecoveryStatus = "Reconnecting… (${currentRemaining}s remaining)",
-                liveProcess = it.liveProcess + ActivityItem("Reconnecting", "Attempting to re-establish connection…"),
+                liveProcess = it.liveProcess,
             ) }
             runCatching {
                 request.runtime.startSession(request.project.id, request.project.slug, request.project.kind, request.prompt, request.history, request.provider, chatId = chatId)

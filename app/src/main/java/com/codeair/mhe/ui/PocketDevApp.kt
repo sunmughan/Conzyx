@@ -8205,7 +8205,7 @@ private fun ChatTab(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Crash fix (2026-10-13): keys must be unique even if the message
@@ -8299,7 +8299,7 @@ private fun ChatTab(
                             onEnsureMessageRoadmap(rawMessage.id)
                         }
                     }
-                    if (message.workItems.isNotEmpty()) {
+                    if (message.workItems.isNotEmpty() && message.text.isBlank()) {
                         WorkBlockCard(
                             message = message,
                             workflowRuns = workflowRuns,
@@ -9152,44 +9152,12 @@ private fun LiveClaudeProcess(
     thinkingActive: Boolean,
     workflowRuns: List<com.codeair.mhe.network.GitHubWorkflowRun> = emptyList(),
 ) {
-    val elapsedSeconds = if (processItems.isEmpty() && startedAtMillis != null) {
-        rememberLiveElapsedSeconds(startedAtMillis).toLong()
-    } else {
-        startedAtMillis?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0) } ?: 0L
-    }
-    // Gap fix (home 1.14): a workflow run started during this task, from
-    // the real fetched runs — its detail feeds the trace's workflow row.
-    val taskRun = latestWorkflowRunForTask(workflowRuns, startedAtMillis)
-    val workflowDetail = taskRun?.let {
-        "Workflow run ${it.runNumber} started on branch ${it.headBranch}. " +
-            when (it.status) {
-                "queued" -> "Build job queued."
-                "completed" -> "Build job ${it.conclusion ?: "completed"}."
-                else -> "Build job running."
-            }
-    }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "Working for ${formatDuration(elapsedSeconds)}",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        ClaudeActivityDisclosure(
-            items = processItems,
-            headline = activityHeadline(processItems, elapsedSeconds, thinkingActive),
-            isRunning = isRunning,
-            workflowDetail = workflowDetail,
-        )
-    }
+    val elapsedSeconds = startedAtMillis?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0) } ?: 0L
+    ClaudeActivityDisclosure(
+        items = processItems,
+        headline = activityHeadline(processItems, elapsedSeconds, thinkingActive),
+        isRunning = isRunning,
+    )
 }
 
 @Composable
@@ -9199,67 +9167,9 @@ private fun WorkBlockCard(
     taskStartedAtMillis: Long? = null,
     checkpointSaved: Boolean = false,
 ) {
-    val seconds = (message.workedMillis / 1_000L).coerceAtLeast(1L)
-    val lastTitle = message.workItems.lastOrNull()?.title.orEmpty()
-    val isStopped = lastTitle.startsWith("Task stopped", ignoreCase = true)
-    // Gap fix (home 1.14): the run this task started, if it passed.
-    val taskRun = latestWorkflowRunForTask(workflowRuns, taskStartedAtMillis)
-    Column {
-        ClaudeActivityDisclosure(
-            items = message.workItems,
-            headline = activityHeadline(message.workItems, seconds, message.workItems.isEmpty()),
-            workflowDetail = taskRun?.let {
-                val elapsed = workflowRunElapsed(it)
-                "Workflow run ${it.runNumber} ${it.conclusion ?: it.status}" + if (elapsed != null) " in $elapsed" else ""
-            },
-        )
-        if (!isStopped) {
-            Text(
-                "Done.",
-                modifier = Modifier.padding(start = 29.dp),
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Text(
-            text = if (isStopped) "Task stopped · Worked for ${formatDuration(seconds)}" else "Task completed · Worked for ${formatDuration(seconds)}",
-            modifier = Modifier.padding(start = 29.dp, bottom = 6.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 11.sp,
-        )
-        if (!isStopped && checkpointSaved) {
-            Text(
-                "Checkpoint saved before the edit. You can restore it any time from Checkpoints.",
-                modifier = Modifier.padding(start = 29.dp, end = 8.dp, bottom = 6.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-            )
-        }
-        if (!isStopped && taskRun != null && taskRun.conclusion == "success") {
-            val elapsed = workflowRunElapsed(taskRun)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth().padding(start = 29.dp, end = 4.dp, bottom = 6.dp),
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "Workflow run ${taskRun.runNumber} passed",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        "Build and test jobs green" + if (elapsed != null) " in $elapsed" else "" + ".",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
+    // Papa order 30 Dec 2026: completed Thought, Task stopped, Ran tools,
+    // Read repo files and Ran GitHub workflow rows are garbage in chat.
+    // Thinking shows inline once while running; finished work adds no rows.
 }
 
 @Composable
@@ -9269,61 +9179,15 @@ private fun ClaudeActivityDisclosure(
     isRunning: Boolean = false,
     workflowDetail: String? = null,
 ) {
-    var expandedItems by rememberSaveable { mutableStateOf(emptyList<Int>()) }
-    // Gap fix (home 1.11-1.13): the trace also shows synthesized summary
-    // rows derived from the real steps — the Thought row, the Ran tools
-    // count with the real tool names, and the repo files actually read.
-    // All four rows always render; a missing source shows a pending state
-    // instead of hiding the row.
-    val displayItems = remember(items, workflowDetail) {
-        val summary = summarizeLiveTrace(items)
-        val extra = mutableListOf<ActivityItem>()
-        extra += ActivityItem("Thought", summary.thought ?: "Waiting for the agent to think…")
-        if (summary.tools.isNotEmpty()) {
-            val suffix = if (summary.allToolsCompleted) "All completed without errors."
-            else "Some steps did not complete — see the steps above."
-            extra += ActivityItem(
-                "Ran tools",
-                "${summary.tools.size} tools — ${summary.tools.joinToString(", ")}. $suffix",
-            )
-        } else {
-            extra += ActivityItem("Ran tools", "No tools run yet")
-        }
-        if (summary.readFiles.isNotEmpty()) {
-            extra += ActivityItem("Read repo files", summary.readFiles.joinToString(", "))
-        } else {
-            extra += ActivityItem("Read repo files", "No repo files read yet")
-        }
-        extra += ActivityItem("Ran GitHub workflow", workflowDetail ?: "No workflow run started yet")
-        items + extra
-    }
+    // Papa order 30 Dec 2026: Thinking inline in one place only. No
+    // synthesized Thought, Ran tools, Read repo files, Ran GitHub
+    // workflow, Task stopped, Connection interrupted or Reconnecting rows.
+    if (!isRunning) return
+    val thinking = items.lastOrNull { it.title == "Think" || it.title == "Thought" }
+    val text = thinking?.let { "Thinking · ${activityDetail(it).replace(Regex("\\s+"), " ").trim().take(105)}" }
+        ?: headline.replaceFirst("Thought", "Thinking").replaceFirst("Think", "Thinking")
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
-        if (displayItems.isEmpty()) {
-            ActivitySummaryRow(
-                item = null,
-                text = headline,
-                expanded = 0 in expandedItems,
-                showProgress = isRunning,
-                onToggle = {
-                    expandedItems = if (0 in expandedItems) expandedItems - 0 else expandedItems + 0
-                },
-            )
-            if (0 in expandedItems) ActivityExpandedDetail(null, "Reviewing the request and planning the next action.")
-        } else {
-            displayItems.forEachIndexed { index, item ->
-                val summaryText = remember(item) { compactActivityText(item) }
-                ActivitySummaryRow(
-                    item = item,
-                    text = summaryText,
-                    expanded = index in expandedItems,
-                    showProgress = isRunning && !item.isComplete,
-                    onToggle = {
-                        expandedItems = if (index in expandedItems) expandedItems - index else expandedItems + index
-                    },
-                )
-                if (index in expandedItems) ActivityExpandedDetail(item, activityDetail(item))
-            }
-        }
+        ActivitySummaryRow(item = thinking, text = text, expanded = false, showProgress = true, onToggle = {})
     }
 }
 
