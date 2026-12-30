@@ -99,7 +99,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -693,6 +692,7 @@ fun PocketDevApp(
                 onSubmitCode = viewModel::submitAntigravityCode,
                 onContinue = viewModel::finishAntigravityOnboarding,
                 onToggleTheme = viewModel::toggleTheme,
+                onBackToSetup = viewModel::backToSetup,
             )
         state.startupStage == StartupStage.MODEL_SETUP -> ProviderSetupScreen(
             initial = state.provider,
@@ -706,6 +706,7 @@ fun PocketDevApp(
             onDiscover = viewModel::discoverModels,
             onValidate = viewModel::validateProvider,
             onSelectAgent = viewModel::chooseOnboardingAgent,
+            onBack = viewModel::backToSetup,
             onToggleTheme = viewModel::toggleTheme,
             themeMode = state.themeMode,
         )
@@ -909,7 +910,10 @@ private fun AntigravityOnboardingScreen(
     onSubmitCode: (String) -> Unit,
     onContinue: () -> Unit,
     onToggleTheme: () -> Unit,
+    onBackToSetup: () -> Unit = {},
 ) {
+    // System back returns to setup; no back icon in the header.
+    BackHandler(onBack = onBackToSetup)
     val clipboard = LocalClipboardManager.current
     var code by rememberSaveable { mutableStateOf("") }
     Scaffold(
@@ -2446,6 +2450,8 @@ private fun StartupErrorScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    // System back returns to setup; no back icon in the header.
+    BackHandler(onBack = onBackToSetup)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -2458,13 +2464,6 @@ private fun StartupErrorScreen(
                     }
                 },
                 actions = {
-                    // Right cluster: back first, then other actions.
-                    IconButton(onClick = onBackToSetup) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to setup",
-                        )
-                    }
                     IconButton(onClick = onToggleTheme) {
                         Icon(
                             if (themeMode == AppThemeMode.DARK) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -2535,8 +2534,6 @@ private fun StartupErrorScreen(
             }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(onClick = onBackToSetup, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(8.dp))
                 Text("Setup options")
             }
         }
@@ -2561,15 +2558,14 @@ data class HeaderMenuItem(val label: String, val enabled: Boolean = true, val on
 
 /**
  * The one header on every screen: hamburger left, page name beside it.
- * Papa order 29 Dec 2026: in the right cluster back is first from the
- * left. On chat screens the right cluster is exactly back, chat plus,
- * three-dot menu, with no icon before or between them, so the
- * scratchpad pill and working spinner sit in the left cluster beside
- * the page name. Workspace destinations live in the three-dot menu.
- * On other screens existing actions sit
- * after back and before the three-dot menu. A long page name shrinks
- * to fit in full; it is never cut with an ellipsis.
- * Back is never an overflow-menu item and never sits top-left.
+ * Papa order 30 Dec 2026: no back icon in any header on any page.
+ * System back (gesture or button) returns to the previous screen.
+ * On chat screens the right cluster is exactly chat plus then the
+ * three-dot menu, so the scratchpad pill and working spinner sit in
+ * the left cluster beside the page name. Workspace destinations live
+ * in the three-dot menu. On other screens existing actions sit before
+ * the three-dot menu. A long page name shrinks to fit in full; it is
+ * never cut with an ellipsis.
  */
 @Composable
 fun ConzyxHeader(
@@ -2643,14 +2639,9 @@ fun ConzyxHeader(
         } else {
             HeaderPageTitle(title, Modifier.weight(1f))
         }
-        // RIGHT CLUSTER: back first from the left. Chat screens then
-        // show chat plus and the three-dot menu only. Other screens
-        // show existing actions after back, three-dot menu last.
-        if (onBack != null) {
-            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-        }
+        // RIGHT CLUSTER: chat screens show chat plus then the
+        // three-dot menu only. Other screens show existing actions,
+        // three-dot menu last. No back icon anywhere (30 Dec 2026).
         if (chatPlus) {
             IconButton(onClick = { onNewChat?.invoke() }, modifier = Modifier.size(40.dp)) {
                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -3409,7 +3400,7 @@ private fun ProviderSetupScreen(
 
     val handleBack: (() -> Unit)? = when {
         !onboarding && step > 2 -> { { step = 2 } }
-        !onboarding && onBack != null -> onBack
+        onBack != null -> onBack
         else -> null
     }
 
@@ -3428,12 +3419,6 @@ private fun ProviderSetupScreen(
                     }
                 },
                 actions = {
-                    // Right cluster: back first, then other actions.
-                    if (handleBack != null) {
-                        IconButton(onClick = handleBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                        }
-                    }
                     if (onToggleTheme != null) {
                         IconButton(onClick = onToggleTheme) {
                             Icon(
@@ -4259,9 +4244,6 @@ private fun YouTubeBriefScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
         }
         YouTubeVideoForm(
             initialUrl = initialUrl,

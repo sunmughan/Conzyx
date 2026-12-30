@@ -1,5 +1,6 @@
 package com.codeair.mhe.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,8 @@ private fun MoreScaffold(
     onOpenDrawer: () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    // System back returns to the previous screen; no header back icon.
+    BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
             ConzyxHeader(
