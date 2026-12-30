@@ -7,11 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Papa order 29 Dec 2026: in every header right cluster back is first
- * from the left. Chat screens show exactly back, chat plus, three-dot
- * menu in the right cluster. Scratchpad pill, working spinner and
- * Workspace grid stay in the left cluster beside the page name. Other
- * screens show existing actions after back, three-dot menu last.
+ * Papa order 30 Dec 2026: no back icon in any header on any page.
+ * System back returns to the previous screen. Chat screens show
+ * exactly chat plus then the three-dot menu in the right cluster.
+ * Workspace destinations live inside the three-dot menu, grid icon
+ * zero. Scratchpad pill and working spinner stay in the left cluster
+ * beside the page name. Other screens show existing actions before
+ * the three-dot menu. Header sits directly below the status bar:
+ * nested headers never repeat the status bar inset.
  * The chat Working row carries no Live or Done status pill.
  */
 class HeaderOrderAuditTest {
@@ -19,7 +22,7 @@ class HeaderOrderAuditTest {
     private val pocket = File("src/main/java/com/codeair/mhe/ui/PocketDevApp.kt").readText()
 
     @Test
-    fun `chat right cluster is exactly back chat plus three dot`() {
+    fun `chat right cluster is exactly chat plus three dot no back icon`() {
         val headerStart = pocket.indexOf("fun ConzyxHeader(")
         val headerEnd = pocket.indexOf("private fun HeaderPageTitle(", headerStart)
         assertTrue(headerStart >= 0 && headerEnd > headerStart)
@@ -36,16 +39,18 @@ class HeaderOrderAuditTest {
         assertTrue(left.contains("otherActions()"))
         assertTrue(left.indexOf("otherActions()") < left.indexOf("Spacer(Modifier.weight(1f))"))
 
-        // Right cluster order is back, chat plus, three-dot menu.
-        val backIndex = right.indexOf("contentDescription = \"Back\"")
+        // Right cluster order is chat plus, three-dot menu. No back
+        // icon and no Workspace grid icon anywhere in the header.
+        assertFalse(header.contains("ArrowBack"))
+        assertFalse(header.contains("contentDescription = \"Back\""))
         val chatPlusIndex = right.indexOf("contentDescription = \"Project chats\"")
         val threeDotIndex = right.indexOf("contentDescription = \"More options\"")
-        assertTrue(backIndex >= 0 && chatPlusIndex > backIndex)
+        assertTrue(chatPlusIndex >= 0)
         assertTrue(threeDotIndex > chatPlusIndex)
 
         // No spinner, Workspace grid, scratchpad action or New chat
         // text button may sit in the right cluster code. Other actions
-        // render there only in the non-chat branch, after back.
+        // render there only in the non-chat branch.
         assertFalse(right.contains("CircularProgressIndicator"))
         assertFalse(right.contains("Icons.Default.Dashboard"))
         assertFalse(right.contains("headerAction()"))
@@ -67,25 +72,60 @@ class HeaderOrderAuditTest {
     }
 
     @Test
-    fun `top app bar actions put back before theme`() {
+    fun `no header back icon and system back handlers present`() {
+        // Startup error and provider setup: theme action only in the
+        // top bar, system back handler carries the return.
         val startupStart = pocket.indexOf("private fun StartupErrorScreen(")
         val startup = pocket.substring(startupStart, pocket.indexOf("private fun", startupStart + 10))
-        assertTrue(
-            startup.indexOf("contentDescription = \"Back to setup\"") <
-                startup.indexOf("contentDescription = \"Toggle theme\""),
-        )
+        assertFalse(startup.contains("ArrowBack"))
+        assertTrue(startup.contains("BackHandler(onBack = onBackToSetup)"))
 
         val providerStart = pocket.indexOf("private fun ProviderSetupScreen(")
         val provider = pocket.substring(providerStart, pocket.indexOf("Scaffold(", providerStart + 10) + 4000)
-        assertTrue(
-            provider.indexOf("Icons.AutoMirrored.Filled.ArrowBack, \"Back\"") <
-                provider.indexOf("contentDescription = \"Toggle theme\""),
-        )
+        assertFalse(provider.contains("ArrowBack"))
+        assertTrue(provider.contains("BackHandler(onBack = handleBack)"))
 
         val diagnostics = File(
             "src/main/java/com/codeair/mhe/diagnostics/ui/DiagnosticsLogScreen.kt",
         ).readText()
-        assertEquals(1, Regex("contentDescription = \"Back\"").findAll(diagnostics).count())
+        assertFalse(diagnostics.contains("ArrowBack"))
+        assertTrue(diagnostics.contains("BackHandler(onBack = onBack)"))
+
+        // Smart notifications had no system back handler; MoreScaffold
+        // now carries it for every screen it wraps.
+        val more = File("src/main/java/com/codeair/mhe/ui/MoreScreens.kt").readText()
+        assertTrue(more.contains("BackHandler(onBack = onBack)"))
+    }
+
+    @Test
+    fun `nested headers never repeat the status bar inset`() {
+        // Studio, Import repository and the diff viewer sit inside the
+        // workspace Scaffold, which already applies the status bar
+        // inset. Repeating it pushed those headers down (30 Dec 2026).
+        val studio = File(
+            "src/main/java/com/codeair/mhe/git/ui/GitHubStudioScreen.kt",
+        ).readText()
+        assertEquals(2, Regex("applyStatusBarsPadding = false").findAll(studio).count())
+        val diff = File("src/main/java/com/codeair/mhe/git/ui/GitDiffViewer.kt").readText()
+        assertTrue(diff.contains("applyStatusBarsPadding = false"))
+        // About and Smart notifications sit inside the Settings
+        // Scaffold; its insets are zero so their headers sit at top.
+        val settings = File(
+            "src/main/java/com/codeair/mhe/ui/SettingsScreenModern.kt",
+        ).readText()
+        assertTrue(settings.contains("contentWindowInsets = WindowInsets(0, 0, 0, 0)"))
+    }
+
+    @Test
+    fun `workspace destinations live in the three dot menu`() {
+        listOf("Files", "Studio", "Browser", "Command", "Changes", "Terminal").forEach { label ->
+            assertTrue(
+                "missing menu item $label",
+                pocket.contains("HeaderMenuItem(\"$label\")") ||
+                    pocket.contains("else \"Terminal\""),
+            )
+        }
+        assertTrue(pocket.contains("workspaceMenuItems"))
     }
 
     @Test

@@ -31,16 +31,16 @@ class ProjectChatsDialogTest {
         assertEquals(2, Regex("onNewChat = \\{ showChats = true \\}").findAll(source).count())
         assertEquals(2, Regex("ChatSwitcherDialog\\(").findAll(source).count() - 1)
         assertFalse(source.contains("HeaderMenuItem(\"Project chats\")"))
-        // Papa order: right side left to right is back, chat plus,
-        // three dot menu, wherever back and chat plus both appear.
+        // Papa order 30 Dec 2026: no back icon in the header. Right
+        // side left to right is chat plus, three dot menu.
         val headerStart = source.indexOf("fun ConzyxHeader(")
         val headerEnd = source.indexOf("private fun HeaderPageTitle(", headerStart)
         assertTrue(headerStart >= 0 && headerEnd > headerStart)
         val header = source.substring(headerStart, headerEnd)
-        val backIndex = header.indexOf("contentDescription = \"Back\"")
+        assertFalse(header.contains("ArrowBack"))
         val chatPlusIndex = header.indexOf("contentDescription = \"Project chats\"")
         val threeDotIndex = header.indexOf("contentDescription = \"More options\"")
-        assertTrue(backIndex >= 0 && chatPlusIndex > backIndex)
+        assertTrue(chatPlusIndex >= 0)
         assertTrue(threeDotIndex > chatPlusIndex)
     }
 
