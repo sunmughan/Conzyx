@@ -119,7 +119,7 @@ internal enum class GitHubSubScreen { HUB, REPOSITORIES, STAGING, BRANCHES, COMM
 
 /** Back goes to the screen the user came from; HUB is the entry. Pure. */
 internal fun githubSubScreenParent(sub: GitHubSubScreen): GitHubSubScreen? = when (sub) {
-    GitHubSubScreen.HUB -> "GitHub"
+    GitHubSubScreen.HUB -> null
     GitHubSubScreen.AUTONOMOUS -> GitHubSubScreen.ISSUES
     else -> GitHubSubScreen.HUB
 }
@@ -260,6 +260,9 @@ fun GitHubStudioScreen(
                 } else {
                     { subScreen = githubSubScreenParent(subScreen) ?: GitHubSubScreen.HUB }
                 },
+                // Workspace Scaffold already applies the status bar inset;
+                // repeating it pushed this header down with blank space.
+                applyStatusBarsPadding = false,
             )
         }
     ) { paddingValues ->
@@ -1358,6 +1361,7 @@ private fun DirectGitHubImportScreen(
                 title = "Import repository",
                 menuItems = emptyList(),
                 onBack = onBack,
+                applyStatusBarsPadding = false,
             )
         }
     ) { padding ->

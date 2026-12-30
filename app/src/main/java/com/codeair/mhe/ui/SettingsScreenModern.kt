@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -309,6 +310,10 @@ fun SettingsScreen(
 
 
     Scaffold(
+        // About / Smart notifications bring their own header with its
+        // own status bar padding; Scaffold insets here would double it
+        // and push those headers down with blank space.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             // The About / Smart notifications screens bring their own
             // top bar; hide the Settings one while either is showing.

@@ -137,7 +137,7 @@ internal enum class SkillSubScreen { LIST, DETAIL, FOLDERS, FIND, ADD, TEMPLATES
 
 /** Back goes to the list; LIST is the entry. Pure. */
 internal fun skillSubScreenParent(sub: SkillSubScreen): SkillSubScreen? = when (sub) {
-    SkillSubScreen.LIST -> "Skills"
+    SkillSubScreen.LIST -> null
     SkillSubScreen.DETAIL, SkillSubScreen.FOLDERS, SkillSubScreen.FIND,
     SkillSubScreen.ADD, SkillSubScreen.TEMPLATES, SkillSubScreen.UPDATES -> SkillSubScreen.LIST
 }

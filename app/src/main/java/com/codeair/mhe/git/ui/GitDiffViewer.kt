@@ -77,6 +77,7 @@ fun GitDiffViewer(
                     HeaderMenuItem(if (showOnlyChanges) "Only changes: On" else "Only changes: Off") { showOnlyChanges = !showOnlyChanges },
                 ),
                 onBack = onClose,
+                applyStatusBarsPadding = false,
             )
         }
     ) { paddingValues ->
