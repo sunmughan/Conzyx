@@ -14,7 +14,7 @@ class ChatGarbageRowsAuditTest {
     @Test
     fun `chat shows one thinking row and no synthesized garbage rows`() {
         val pocket = source("src/main/java/com/codeair/mhe/ui/PocketDevApp.kt")
-        val disclosure = pocket.substringAfter("private fun ClaudeActivityDisclosure(")
+        val disclosure = pocket.substringAfter("private fun ClaudeActivityDisclosure(\n    items:")
             .substringBefore("@Composable\nprivate fun AnimatedThinkingDots(")
         assertTrue(disclosure.contains("Thinking ·"))
         assertFalse(disclosure.contains("ActivityItem(\"Thought\""))
@@ -24,7 +24,7 @@ class ChatGarbageRowsAuditTest {
         assertFalse(disclosure.contains("No tools run yet"))
         assertFalse(disclosure.contains("No repo files read yet"))
         assertFalse(disclosure.contains("No workflow run started yet"))
-        val workBlock = pocket.substringAfter("private fun WorkBlockCard(")
+        val workBlock = pocket.substringAfter("private fun WorkBlockCard(\n    message:")
             .substringBefore("@Composable\nprivate fun ClaudeActivityDisclosure(")
         assertFalse(workBlock.contains("Task stopped · Worked"))
         assertFalse(workBlock.contains("Task completed · Worked"))
@@ -46,7 +46,7 @@ class ChatGarbageRowsAuditTest {
     @Test
     fun `chat header is one compact strip and list starts below it`() {
         val pocket = source("src/main/java/com/codeair/mhe/ui/PocketDevApp.kt")
-        val header = pocket.substringAfter("fun ConzyxHeader(").substringBefore("private fun HeaderPageTitle(")
+        val header = pocket.substringAfter("fun ConzyxHeader(\n    onMenuClick").substringBefore("private fun HeaderPageTitle(")
         assertTrue(header.contains(".height(48.dp)"))
         assertTrue(header.contains("Icons.Default.Menu"))
         assertTrue(header.contains("Icons.AutoMirrored.Filled.Chat"))
