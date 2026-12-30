@@ -658,6 +658,7 @@ private fun TricksListScreen(
     Column(Modifier.fillMaxSize()) {
         ConzyxHeader(
             onMenuClick = onOpenDrawer,
+            title = "My Tricks",
             menuItems = listOf(
                 HeaderMenuItem("Build a new trick") { onBuild() },
             ),
@@ -927,6 +928,7 @@ private fun TrickDetailScreen(
     Column(Modifier.fillMaxSize()) {
         ConzyxHeader(
             onMenuClick = onOpenDrawer,
+            title = trick.name,
             menuItems = listOf(
                 HeaderMenuItem("Edit trick") { onEdit() },
                 HeaderMenuItem("Run now") { onRun() },
@@ -1298,6 +1300,7 @@ private fun BuildTrickScreen(
     Column(Modifier.fillMaxSize()) {
         ConzyxHeader(
             onMenuClick = onOpenDrawer,
+            title = "Build trick",
             menuItems = emptyList(),
             onBack = onBack,
         )
@@ -1308,7 +1311,7 @@ private fun BuildTrickScreen(
         ) {
             item {
                 Text(
-                    "Turn a repeated task into a trick you can run again in one tap.",
+                    "Repeated task, one tap.",
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -73,6 +73,7 @@ fun GitDiffViewer(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = "Changes",
                 menuItems = listOf(
                     HeaderMenuItem(if (showOnlyChanges) "Only changes: On" else "Only changes: Off") { showOnlyChanges = !showOnlyChanges },
                 ),

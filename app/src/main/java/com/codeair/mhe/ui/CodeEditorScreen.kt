@@ -141,7 +141,7 @@ internal enum class EditorSubScreen { EDITOR, FIND, SYMBOLS, SEARCH, DIAGNOSTICS
 
 /** Back goes to the editor; EDITOR is the entry. Pure. */
 internal fun editorSubScreenParent(sub: EditorSubScreen): EditorSubScreen? = when (sub) {
-    EditorSubScreen.EDITOR -> null
+    EditorSubScreen.EDITOR -> filePath.substringAfterLast("/")
     else -> EditorSubScreen.EDITOR
 }
 
@@ -1096,7 +1096,7 @@ fun CodeEditorScreen(
                     )
                 },
                 title = when (subScreen) {
-                    EditorSubScreen.EDITOR -> null
+                    EditorSubScreen.EDITOR -> filePath.substringAfterLast("/")
                     EditorSubScreen.FIND -> "Find and replace"
                     EditorSubScreen.SYMBOLS -> "Symbols"
                     EditorSubScreen.SEARCH -> "Search files"

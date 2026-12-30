@@ -316,6 +316,20 @@ fun SettingsScreen(
             if (!showAbout && !showSmartNotifications) {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = when (expanded) {
+                    SettingsSection.GENERAL -> "General"
+                    SettingsSection.NOTIFICATIONS -> "Notifications"
+                    SettingsSection.ACCOUNT -> "Account"
+                    SettingsSection.USAGE -> "Usage"
+                    SettingsSection.APPEARANCE -> "Appearance"
+                    SettingsSection.MACHINE -> "Machine details"
+                    SettingsSection.PERMISSIONS -> "Permissions & Safety"
+                    SettingsSection.CONTRIBUTORS -> "Contributors"
+                    SettingsSection.LEGAL -> "Legal"
+                    SettingsSection.APP_UPDATE -> "App update"
+                    null -> "Settings"
+                },
+                onBack = if (expanded != null) ({ expanded = null }) else null,
                 menuItems = listOf(
                     HeaderMenuItem("New chat") { onNewChat() },
                     HeaderMenuItem("Replay app tour") { onReplayAppTour() },
@@ -509,24 +523,6 @@ fun SettingsScreen(
                     )
                 }
             } else {
-                item {
-                    SettingsBackBar(
-                        title = when (expanded) {
-                            SettingsSection.GENERAL -> "General"
-                            SettingsSection.NOTIFICATIONS -> "Notifications"
-                            SettingsSection.ACCOUNT -> "Account"
-                            SettingsSection.USAGE -> "Usage"
-                            SettingsSection.APPEARANCE -> "Appearance"
-                            SettingsSection.MACHINE -> "Machine details"
-                            SettingsSection.PERMISSIONS -> "Permissions & Safety"
-                            SettingsSection.CONTRIBUTORS -> "Contributors"
-                            SettingsSection.LEGAL -> "Legal"
-                            SettingsSection.APP_UPDATE -> "App update"
-                            null -> "Settings"
-                        },
-                        onBack = { expanded = null },
-                    )
-                }
                 when (expanded) {
                     SettingsSection.GENERAL -> {
                         item {
@@ -703,16 +699,6 @@ fun SettingsScreen(
                                     checked = teamUpdatesOn,
                                     onCheckedChange = { appPrefs.notificationTeamUpdatesEnabled = it; teamUpdatesOn = it },
                                 )
-                                Text(
-                                    "Workflow result and Team updates have no notification sender in the app yet, so those two toggles are saved for when one exists. The other three control real notifications.",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    "Smart notifications group small updates into one summary instead of buzzing for every step.",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable { showSmartNotifications = true }.padding(vertical = 5.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -737,7 +723,7 @@ fun SettingsScreen(
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Quiet hours", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                        Text("Task results arrive silently 10pm-7am. Failures and approval requests still alert.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Silent 10pm to 7am", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Switch(
                                         checked = quietHoursEnabled,
@@ -1315,7 +1301,7 @@ fun SettingsScreen(
                                             }
                                         }
                                         Text(
-                                            "If large builds stop unexpectedly, Android Developer options may provide a child-process restriction toggle.",
+                                            "Large builds may need Android child process access.",
                                             fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -1366,7 +1352,7 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
-                                        "These toggles are enforced for Claude Code only. Antigravity and DeepSeek run headless with their CLI defaults (full access, no per-action prompts). The emergency kill switch below blocks new sessions for all agents.",
+                                        "Claude Code only. Kill switch blocks all agents.",
                                         fontSize = 11.5.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1496,7 +1482,7 @@ fun SettingsScreen(
                                     ) {
                                         Column(Modifier.weight(1f)) {
                                             Text("Let agents drive the browser tab", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                            Text("Smart browser: Blood reads public pages, Chromix handles login and live tab. You watch live and can take over anytime.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("Blood reads pages. Chromix handles login.", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Switch(
                                             checked = agentBrowserDriveEnabled,
@@ -1523,7 +1509,7 @@ fun SettingsScreen(
                                     Spacer(Modifier.height(4.dp))
 
                                     Text(
-                                        "Scope: per-tool approval above is enforced for Claude Code. Other agents run with their CLI defaults. The emergency kill switch blocks new agent sessions.",
+                                        "Claude Code only. Kill switch blocks all agents.",
                                         fontSize = 11.5.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1898,7 +1884,7 @@ private fun EnvironmentUpdateCenter() {
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Agents are managed only from the Agents screen. This page manages the Linux runtime, toolchains and development resources.",
+            "Linux runtime and toolchains.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -2125,27 +2111,6 @@ private fun SettingsRow(title: String, subtitle: String, icon: ImageVector, onCl
     }
 }
 
-/** Back bar for a Settings sub-screen: a short title, back arrow at the right end. */
-@Composable
-private fun SettingsBackBar(title: String, onBack: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-        }
-    }
-}
-
 @Composable
 private fun SettingsLegalRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
@@ -2186,6 +2151,7 @@ private fun AboutScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = "About",
                 menuItems = listOf(
                     HeaderMenuItem("Licenses") { onOpenLicenses() },
                 ),
@@ -2755,7 +2721,7 @@ private fun AppUpdateChannelSection(
             fontSize = 13.sp,
         )
         Text(
-            "Point app updates at your own manifest URL instead of the default release channel. The token is only sent to that manifest host.",
+            "Custom update manifest.",
             fontSize = 11.5.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -3236,7 +3202,7 @@ private fun AccountSectionContent(
                         }
                     }
                     Text(
-                        "You are currently using Conzyx in local guest mode. All your projects, tools, and code run privately on this device.",
+                        "Local guest mode.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

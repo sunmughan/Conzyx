@@ -55,6 +55,7 @@ private fun MoreScaffold(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = title,
                 menuItems = emptyList(),
                 onBack = onBack,
             )
@@ -98,7 +99,7 @@ fun SmartNotificationsScreen(
             if (runTitle == null) {
                 item {
                     Text(
-                        "No run has happened yet. Run summaries and alerts will appear here after the first agent run.",
+                        "No run yet",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 24.dp),
@@ -186,7 +187,6 @@ fun SmartNotificationsScreen(
                         },
                     )
                 }
-                MoreFooter("Smart notifications send one grouped alert for a run, and a separate alert only when the agent truly needs you.")
             }
         }
     }

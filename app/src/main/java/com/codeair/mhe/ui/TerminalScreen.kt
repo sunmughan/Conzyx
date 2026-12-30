@@ -235,7 +235,7 @@ fun TerminalScreen(
                 ConzyxHeader(
                     onMenuClick = onOpenDrawer,
                     title = when (subScreen) {
-                        TerminalSubScreen.TERMINAL -> null
+                        TerminalSubScreen.TERMINAL -> "Terminal"
                         TerminalSubScreen.SESSIONS -> "Sessions"
                         TerminalSubScreen.QUICK_COMMANDS -> "Quick commands"
                         TerminalSubScreen.KEYS -> "Keyboard map"
@@ -926,7 +926,7 @@ fun TerminalScreen(
                             // No Down row (HTML §5.7): the ↓ key still moves
                             // to the next command from the helper row.
                             Text(
-                                "Keys edit the command line above or stop the running job. Commands run once, not in an interactive shell.",
+                                "Keys control the command line.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

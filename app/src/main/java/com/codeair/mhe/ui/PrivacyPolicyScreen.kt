@@ -214,6 +214,7 @@ fun PrivacyPolicyScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = if (termsShown) "Terms of use" else "Privacy Policy",
                 menuItems = emptyList(),
                 onBack = onBack,
             )

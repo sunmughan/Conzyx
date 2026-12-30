@@ -138,7 +138,7 @@ internal enum class SkillSubScreen { LIST, DETAIL, FOLDERS, FIND, ADD, TEMPLATES
 
 /** Back goes to the list; LIST is the entry. Pure. */
 internal fun skillSubScreenParent(sub: SkillSubScreen): SkillSubScreen? = when (sub) {
-    SkillSubScreen.LIST -> null
+    SkillSubScreen.LIST -> "Skills"
     SkillSubScreen.DETAIL, SkillSubScreen.FOLDERS, SkillSubScreen.FIND,
     SkillSubScreen.ADD, SkillSubScreen.TEMPLATES, SkillSubScreen.UPDATES -> SkillSubScreen.LIST
 }
@@ -283,7 +283,7 @@ fun SkillsScreen(
                 ConzyxHeader(
                     onMenuClick = onOpenDrawer,
                     title = when (effectiveSkillSub) {
-                        SkillSubScreen.LIST -> null
+                        SkillSubScreen.LIST -> "Skills"
                         SkillSubScreen.DETAIL -> detailSkill?.let { templateDisplayName(it.name) }
                         SkillSubScreen.FOLDERS -> "Skill folders"
                         SkillSubScreen.FIND -> "Find skills"
@@ -872,7 +872,7 @@ private fun SkillFoldersScreen(
         }
         item {
             Text(
-                "Folders only organise skills. A skill gives the agent context and tools, it never runs code on its own.",
+                "Folders organise skills.",
                 fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

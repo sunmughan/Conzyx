@@ -2564,8 +2564,9 @@ data class HeaderMenuItem(val label: String, val enabled: Boolean = true, val on
  * Papa order 29 Dec 2026: in the right cluster back is first from the
  * left. On chat screens the right cluster is exactly back, chat plus,
  * three-dot menu, with no icon before or between them, so the
- * scratchpad pill, working spinner and Workspace grid sit in the left
- * cluster beside the page name. On other screens existing actions sit
+ * scratchpad pill and working spinner sit in the left cluster beside
+ * the page name. Workspace destinations live in the three-dot menu.
+ * On other screens existing actions sit
  * after back and before the three-dot menu. A long page name shrinks
  * to fit in full; it is never cut with an ellipsis.
  * Back is never an overflow-menu item and never sits top-left.
@@ -2585,7 +2586,6 @@ fun ConzyxHeader(
     applyStatusBarsPadding: Boolean = true,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    var workspaceMenuExpanded by remember { mutableStateOf(false) }
     val chatPlus = onNewChat != null && chatPlusIcon
     // Existing actions other than back, chat plus and the three-dot
     // menu: New chat text button, headerAction (scratchpad pill on
@@ -2616,33 +2616,6 @@ fun ConzyxHeader(
                 Modifier.padding(end = 4.dp).size(18.dp),
                 strokeWidth = 2.dp,
             )
-        }
-        if (workspaceMenuItems != null) {
-            Box {
-                IconButton(onClick = { workspaceMenuExpanded = true }, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.Dashboard, contentDescription = "Workspace")
-                }
-                // On chat screens the Workspace grid sits in the left
-                // cluster beside the title, so its menu anchors there.
-                // Elsewhere it sits after back, one three-dot button
-                // plus row padding left of the screen edge.
-                AnimatedDropdownMenu(
-                    expanded = workspaceMenuExpanded,
-                    onDismissRequest = { workspaceMenuExpanded = false },
-                    offset = DpOffset(if (chatPlus) 0.dp else 44.dp, 0.dp),
-                ) {
-                    workspaceMenuItems.forEach { item ->
-                        DropdownMenuItem(
-                            text = { Text(item.label, maxLines = 1, softWrap = false) },
-                            onClick = {
-                                workspaceMenuExpanded = false
-                                item.onClick()
-                            },
-                            enabled = item.enabled,
-                        )
-                    }
-                }
-            }
         }
     }
     Row(
@@ -2713,7 +2686,7 @@ fun ConzyxHeader(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
             ) {
-                menuItems.forEach { item ->
+                (menuItems + workspaceMenuItems.orEmpty()).forEach { item ->
                     DropdownMenuItem(
                         text = { Text(item.label, maxLines = 1, softWrap = false) },
                         onClick = {
@@ -4353,6 +4326,7 @@ private fun HomeScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = "Home",
                 menuItems = listOf(
                     HeaderMenuItem("New chat") { onNewChat() },
                     HeaderMenuItem("Toggle theme") { onToggleTheme() },
@@ -5247,6 +5221,7 @@ private fun ProjectsScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = "Projects",
                 menuItems = listOf(
                     HeaderMenuItem("Search projects") { showGlobalSearch = true },
                     HeaderMenuItem("New chat") { onCreateQuickProject() },
@@ -5715,6 +5690,7 @@ private fun RecentsScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = "Recents",
                 menuItems = listOf(
                     HeaderMenuItem("Search projects") { showGlobalSearch = true },
                 ),

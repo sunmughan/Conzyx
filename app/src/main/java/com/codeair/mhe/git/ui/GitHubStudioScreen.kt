@@ -120,7 +120,7 @@ internal enum class GitHubSubScreen { HUB, REPOSITORIES, STAGING, BRANCHES, COMM
 
 /** Back goes to the screen the user came from; HUB is the entry. Pure. */
 internal fun githubSubScreenParent(sub: GitHubSubScreen): GitHubSubScreen? = when (sub) {
-    GitHubSubScreen.HUB -> null
+    GitHubSubScreen.HUB -> "GitHub"
     GitHubSubScreen.AUTONOMOUS -> GitHubSubScreen.ISSUES
     else -> GitHubSubScreen.HUB
 }
@@ -240,7 +240,7 @@ fun GitHubStudioScreen(
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
                 title = when (subScreen) {
-                    GitHubSubScreen.HUB -> null
+                    GitHubSubScreen.HUB -> "GitHub"
                     GitHubSubScreen.REPOSITORIES -> "Repositories"
                     GitHubSubScreen.STAGING -> "Staging"
                     GitHubSubScreen.BRANCHES -> "Branches"
@@ -280,7 +280,7 @@ fun GitHubStudioScreen(
                     Text("Not a git repository", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "This project folder has no git repo yet. Clone a repo or run git init in the terminal to use GitHub Studio.",
+                        "No Git repository yet.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -495,7 +495,7 @@ private fun NoLinkedRepo(onImport: () -> Unit) {
         Text("No GitHub repo linked", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
         Spacer(Modifier.height(8.dp))
         Text(
-            "This project has no remote origin on github.com, so issues, PRs, Actions and releases stay empty here.",
+            "No GitHub remote.",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1027,7 +1027,7 @@ private fun DirectGitHubImportCard(onImport: () -> Unit) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Direct GitHub import", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
             Text(
-                "Import any GitHub repo straight into a Conzyx project. No zip files, no manual clone steps.",
+                "Import a GitHub repository.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(
@@ -1356,6 +1356,7 @@ private fun DirectGitHubImportScreen(
         topBar = {
             ConzyxHeader(
                 onMenuClick = onOpenDrawer,
+                title = "Import repository",
                 menuItems = emptyList(),
                 onBack = onBack,
             )
@@ -1368,7 +1369,7 @@ private fun DirectGitHubImportScreen(
         ) {
             item {
                 Text(
-                    "Import any GitHub repo straight into a Conzyx project. No zip files, no manual clone steps.",
+                    "Import a GitHub repository.",
                     fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
