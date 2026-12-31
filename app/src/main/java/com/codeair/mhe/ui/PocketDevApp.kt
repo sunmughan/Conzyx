@@ -2626,14 +2626,25 @@ fun ConzyxHeader(
             Icon(Icons.Default.Menu, contentDescription = "Open menu")
         }
         if (chatPlus) {
-            // LEFT CLUSTER: page name, then scratchpad pill, working
-            // spinner and Workspace grid beside it, then empty space.
-            // Nothing from here may enter the right cluster.
-            if (!title.isNullOrBlank()) {
-                HeaderPageTitle(title, Modifier.weight(1f, fill = false))
+            // LEFT CLUSTER: page name, then scratchpad pill and working
+            // spinner beside it. The whole left cluster is ONE weighted
+            // row that fills every pixel before the right cluster, so
+            // chat plus and the three-dot menu sit at the extreme
+            // right end with zero empty space after them. Root cause
+            // of the 31 Dec 2026 screenshot: title weight(1f,
+            // fill = false) beside Spacer(weight(1f)) split the free
+            // width in two, the short title left its half unused, and
+            // that unused half landed after the three-dot icon.
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!title.isNullOrBlank()) {
+                    HeaderPageTitle(title, Modifier.weight(1f, fill = false))
+                }
+                otherActions()
+                Spacer(Modifier.weight(1f))
             }
-            otherActions()
-            Spacer(Modifier.weight(1f))
         } else if (title.isNullOrBlank()) {
             Spacer(Modifier.weight(1f))
         } else {
@@ -9518,8 +9529,10 @@ private fun MessageBubble(
             modifier = Modifier.fillMaxWidth(if (message.fromUser) .82f else .92f),
         ) {
             Column(Modifier.padding(top = 12.dp, bottom = 10.dp)) {
-                val hugeText = message.text.length > 100000
-                val displayText = if (hugeText) message.text.take(100000) + "\n\n… (message truncated for display)" else message.text
+                // Chat screen only: raw tool call markup never renders.
+                val cleanText = if (message.fromUser) message.text else cleanAssistantChatText(message.text)
+                val hugeText = cleanText.length > 100000
+                val displayText = if (hugeText) cleanText.take(100000) + "\n\n… (message truncated for display)" else cleanText
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.CenterStart,
@@ -9535,7 +9548,7 @@ private fun MessageBubble(
                 // roadmap header is shown above the card; only the roadmap
                 // section itself stays hidden to avoid duplicating steps.
                 val roadmapIntro = if (roadmapOnly) remember(message) {
-                    RoadmapParser.preRoadmapText(message.text)
+                    RoadmapParser.preRoadmapText(cleanText)
                 } else ""
                 if (!roadmapOnly || roadmapIntro.isNotBlank()) {
                 if (hugeText) {
@@ -9554,10 +9567,10 @@ private fun MessageBubble(
                             onOpenUri = fileLinkHandler,
                         )
                     } else if (isStreaming) {
-                        val streamDisplayText = if (message.text.length > MAX_STREAMING_DISPLAY_CHARS) {
-                            message.text.take(MAX_STREAMING_DISPLAY_CHARS) + "\n… (output continues; full text renders on completion)"
+                        val streamDisplayText = if (cleanText.length > MAX_STREAMING_DISPLAY_CHARS) {
+                            cleanText.take(MAX_STREAMING_DISPLAY_CHARS) + "\n… (output continues; full text renders on completion)"
                         } else {
-                            message.text
+                            cleanText
                         }
                         Text(
                             text = streamDisplayText,
@@ -9567,7 +9580,7 @@ private fun MessageBubble(
                         )
                     } else {
                         MarkdownText(
-                            markdown = if (roadmapOnly) roadmapIntro else message.text,
+                            markdown = if (roadmapOnly) roadmapIntro else cleanText,
                             modifier = Modifier.padding(start = 14.dp, end = 44.dp),
                             color = MaterialTheme.colorScheme.onSurface,
                             onRunCode = onRunInTerminal,
@@ -9584,7 +9597,7 @@ private fun MessageBubble(
                             .size(30.dp)
                             .clip(CircleShape)
                             .clickable {
-                                clipboardManager.setText(AnnotatedString(message.text))
+                                clipboardManager.setText(AnnotatedString(cleanText))
                                 copied = true
                                 val label = if (message.fromUser) "Prompt copied to clipboard" else "Response copied to clipboard"
                                 Toast.makeText(context, label, Toast.LENGTH_SHORT).show()

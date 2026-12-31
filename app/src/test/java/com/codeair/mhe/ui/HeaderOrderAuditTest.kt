@@ -34,10 +34,22 @@ class HeaderOrderAuditTest {
         val left = header.substring(leftStart, rightStart)
         val right = header.substring(rightStart)
 
-        // Left cluster holds the other actions beside the title, then
-        // empty space before the right cluster begins.
+        // Left cluster holds the other actions beside the title inside
+        // ONE weighted row that fills all space before the right
+        // cluster, so chat plus and three-dot sit at the extreme
+        // right end. Regression 31 Dec 2026: title weight(1f,
+        // fill = false) beside Spacer(weight(1f)) left half the free
+        // width unused after the three-dot icon on the chat screen.
+        assertTrue(left.contains("Row(\n                modifier = Modifier.weight(1f),"))
         assertTrue(left.contains("otherActions()"))
-        assertTrue(left.indexOf("otherActions()") < left.indexOf("Spacer(Modifier.weight(1f))"))
+        // The spacer lives INSIDE the one weighted left row, after the
+        // title and other actions, so any unused width stays inside
+        // that row and never lands after the three-dot icon.
+        val innerRow = left.indexOf("Row(\n                modifier = Modifier.weight(1f),")
+        val spacer = left.indexOf("Spacer(Modifier.weight(1f))")
+        assertTrue(spacer > innerRow)
+        assertTrue(left.indexOf("otherActions()") < spacer)
+        assertEquals(2, Regex("Modifier\\.weight\\(1f\\)").findAll(left).count())
 
         // Right cluster order is chat plus, three-dot menu. No back
         // icon and no Workspace grid icon anywhere in the header.
