@@ -31,7 +31,8 @@ class HeaderOrderAuditTest {
         val leftStart = header.indexOf("// LEFT CLUSTER")
         val rightStart = header.indexOf("// RIGHT CLUSTER")
         assertTrue(leftStart >= 0 && rightStart > leftStart)
-        val left = header.substring(leftStart, rightStart)
+        // Chat branch only, before the non-chat else branches.
+        val left = header.substring(leftStart, header.indexOf("} else if", leftStart))
         val right = header.substring(rightStart)
 
         // Left cluster holds the other actions beside the title inside
