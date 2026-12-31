@@ -25,11 +25,12 @@ class TerminalCardAuditTest {
         assertTrue(header.contains("overflow = TextOverflow.Ellipsis"))
         // No spacer competing for width before the path.
         assertFalse(header.contains("Spacer(Modifier.weight(1f))"))
-        // Close/Open intrinsic one line, never vertical wrap.
-        val close = header.substring(header.indexOf("if (expanded) \"Close\""))
-        assertTrue(close.contains("maxLines = 1"))
-        assertTrue(close.contains("softWrap = false"))
+        // Icon only at right end, no Close/Open word anywhere.
+        assertFalse(header.contains("\"Close\""))
+        assertFalse(header.contains("\"Open\""))
+        assertTrue(header.contains("Icons.Default.KeyboardArrowUp"))
+        assertTrue(header.contains("Icons.Default.KeyboardArrowDown"))
         // Terminal and status labels one line too.
-        assertTrue(header.split("softWrap = false").size >= 6)
+        assertTrue(header.split("softWrap = false").size >= 5)
     }
 }

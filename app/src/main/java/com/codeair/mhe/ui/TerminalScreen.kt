@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -1326,13 +1328,13 @@ fun EmbeddedTerminalPanel(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.End,
                 )
-                Text(
-                    if (expanded) "Close" else "Open",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
+                // Icon only at the right end, no Close/Open word.
+                Icon(
+                    if (expanded) Icons.Default.KeyboardArrowUp
+                    else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse terminal" else "Expand terminal",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
                 )
             }
             if (expanded) {
