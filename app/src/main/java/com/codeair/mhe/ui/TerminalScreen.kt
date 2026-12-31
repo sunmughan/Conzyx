@@ -83,6 +83,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
@@ -1291,6 +1292,8 @@ fun EmbeddedTerminalPanel(
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 Text(
                     when {
@@ -1301,27 +1304,35 @@ fun EmbeddedTerminalPanel(
                     },
                     color = if (isRunning) PocketOrange else PocketGreen,
                     fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 if (otherRunning > 0) {
                     Text(
                         "+$otherRunning running",
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
-                Spacer(Modifier.weight(1f))
                 Text(
                     cwd,
+                    modifier = Modifier.weight(1f),
                     color = Color.White.copy(alpha = 0.6f),
                     fontSize = 11.sp,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
                 Text(
                     if (expanded) "Close" else "Open",
                     color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
             if (expanded) {
