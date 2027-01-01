@@ -39,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -196,24 +195,6 @@ private data class BrowserHistoryItem(
 private data class BrowserBookmark(
     val title: String,
     val url: String,
-)
-
-private data class StandaloneSystemShortcut(
-    val name: String,
-    val tag: String,
-    val description: String,
-    val url: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-)
-
-private val STANDALONE_SYSTEM_SHORTCUTS = listOf(
-    StandaloneSystemShortcut(
-        name = "Meta Automation",
-        tag = "Automation",
-        description = "Multi-agent social automation harness",
-        url = "https://github.com/sunmughan/meta-automation",
-        icon = Icons.Default.Hub,
-    ),
 )
 
 private const val DESKTOP_USER_AGENT =
@@ -613,6 +594,7 @@ fun PreviewTab(
         Box(Modifier.weight(1f).fillMaxWidth()) {
         when (subScreen) {
             BrowserSubScreen.BROWSER -> {
+              Column(Modifier.fillMaxSize()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                     tonalElevation = 1.dp,
@@ -1188,7 +1170,8 @@ fun PreviewTab(
                 if (targetUrl == null) {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1237,119 +1220,13 @@ fun PreviewTab(
                             textAlign = TextAlign.Center,
                             lineHeight = 16.sp,
                         )
-                        // Standalone Systems & Web Tools Shortcuts
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Extension,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "Self-hosted tools",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-
-                                Text(
-                                    text = "Run your social automation from one self-hosted harness:",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    lineHeight = 15.sp,
-                                )
-
-                                STANDALONE_SYSTEM_SHORTCUTS.forEach { item ->
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { navigateTo(item.url) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = PocketOrange.copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.65f)),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = PocketOrange.copy(alpha = 0.22f),
-                                                modifier = Modifier.size(34.dp),
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = item.icon,
-                                                        contentDescription = null,
-                                                        tint = PocketOrange,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
-                                            }
-                                            Column(Modifier.weight(1f)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    Text(
-                                                        text = item.name,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                    )
-                                                    Surface(
-                                                        shape = RoundedCornerShape(4.dp),
-                                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                                    ) {
-                                                        Text(
-                                                            text = item.tag,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        )
-                                                    }
-                                                }
-                                                Text(
-                                                    text = item.description,
-                                                    fontSize = 10.5.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = "Open",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                     }
                 } else {
                     val isCustomViewport = activeViewportPreset.widthDp > 0
                     // Hoisted so the scroll state is remembered on every
                     // composition; it is only attached below for custom viewports.
                     val customViewportScrollState = rememberScrollState()
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
                         if (agentDrive != null) {
                             AgentDriveBanner(
                                 tabLabel = agentDrive?.tabTitle?.ifBlank { null } ?: agentDrive?.tabUrl.orEmpty(),
@@ -1608,6 +1485,7 @@ fun PreviewTab(
                     }
                 }
             }
+              }
             }
             BrowserSubScreen.TABS -> BrowserTabsScreen(
                 tabs = tabs,
