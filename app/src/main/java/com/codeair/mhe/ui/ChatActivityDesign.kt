@@ -188,6 +188,30 @@ internal fun formatWorkDuration(totalSeconds: Long): String = when {
     else -> "${totalSeconds}s"
 }
 
+internal fun activitySummary(items: List<ActivityItem>): String? {
+    var commands = 0
+    var reads = 0
+    var finds = 0
+    var writes = 0
+    for (item in items) {
+        val bare = item.title.removePrefix("Running ").removeSuffix(" completed").trim()
+        when {
+            item.isCommand || bare.equals("Bash", true) -> commands++
+            bare.equals("Read", true) -> reads++
+            bare.equals("Glob", true) || bare.equals("Grep", true) -> finds++
+            bare.equals("Write", true) || bare.equals("Edit", true) ||
+                bare.equals("MultiEdit", true) -> writes++
+        }
+    }
+    val parts = mutableListOf<String>()
+    if (commands > 0) parts += "ran $commands command${if (commands == 1) "" else "s"}"
+    if (reads > 0) parts += "read $reads file${if (reads == 1) "" else "s"}"
+    if (finds > 0) parts += "found files"
+    if (writes > 0) parts += "edited $writes file${if (writes == 1) "" else "s"}"
+    if (parts.isEmpty()) return null
+    return "Ran tools, " + parts.joinToString(", ")
+}
+
 @Composable
 internal fun ActivityRows(
     items: List<ActivityItem>,
@@ -205,6 +229,27 @@ internal fun ActivityRows(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 6.dp),
             )
+        }
+        activitySummary(items)?.let { summary ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Default.AutoAwesome,
+                    null,
+                    Modifier.size(20.dp),
+                    tint = Color(0xFF38BDF8),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    summary,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         groups.forEach { group ->
             ActivityGroupRow(group = group, isRunning = isRunning)
@@ -282,8 +327,22 @@ private fun ActivityGroupRow(group: ActivityGroup, isRunning: Boolean) {
                 Modifier.padding(start = 32.dp, end = 0.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                group.items.forEach { item ->
-                    ActivityDetailCard(item = item, showName = group.items.size > 1)
+                if (group.kind == ActivityKind.THOUGHT) {
+                    SelectionContainer {
+                        Text(
+                            group.items.joinToString("\n\n") {
+                                it.detail.ifBlank { it.title }
+                            },
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    group.items.forEach { item ->
+                        ActivityDetailCard(item = item, showName = group.items.size > 1)
+                    }
                 }
             }
         }

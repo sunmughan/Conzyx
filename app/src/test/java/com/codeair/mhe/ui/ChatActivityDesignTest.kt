@@ -80,6 +80,20 @@ class ChatActivityDesignTest {
     }
 
     @Test
+    fun `ran tools summary line`() {
+        val summary = activitySummary(
+            listOf(
+                ActivityItem("Think", "planning"),
+                ActivityItem("Running Bash", "ls", isCommand = true),
+                ActivityItem("Running Bash", "pwd", isCommand = true),
+                ActivityItem("Running Read", "a.md"),
+                ActivityItem("Running Glob", "*.md"),
+            ),
+        )
+        assertEquals("Ran tools, ran 2 commands, read 1 file, found files", summary)
+    }
+
+    @Test
     fun `work duration format`() {
         assertEquals("45s", formatWorkDuration(45))
         assertEquals("1m 35s", formatWorkDuration(95))
