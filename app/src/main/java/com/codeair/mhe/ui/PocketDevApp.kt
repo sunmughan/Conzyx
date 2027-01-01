@@ -5869,8 +5869,6 @@ private fun ReadOnlyProjectScreen(
     val listState = rememberLazyListState()
     var chatSubScreen by rememberSaveable(saver = ChatSubScreenSaver) { mutableStateOf(ChatSubScreen.CHAT) }
     var showChats by rememberSaveable { mutableStateOf(false) }
-    var showRenameChat by rememberSaveable { mutableStateOf(false) }
-    var renameChatText by rememberSaveable { mutableStateOf("") }
 
     if (showChats) {
         ChatSwitcherDialog(
@@ -6206,6 +6204,8 @@ private fun WorkspaceScreen(
         }
     }
     var showChats by rememberSaveable { mutableStateOf(false) }
+    var showRenameChat by rememberSaveable { mutableStateOf(false) }
+    var renameChatText by rememberSaveable { mutableStateOf("") }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     // Modes shows the Build/Unified/Plan pills below and the Scratchpad
     // pill in the header together; toggling Modes off hides both.
