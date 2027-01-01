@@ -4463,6 +4463,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Real extracted text for the attachment bottom sheet preview.
+     * Text like files are read from the project workspace, capped.
+     * Anything else says so plainly, never invented content.
+     */
+    suspend fun readChatAttachmentPreview(attachment: ChatAttachment): String =
+        withContext(Dispatchers.IO) {
+            val project = _state.value.activeProject
+                ?: return@withContext "Preview is unavailable."
+            runCatching {
+                val root = projectWorkspaceRoot(project).canonicalFile
+                val file = File(root, attachment.relativePath).canonicalFile
+                require(file.isFile && file.toPath().startsWith(root.toPath())) {
+                    "Attachment is unavailable"
+                }
+                if (!isPreviewableText(attachment)) {
+                    return@runCatching "No text preview for this file type. " +
+                        "Tap Open file to view it."
+                }
+                val cap = 64 * 1024
+                val bytes = file.inputStream().buffered().use { input ->
+                    val buffer = ByteArray(cap)
+                    var read = 0
+                    while (read < cap) {
+                        val count = input.read(buffer, read, cap - read)
+                        if (count < 0) break
+                        read += count
+                    }
+                    buffer.copyOf(read)
+                }
+                val text = String(bytes, Charsets.UTF_8)
+                if (file.length() > cap) text + "\n\nPreview truncated."
+                else text.ifBlank { "This file is empty." }
+            }.getOrElse { it.message ?: "Preview could not be read." }
+        }
+
     fun saveChatAttachmentToStorage(attachment: ChatAttachment, destination: Uri) {
         val project = _state.value.activeProject
         if (project == null) {

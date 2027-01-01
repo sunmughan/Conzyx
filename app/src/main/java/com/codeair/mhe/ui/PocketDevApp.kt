@@ -778,6 +778,7 @@ fun PocketDevApp(
             onSharedTextPrefillConsumed = viewModel::consumeSharedTextPrefill,
             onRemoveAttachment = viewModel::removePendingAttachment,
             onOpenAttachment = viewModel::openChatAttachment,
+            onReadAttachment = viewModel::readChatAttachmentPreview,
             onSaveAttachmentToUri = viewModel::saveChatAttachmentToStorage,
             onBuildAndRunAndroid = viewModel::buildAndRunAndroidApp,
             onSelectExecutionMode = viewModel::setExecutionMode,
@@ -5889,6 +5890,7 @@ private fun WorkspaceScreen(
     onSharedTextPrefillConsumed: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit,
     onOpenAttachment: (ChatAttachment) -> Unit,
+    onReadAttachment: suspend (ChatAttachment) -> String = { "" },
     onSaveAttachmentToUri: (ChatAttachment, Uri) -> Unit = { _, _ -> },
     onBuildAndRunAndroid: () -> Unit,
     onSelectExecutionMode: (ExecutionMode) -> Unit = {},
@@ -6516,6 +6518,7 @@ private fun WorkspaceScreen(
                     onSharedTextPrefillConsumed = onSharedTextPrefillConsumed,
                     onRemoveAttachment = onRemoveAttachment,
                     onOpenAttachment = onOpenAttachment,
+                    onReadAttachment = onReadAttachment,
                     onSaveAttachment = {
                         saveTargetAttachment = it
                         saveAttachmentLauncher.launch(it.displayName)
@@ -7839,6 +7842,7 @@ private fun ChatTab(
     // Settings → Integrations voice row: open the commands list once.
     onRemoveAttachment: (String) -> Unit,
     onOpenAttachment: (ChatAttachment) -> Unit,
+    onReadAttachment: suspend (ChatAttachment) -> String = { "" },
     onSaveAttachment: (ChatAttachment) -> Unit = {},
     onRunInTerminal: (String) -> Unit,
     onOpenFileByPath: (String, Int?) -> Unit = { _, _ -> },
@@ -8310,19 +8314,23 @@ private fun ChatTab(
                             onEnsureMessageRoadmap(rawMessage.id)
                         }
                     }
-                    if (message.workItems.isNotEmpty() && message.text.isBlank()) {
+                    if (message.workItems.isNotEmpty()) {
                         WorkBlockCard(
                             message = message,
                             workflowRuns = workflowRuns,
                             taskStartedAtMillis = taskStartedAtMillis,
                             checkpointSaved = checkpointSaved,
                         )
-                    } else {
+                    }
+                    if (message.text.isNotBlank() || message.attachments.isNotEmpty() ||
+                        message.workItems.isEmpty()
+                    ) {
                         MessageBubble(
                             message = message,
                             isStreaming = rawMessage.id == streamingMessageId,
                             onRunInTerminal = onRunInTerminal,
                             onOpenAttachment = onOpenAttachment,
+                            onReadAttachment = onReadAttachment,
                             onSaveAttachment = onSaveAttachment,
                             onAddRoadmapComment = { stepId ->
                                 val stepTitle = message.roadmap?.steps?.firstOrNull { it.id == stepId }?.title ?: ""
@@ -9163,11 +9171,12 @@ private fun LiveClaudeProcess(
     thinkingActive: Boolean,
     workflowRuns: List<com.codeair.mhe.network.GitHubWorkflowRun> = emptyList(),
 ) {
-    val elapsedSeconds = startedAtMillis?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0) } ?: 0L
+    val elapsedSeconds = startedAtMillis?.let { rememberLiveElapsedSeconds(it).toLong() } ?: 0L
     ClaudeActivityDisclosure(
         items = processItems,
         headline = activityHeadline(processItems, elapsedSeconds, thinkingActive),
         isRunning = isRunning,
+        elapsedSeconds = elapsedSeconds,
     )
 }
 
@@ -9178,9 +9187,17 @@ private fun WorkBlockCard(
     taskStartedAtMillis: Long? = null,
     checkpointSaved: Boolean = false,
 ) {
-    // Papa order 30 Dec 2026: completed Thought, Task stopped, Ran tools,
-    // Read repo files and Ran GitHub workflow rows are garbage in chat.
-    // Thinking shows inline once while running; finished work adds no rows.
+    // Papa reference 1 Jan 2027: every step its own line, coloured icon
+    // left, bold name, light detail, chevron right, expandable outline card.
+    ActivityRows(
+        items = message.workItems,
+        headerText = if (message.workedMillis > 0L) {
+            "Worked for ${formatWorkDuration((message.workedMillis / 1_000L).coerceAtLeast(1L))}"
+        } else {
+            null
+        },
+        isRunning = false,
+    )
 }
 
 @Composable
@@ -9189,17 +9206,25 @@ private fun ClaudeActivityDisclosure(
     headline: String,
     isRunning: Boolean = false,
     workflowDetail: String? = null,
+    elapsedSeconds: Long = 0L,
 ) {
-    // Papa order 30 Dec 2026: Thinking inline in one place only. No
-    // synthesized Thought, Ran tools, Read repo files, Ran GitHub
-    // workflow, Task stopped, Connection interrupted or Reconnecting rows.
-    if (!isRunning) return
-    val thinking = items.lastOrNull { it.title == "Think" || it.title == "Thought" }
-    val text = thinking?.let { "Thinking · ${activityDetail(it).replace(Regex("\\s+"), " ").trim().take(105)}" }
-        ?: headline.replaceFirst("Thought", "Thinking").replaceFirst("Think", "Thinking")
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
-        ActivitySummaryRow(item = thinking, text = text, expanded = false, showProgress = true, onToggle = {})
+    // Papa reference 1 Jan 2027: Working header, then one line per step,
+    // Thought, Run, Find files, Read, Workspace, each expandable.
+    if (!isRunning && items.isEmpty()) return
+    val liveItems = if (items.isEmpty()) {
+        listOf(ActivityItem("Think", headline, false))
+    } else {
+        items
     }
+    ActivityRows(
+        items = liveItems,
+        headerText = if (isRunning) {
+            "Working for ${formatWorkDuration(elapsedSeconds.coerceAtLeast(0L))}"
+        } else {
+            null
+        },
+        isRunning = isRunning,
+    )
 }
 
 @Composable
@@ -9478,6 +9503,7 @@ private fun MessageBubble(
     isStreaming: Boolean = false,
     onRunInTerminal: (String) -> Unit,
     onOpenAttachment: (ChatAttachment) -> Unit,
+    onReadAttachment: suspend (ChatAttachment) -> String = { "" },
     onSaveAttachment: (ChatAttachment) -> Unit = {},
     onAddRoadmapComment: (stepId: String?) -> Unit = {},
     onApproveAndBuildRoadmap: () -> Unit = {},
@@ -9489,6 +9515,8 @@ private fun MessageBubble(
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
+    var previewAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
+    var userTextExpanded by remember(message.id) { mutableStateOf(false) }
 
     val uriHandler = LocalUriHandler.current
     // Every chat link routes through classifyChatLink: workspace files open
@@ -9523,10 +9551,12 @@ private fun MessageBubble(
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
         Surface(
-            // User and AI bubbles share one style: same surface, same text.
-            color = MaterialTheme.colorScheme.surface,
+            // Papa reference 1 Jan 2027: the user message sits on a green
+            // coloured background, the assistant message stays plain with
+            // no coloured background at all.
+            color = if (message.fromUser) Color(0xFF2F7A33) else Color.Transparent,
             shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth(if (message.fromUser) .82f else .92f),
+            modifier = Modifier.fillMaxWidth(if (message.fromUser) .88f else 1f),
         ) {
             Column(Modifier.padding(top = 12.dp, bottom = 10.dp)) {
                 // Chat screen only: raw tool call markup never renders.
@@ -9560,12 +9590,48 @@ private fun MessageBubble(
                     )
                 } else SelectionContainer {
                     if (message.fromUser) {
-                        MarkdownText(
-                            markdown = message.text,
-                            modifier = Modifier.padding(start = 14.dp, end = 44.dp),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            onOpenUri = fileLinkHandler,
-                        )
+                        val longUserText = message.text.length > 600
+                        Column(Modifier.padding(start = 14.dp, end = 14.dp)) {
+                            MarkdownText(
+                                markdown = if (longUserText && !userTextExpanded) {
+                                    message.text.take(600).trimEnd() + "..."
+                                } else {
+                                    message.text
+                                },
+                                color = Color.White,
+                                onOpenUri = fileLinkHandler,
+                            )
+                            if (longUserText) {
+                                Spacer(Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    modifier = Modifier.clickable {
+                                        userTextExpanded = !userTextExpanded
+                                    },
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            if (userTextExpanded) "Show less" else "Show more",
+                                            fontSize = 13.sp,
+                                            color = Color.White,
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(
+                                            if (userTextExpanded) Icons.Default.KeyboardArrowUp
+                                            else Icons.Default.KeyboardArrowDown,
+                                            null,
+                                            Modifier.size(16.dp),
+                                            tint = Color.White,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else if (isStreaming) {
                         val streamDisplayText = if (cleanText.length > MAX_STREAMING_DISPLAY_CHARS) {
                             cleanText.take(MAX_STREAMING_DISPLAY_CHARS) + "\n… (output continues; full text renders on completion)"
@@ -9607,8 +9673,11 @@ private fun MessageBubble(
                         Icon(
                             imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                             contentDescription = if (message.fromUser) "Copy prompt" else "Copy response",
-                            tint = if (copied) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            tint = when {
+                                copied -> MaterialTheme.colorScheme.primary
+                                message.fromUser -> Color.White.copy(alpha = 0.85f)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            },
                             modifier = Modifier.size(15.dp),
                         )
                     }
@@ -9648,12 +9717,12 @@ private fun MessageBubble(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         message.attachments.forEach { attachment ->
-                            AttachmentChip(attachment = attachment, onOpen = { onOpenAttachment(attachment) }, onSave = { onSaveAttachment(attachment) }, onRemove = null)
+                            AttachmentChip(attachment = attachment, onOpen = { previewAttachment = attachment }, onSave = { onSaveAttachment(attachment) }, onRemove = null)
                         }
                     }
                 }
 
-                if (!message.fromUser && message.workedMillis > 0L) {
+                if (!message.fromUser && message.workedMillis > 0L && message.workItems.isEmpty()) {
                     Text(
                         text = "Worked for ${formatDuration((message.workedMillis / 1_000L).coerceAtLeast(1L))}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
@@ -9664,6 +9733,14 @@ private fun MessageBubble(
             }
         }
     }
+    previewAttachment?.let { attachment ->
+        AttachmentPreviewSheet(
+            attachment = attachment,
+            loadText = onReadAttachment,
+            onOpenExternal = { onOpenAttachment(attachment) },
+            onDismiss = { previewAttachment = null },
+        )
+    }
 }
 
 @Composable
@@ -9673,35 +9750,12 @@ private fun AttachmentChip(
     onSave: (() -> Unit)? = null,
     onRemove: (() -> Unit)?,
 ) {
-    val icon = when {
-        attachment.mimeType.startsWith("image/") -> Icons.Default.Image
-        else -> Icons.Default.Description
-    }
-    Surface(
-        modifier = Modifier.then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(Modifier.padding(start = 9.dp, end = if (onRemove == null) 10.dp else 3.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, Modifier.size(17.dp), tint = PocketOrange)
-            Spacer(Modifier.width(7.dp))
-            Column(Modifier.widthIn(max = 180.dp)) {
-                Text(attachment.displayName, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(formatFileSize(attachment.sizeBytes), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (onSave != null) {
-                IconButton(onClick = onSave, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Save, "Save to", Modifier.size(15.dp))
-                }
-            }
-            if (onRemove != null) {
-                IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Close, "Remove attachment", Modifier.size(15.dp))
-                }
-            }
-        }
-    }
+    AttachmentCard(
+        attachment = attachment,
+        onOpen = onOpen,
+        onSave = onSave,
+        onRemove = onRemove,
+    )
 }
 
 @Composable
