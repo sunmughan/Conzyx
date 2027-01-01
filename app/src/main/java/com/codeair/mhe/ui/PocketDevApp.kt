@@ -128,6 +128,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
@@ -626,6 +627,19 @@ fun PocketDevApp(
                 recents = state.sessionHistory,
                 onCompose = { clearOverlays(); viewModel.createQuickProject() },
                 onSearch = { clearOverlays(); showGlobalSearch = true },
+                executionMode = state.executionMode,
+                onSelectExecutionMode = viewModel::setExecutionMode,
+                onOpenBrowser = {
+                    val project = state.activeProject
+                    if (project != null) {
+                        clearOverlays()
+                        requestedWorkspaceTab = WorkspaceTab.PREVIEW
+                        viewModel.openProject(project)
+                    } else {
+                        viewModel.showToast("Open a project first to use Browser")
+                        selectRootScreen(RootScreen.PROJECTS)
+                    }
+                },
                 onClose = { drawerScope.launch { drawerState.close() } },
                 drawerOpen = drawerState.targetValue == DrawerValue.Open,
                 pendingApproval = state.pendingApproval != null,
@@ -2555,7 +2569,12 @@ private fun formatDownloadBytes(bytes: Long): String =
 // count badge, Daily hours from real per-day usage, real trick streak with
 // week strip and subtitle, Trick of the day, and Recents from sessionHistory.
 /** One item inside a screen's three-dot menu. */
-data class HeaderMenuItem(val label: String, val enabled: Boolean = true, val onClick: () -> Unit)
+data class HeaderMenuItem(
+    val label: String,
+    val enabled: Boolean = true,
+    val icon: ImageVector? = null,
+    val onClick: () -> Unit,
+)
 
 /**
  * The one header on every screen: hamburger left, page name beside it.
@@ -2691,7 +2710,18 @@ fun ConzyxHeader(
             ) {
                 (menuItems + workspaceMenuItems.orEmpty()).forEach { item ->
                     DropdownMenuItem(
-                        text = { Text(item.label, maxLines = 1, softWrap = false) },
+                        text = {
+                            Text(item.label, fontSize = 15.sp, maxLines = 1, softWrap = false)
+                        },
+                        leadingIcon = item.icon?.let { icon ->
+                            {
+                                Icon(
+                                    icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        },
                         onClick = {
                             menuExpanded = false
                             item.onClick()
@@ -2749,6 +2779,9 @@ private fun ConzyxDrawer(
     recents: List<com.codeair.mhe.session.PersistedAgentSession> = emptyList(),
     onCompose: () -> Unit = {},
     onSearch: () -> Unit = {},
+    executionMode: ExecutionMode = ExecutionMode.UNIFIED,
+    onSelectExecutionMode: (ExecutionMode) -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
     onClose: () -> Unit,
     // True while the drawer is open: the drawer content slides + fades in
     // with it (Freebuff video 22-26s), instead of popping in instantly.
@@ -2763,6 +2796,8 @@ private fun ConzyxDrawer(
     val streak = currentStreak(runDays)
     val week = weekDays()
     val trickOfDay = tricks.firstOrNull { it.enabled } ?: tricks.firstOrNull()
+    var drawerSearchOpen by remember { mutableStateOf(false) }
+    var drawerSearchQuery by remember { mutableStateOf("") }
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -2803,15 +2838,15 @@ private fun ConzyxDrawer(
             if (pendingApproval) {
                 DrawerNavItem("Approval needed", Icons.Default.Warning, false, badge = "1", subtitle = "Agent is waiting for your decision") { onOpenApproval(); onClose() }
             }
-            DrawerNavItem("Home", Icons.Default.Home, currentScreen == RootScreen.HOME, badge = "Home") { onNavigate(RootScreen.HOME); onClose() }
+            DrawerNavItem("Conzyx", Icons.Default.SmartToy, currentScreen == RootScreen.HOME) { onNavigate(RootScreen.HOME); onClose() }
             DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
             DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
+            DrawerNavItem("Browser", Icons.Default.Language, false) { onOpenBrowser(); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
             DrawerNavItem("GitHub", Icons.Default.Code, false) { onOpenGitHub(); onClose() }
-            DrawerNavItem("Settings", Icons.Default.Settings, currentScreen == RootScreen.SETTINGS) { onNavigate(RootScreen.SETTINGS); onClose() }
+            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString()) { onNavigate(RootScreen.TRICKS); onClose() }
             DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
-            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString(), subtitle = "${tricks.size} tricks built") { onNavigate(RootScreen.TRICKS); onClose() }
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -2821,7 +2856,11 @@ private fun ConzyxDrawer(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
                 )
-                recents.take(2).forEach { session ->
+                recents.filter { session ->
+                    drawerSearchQuery.isBlank() ||
+                        session.initialPrompt.contains(drawerSearchQuery, true) ||
+                        session.projectTitle.contains(drawerSearchQuery, true)
+                }.take(6).forEach { session ->
                     Row(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .clickable { onOpenRecent(session); onClose() }
@@ -2933,22 +2972,83 @@ private fun ConzyxDrawer(
             }
         }
         }
-        // Bottom bar: compose, search, settings. (The Code/Chat mode
-        // pill lived here and is removed: the mode stays at its default.)
+        // Bottom bar like the reference: Code Chat toggle, new chat edit
+        // icon, search icon that becomes a cross while search is open,
+        // settings icon, and the Search chats box under it.
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { onCompose(); onClose() }, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Edit, contentDescription = "New chat", modifier = Modifier.size(20.dp))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(Modifier.padding(3.dp)) {
+                        listOf(
+                            "Code" to ExecutionMode.BUILD,
+                            "Chat" to ExecutionMode.PLAN,
+                        ).forEach { (label, mode) ->
+                            val selected = executionMode == mode ||
+                                (mode == ExecutionMode.BUILD &&
+                                    executionMode == ExecutionMode.UNIFIED)
+                            Surface(
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (selected) Color(0xFF4C9A2A)
+                                else Color.Transparent,
+                                modifier = Modifier.clickable {
+                                    onSelectExecutionMode(mode)
+                                },
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) Color.White
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        horizontal = 20.dp,
+                                        vertical = 9.dp,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { onCompose(); onClose() }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.Edit, contentDescription = "New chat", modifier = Modifier.size(24.dp))
+                }
+                IconButton(
+                    onClick = {
+                        drawerSearchOpen = !drawerSearchOpen
+                        if (!drawerSearchOpen) drawerSearchQuery = ""
+                    },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        if (drawerSearchOpen) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = if (drawerSearchOpen) "Close search" else "Search",
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                IconButton(onClick = { onNavigate(RootScreen.SETTINGS); onClose() }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", modifier = Modifier.size(24.dp))
+                }
             }
-            IconButton(onClick = { onSearch(); onClose() }, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Search, contentDescription = "Search", modifier = Modifier.size(20.dp))
-            }
-            IconButton(onClick = { onNavigate(RootScreen.SETTINGS); onClose() }, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings", modifier = Modifier.size(20.dp))
+            if (drawerSearchOpen) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = drawerSearchQuery,
+                    onValueChange = { drawerSearchQuery = it },
+                    placeholder = { Text("Search chats") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
         }
@@ -2969,13 +3069,13 @@ private fun DrawerNavItem(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(12.dp))
+        Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
+            Text(label, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
             if (subtitle != null) {
                 Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
             }
@@ -5769,6 +5869,8 @@ private fun ReadOnlyProjectScreen(
     val listState = rememberLazyListState()
     var chatSubScreen by rememberSaveable(saver = ChatSubScreenSaver) { mutableStateOf(ChatSubScreen.CHAT) }
     var showChats by rememberSaveable { mutableStateOf(false) }
+    var showRenameChat by rememberSaveable { mutableStateOf(false) }
+    var renameChatText by rememberSaveable { mutableStateOf("") }
 
     if (showChats) {
         ChatSwitcherDialog(
@@ -6291,6 +6393,32 @@ private fun WorkspaceScreen(
             dismissButton = { TextButton(onClick = onTerminalCancel) { Text("Cancel") } },
         )
     }
+    if (showRenameChat && state.activeChatId != null) {
+        AlertDialog(
+            onDismissRequest = { showRenameChat = false },
+            title = { Text("Rename chat") },
+            text = {
+                OutlinedTextField(
+                    value = renameChatText,
+                    onValueChange = { renameChatText = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.activeChatId?.let { onRenameChat(it, renameChatText.trim()) }
+                        showRenameChat = false
+                    },
+                    enabled = renameChatText.isNotBlank(),
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameChat = false }) { Text("Cancel") }
+            },
+        )
+    }
     Scaffold(
         // Ctrl+K opens Quick open from anywhere in the workspace.
         modifier = Modifier.onPreviewKeyEvent { event ->
@@ -6371,17 +6499,50 @@ private fun WorkspaceScreen(
                     // Workspace quick-switch, on the chat top bar only:
                     // Chat is the current screen, so it is not listed.
                     workspaceMenuItems = if (selectedTab == WorkspaceTab.CHAT) {
-                        listOf(
-                            HeaderMenuItem("Files") { selectedTab = WorkspaceTab.FILES },
-                            HeaderMenuItem("Studio") { selectedTab = WorkspaceTab.STUDIO },
-                            HeaderMenuItem("Browser") { selectedTab = WorkspaceTab.PREVIEW },
-                            HeaderMenuItem("Changes") { selectedTab = WorkspaceTab.CHANGES },
-                            HeaderMenuItem(
-                                if (state.agentTerminalRunningProjects.isNotEmpty() ||
-                                    state.agentTerminalDoneProjects.isNotEmpty()
-                                ) "Terminal ●" else "Terminal",
-                            ) { selectedTab = WorkspaceTab.TERMINAL },
-                        )
+                        buildList {
+                            add(HeaderMenuItem("Browser", icon = Icons.Default.Language) {
+                                selectedTab = WorkspaceTab.PREVIEW
+                            })
+                            add(HeaderMenuItem("Open in browser", icon = Icons.Default.OpenInNew) {
+                                val target = state.previewUrl?.takeIf { it.isNotBlank() }
+                                    ?: "https://www.google.com"
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(target)),
+                                    )
+                                }
+                            })
+                            add(HeaderMenuItem("Files", icon = Icons.Default.Folder) {
+                                selectedTab = WorkspaceTab.FILES
+                            })
+                            add(HeaderMenuItem("Studio", icon = Icons.Default.CallMerge) {
+                                selectedTab = WorkspaceTab.STUDIO
+                            })
+                            add(HeaderMenuItem("Changes", icon = Icons.Default.Code) {
+                                selectedTab = WorkspaceTab.CHANGES
+                            })
+                            add(
+                                HeaderMenuItem(
+                                    if (state.agentTerminalRunningProjects.isNotEmpty() ||
+                                        state.agentTerminalDoneProjects.isNotEmpty()
+                                    ) "Terminal ●" else "Terminal",
+                                    icon = Icons.Default.Terminal,
+                                ) { selectedTab = WorkspaceTab.TERMINAL },
+                            )
+                            if (state.activeChatId != null) {
+                                add(HeaderMenuItem("Rename", icon = Icons.Default.Edit) {
+                                    renameChatText = state.projectChats
+                                        .firstOrNull { it.id == state.activeChatId }
+                                        ?.title.orEmpty()
+                                    showRenameChat = true
+                                })
+                            }
+                            if (state.isRunning) {
+                                add(HeaderMenuItem("End session", icon = Icons.Default.Stop) {
+                                    onStop()
+                                })
+                            }
+                        }
                     } else {
                         null
                     },

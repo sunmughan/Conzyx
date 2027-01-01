@@ -2259,7 +2259,7 @@ private fun BrowserPageToolsScreen(
 internal fun isAttachedTab(tabUrl: String, tabActiveUrl: String?, attachedUrl: String): Boolean =
     attachedUrl.isNotBlank() && (tabUrl == attachedUrl || tabActiveUrl == attachedUrl)
 
-private fun normalizePreviewUrl(input: String): String? {
+internal fun normalizePreviewUrl(input: String): String? {
     val raw = input.trim()
     if (raw.isBlank()) return null
 
@@ -2270,6 +2270,18 @@ private fun normalizePreviewUrl(input: String): String? {
         if (port != null && port in 1..65535) {
             return "http://localhost:$port"
         }
+    }
+
+    // Search or enter address: words, or a single word with no dot, are a
+    // search, not a broken URL. This was the browser bug Papa hit.
+    val looksLikeHost = raw.contains('.') && !raw.contains(' ') &&
+        raw.substringAfterLast('.').takeWhile { it.isLetterOrDigit() }.length >= 2
+    if (!raw.contains("://") && !looksLikeHost &&
+        !raw.lowercase().startsWith("localhost") &&
+        !raw.startsWith("127.0.0.1") && !raw.startsWith("about:")
+    ) {
+        return "https://www.google.com/search?q=" +
+            java.net.URLEncoder.encode(raw, "UTF-8")
     }
 
     val hasScheme = raw.startsWith("http://", ignoreCase = true) ||
@@ -2288,18 +2300,18 @@ private fun normalizePreviewUrl(input: String): String? {
         }
     }
 
-    val parsed = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
-    val host = parsed.host
-    if (host.isNullOrBlank() && !candidate.startsWith("about:")) return null
-
+    // Host parsed by hand so this stays pure and unit testable.
+    val authority = candidate.substringAfter("://", "")
+        .substringBefore('/').substringBefore('?').substringBefore('#')
+    val host = authority.substringBefore(':')
+    if (host.isBlank() && !candidate.startsWith("about:")) return null
     if (host == "0.0.0.0") {
-        return parsed.buildUpon().encodedAuthority(
-            buildString {
-                append("127.0.0.1")
-                if (parsed.port >= 0) append(":${parsed.port}")
-            },
-        ).build().toString()
+        val port = authority.substringAfter(':', "")
+        return candidate.replaceFirst(
+            authority,
+            if (port.isBlank()) "127.0.0.1" else "127.0.0.1:$port",
+        )
     }
-    return parsed.toString()
+    return candidate
 }
 
