@@ -25,6 +25,13 @@ class BrowserScreenAuditTest {
     }
 
     @Test
+    fun `chromix browser preview section code me nahi hai`() {
+        assertFalse(browser.contains("Chromix Browser & Preview"))
+        assertFalse(browser.contains("Multiple tabs, Desktop view"))
+        assertFalse(browser.contains("DevTools inspection, and online/local"))
+    }
+
+    @Test
     fun `browser branch column wrap hai page toolbar overlap nahi karta`() {
         val branch = browser.indexOf("BrowserSubScreen.BROWSER -> {")
         assertTrue(branch >= 0)
