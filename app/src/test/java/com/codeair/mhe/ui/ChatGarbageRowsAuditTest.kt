@@ -12,22 +12,25 @@ class ChatGarbageRowsAuditTest {
     }
 
     @Test
-    fun `chat shows one thinking row and no synthesized garbage rows`() {
+    fun `chat shows reference step rows with working timer`() {
+        // Papa reference 1 Jan 2027 supersedes the 30 Dec 2026 row removal:
+        // one line per step, Thought, Run, Find files, Read, Workspace,
+        // Working for timer live, Worked for total at the end.
         val pocket = source("src/main/java/com/codeair/mhe/ui/PocketDevApp.kt")
         val disclosure = pocket.substringAfter("private fun ClaudeActivityDisclosure(\n    items:")
             .substringBefore("@Composable\nprivate fun AnimatedThinkingDots(")
-        assertTrue(disclosure.contains("Thinking ·"))
-        assertFalse(disclosure.contains("ActivityItem(\"Thought\""))
+        assertTrue(disclosure.contains("ActivityRows("))
+        assertTrue(disclosure.contains("\"Working for "))
         assertFalse(disclosure.contains("ActivityItem(\"Ran tools\""))
         assertFalse(disclosure.contains("ActivityItem(\"Read repo files\""))
-        assertFalse(disclosure.contains("ActivityItem(\"Ran GitHub workflow\""))
         assertFalse(disclosure.contains("No tools run yet"))
-        assertFalse(disclosure.contains("No repo files read yet"))
-        assertFalse(disclosure.contains("No workflow run started yet"))
         val workBlock = pocket.substringAfter("private fun WorkBlockCard(\n    message:")
             .substringBefore("@Composable\nprivate fun ClaudeActivityDisclosure(")
-        assertFalse(workBlock.contains("Task stopped · Worked"))
-        assertFalse(workBlock.contains("Task completed · Worked"))
+        assertTrue(workBlock.contains("ActivityRows("))
+        assertTrue(workBlock.contains("\"Worked for "))
+        val design = source("src/main/java/com/codeair/mhe/ui/ChatActivityDesign.kt")
+        assertTrue(design.contains("horizontalScroll"))
+        assertTrue(design.contains("AttachmentPreviewSheet"))
     }
 
     @Test
