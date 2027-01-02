@@ -41,6 +41,7 @@ import com.codeair.mhe.model.AgentKind
 import com.codeair.mhe.model.ChangeItem
 import com.codeair.mhe.model.ChatMessage
 import com.codeair.mhe.model.ChatAttachment
+import com.codeair.mhe.model.ProviderUsage
 import com.codeair.mhe.model.QueuedPrompt
 import com.codeair.mhe.model.enqueuePrompt
 import com.codeair.mhe.model.dequeuePrompt
@@ -369,6 +370,8 @@ data class AppUiState(
     val currentTaskRequest: String? = null,
     val previewReady: Boolean = false,
     val previewUrl: String? = null,
+    /** Provider reported usage for the active chat meter. Null shows a dash. */
+    val providerUsage: ProviderUsage? = null,
     val isRunning: Boolean = false,
     val streamingMessageId: String? = null,
     val activeSessionId: String? = null,
@@ -1620,6 +1623,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun finishAntigravityOnboarding() =
         runtimeCoordinator.finishAntigravityOnboarding()
 
+    /** First run without a key: dashboard, terminal, files and preview
+     * work now; AI tasks wait for a key added in Settings. */
+    fun exploreWithoutApiKey() =
+        runtimeCoordinator.exploreWithoutApiKey()
+
     /** Lets first-run users escape a provider/login failure without losing saved credentials. */
 
     fun chooseOnboardingAgent(kind: AgentKind) =
@@ -2521,6 +2529,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 suggestedProjectRoot = suggestedRoot,
                 previewReady = slice?.previewReady ?: false,
                 previewUrl = slice?.previewUrl,
+                providerUsage = slice?.providerUsage,
                 pendingAttachments = emptyList(),
                 // P1: the queue follows the slice when the project was left
                 // mid-run, else it comes off disk with the transcript.
@@ -4919,6 +4928,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(toastMessage = "Claude subscription login is not supported by DeepSeek Harness — pick a key-based provider in Settings.") }
             return
         }
+        // Explore first path: no saved key yet. Say so plainly instead of
+        // starting a task that can only fail. Terminal, files and preview
+        // keep working without a key.
+        val hasSavedKey = runCatching {
+            !vault.get(_state.value.provider.kind.name).isNullOrBlank()
+        }.getOrDefault(_state.value.provider.hasSecret)
+        if (needsApiKey(_state.value.agentKind, _state.value.provider.kind, hasSavedKey)) {
+            _state.update { it.copy(toastMessage = "Add your AI key in Settings to run AI tasks. Terminal, files and preview work now.") }
+            return
+        }
         val attachments = state.value.pendingAttachments
         // Same-chat guard only: _state reflects the ACTIVE chat (stash/restore),
         // so this blocks a second agent in the SAME running chat, never another
@@ -5486,6 +5505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         currentTaskRequest = slice.currentTaskRequest,
         previewReady = slice.previewReady,
         previewUrl = slice.previewUrl,
+        providerUsage = slice.providerUsage,
         isRunning = slice.isRunning,
         streamingMessageId = slice.streamingMessageId,
         activeSessionId = slice.activeSessionId,
@@ -5520,6 +5540,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         currentTaskRequest = state.currentTaskRequest,
         previewReady = state.previewReady,
         previewUrl = state.previewUrl,
+        providerUsage = state.providerUsage,
         isRunning = state.isRunning,
         streamingMessageId = state.streamingMessageId,
         activeSessionId = state.activeSessionId,
@@ -5914,6 +5935,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             event.paths.take(4).joinToString(", ") + if (event.paths.size > 4) " +${event.paths.size - 4} more" else "",
                         ),
                     workSegmentStartedAtMillis = current.workSegmentStartedAtMillis ?: System.currentTimeMillis(),
+                )
+                is RuntimeEvent.UsageReported -> current.copy(
+                    providerUsage = current.providerUsage?.plus(event.usage) ?: event.usage,
                 )
                 is RuntimeEvent.PreviewStarted -> current.copy(
                     previewReady = true,

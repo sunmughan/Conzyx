@@ -685,6 +685,25 @@ class RuntimeCoordinator(
         autoUpdateToolsAndSkills()
     }
 
+    /**
+     * Explore first: finish setup without a key or sign in. The runtime
+     * is already installed by this step, so the dashboard, terminal,
+     * files and preview work right away. No AI access is claimed: AI
+     * tasks stay gated until a key is added in Settings, and sendPrompt
+     * says so instead of starting a doomed task.
+     */
+    fun exploreWithoutApiKey() {
+        preferences.onboardingComplete = true
+        host.updateState {
+            it.copy(
+                onboardingComplete = true,
+                startupStage = StartupStage.READY,
+                toastMessage = "Explore mode. Add your AI key in Settings when ready.",
+            )
+        }
+        autoUpdateToolsAndSkills()
+    }
+
     /** Lets first-run users escape a provider/login failure without losing saved credentials. */
     fun chooseOnboardingAgent(kind: AgentKind) {
         if (preferences.reconcileOnboardingComplete()) {

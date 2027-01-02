@@ -127,6 +127,9 @@ class CustomAgentBridge(
                     ApiType.OPENAI -> callOpenAiTurn(baseUrl, secret, model, messages, sessionId, provider.kind.name)
                 }
                 lastText = turn.text
+                turn.usage?.let { usage ->
+                    eventBus.emit(RuntimeEvent.UsageReported(sessionId, usage))
+                }
                 val commands = extractBashCommands(turn.text)
                 if (commands.isEmpty() || rounds >= MAX_BASH_ROUNDS || sessionId in stoppedSessions) break
                 rounds++
@@ -153,8 +156,10 @@ class CustomAgentBridge(
             }
             if (lastText.isBlank()) {
                 eventBus.emit(RuntimeEvent.SessionFailed(sessionId, "The API returned an empty response."))
+                postTaskResult(projectSlug, failed = true, detail = "The API returned an empty response.")
             } else {
                 eventBus.emit(RuntimeEvent.SessionCompleted(sessionId))
+                postTaskResult(projectSlug, failed = false, detail = "Custom API finished the task in $projectSlug.")
             }
         } catch (e: Exception) {
             // A session stopped by the user is completed, not failed: the
@@ -162,12 +167,9 @@ class CustomAgentBridge(
             if (stoppedSessions.remove(sessionId)) {
                 eventBus.emit(RuntimeEvent.SessionCompleted(sessionId))
             } else {
-                eventBus.emit(
-                    RuntimeEvent.SessionFailed(
-                        sessionId,
-                        "Custom API error: ${e.message?.take(200) ?: "unknown error"}",
-                    ),
-                )
+                val reason = "Custom API error: ${e.message?.take(200) ?: "unknown error"}"
+                eventBus.emit(RuntimeEvent.SessionFailed(sessionId, reason))
+                postTaskResult(projectSlug, failed = true, detail = reason)
             }
         }
         sessionId
@@ -195,7 +197,25 @@ class CustomAgentBridge(
         return messages
     }
 
-    private data class ApiTurnResult(val text: String)
+    private data class ApiTurnResult(
+        val text: String,
+        val usage: com.codeair.mhe.model.ProviderUsage? = null,
+    )
+
+    /** Task complete alert through the one notification policy. This
+     * bridge runs without a foreground service, so it posts the result
+     * directly like the other bridges do through theirs. */
+    private fun postTaskResult(projectSlug: String, failed: Boolean, detail: String) {
+        val ctx = context ?: return
+        runCatching {
+            NotificationCoordinator.postResult(
+                ctx,
+                if (failed) "Task needs attention" else "Task complete",
+                detail,
+                failed,
+            )
+        }
+    }
 
     /**
      * One model turn: sends [messages] (which already ends with the user
@@ -216,11 +236,15 @@ class CustomAgentBridge(
             .put("messages", messages)
             .put("max_tokens", 4096)
             .put("stream", true)
+        var streamedUsage: com.codeair.mhe.model.ProviderUsage? = null
         val (response, streamed) = postStreaming(
             "$baseUrl/chat/completions", secret, body.toString(), anthropic = false, sessionId = sessionId,
             providerId = providerId,
             onDelta = { chunk -> eventBus.tryEmit(RuntimeEvent.AssistantDelta(sessionId, chunk)) },
             extractDelta = { json ->
+                // Usage rides the final chunk on providers that report
+                // it. Absent usage stays unknown, never estimated.
+                ProviderUsageParser.openAi(json)?.let { streamedUsage = it }
                 json.optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("delta")?.optString("content").orEmpty()
             },
@@ -237,9 +261,9 @@ class CustomAgentBridge(
             if (content.isNotBlank()) {
                 content.chunked(600).forEach { eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, it)) }
             }
-            return ApiTurnResult(content)
+            return ApiTurnResult(content, ProviderUsageParser.openAi(json))
         }
-        return ApiTurnResult(response)
+        return ApiTurnResult(response, streamedUsage)
     }
 
     private suspend fun callAnthropicTurn(
@@ -268,11 +292,29 @@ class CustomAgentBridge(
             .put("messages", chatMessages)
             .put("stream", true)
         if (systemText.isNotBlank()) body.put("system", systemText)
+        // Anthropic streams usage in two parts: input tokens on
+        // message_start, cumulative output tokens on message_delta.
+        var streamedInput: Long? = null
+        var streamedOutput: Long? = null
         val (response, streamed) = postStreaming(
             "$baseUrl/messages", secret, body.toString(), anthropic = true, sessionId = sessionId,
             providerId = providerId,
             onDelta = { chunk -> eventBus.tryEmit(RuntimeEvent.AssistantDelta(sessionId, chunk)) },
             extractDelta = { json ->
+                when (json.optString("type")) {
+                    "message_start" -> {
+                        val usage = json.optJSONObject("message")?.optJSONObject("usage")
+                        streamedInput = usage?.optLong("input_tokens", 0L)?.takeIf { it > 0L }
+                            ?: streamedInput
+                        streamedOutput = usage?.optLong("output_tokens", 0L)?.takeIf { it > 0L }
+                            ?: streamedOutput
+                    }
+                    "message_delta" -> {
+                        val usage = json.optJSONObject("usage")
+                        streamedOutput = usage?.optLong("output_tokens", 0L)?.takeIf { it > 0L }
+                            ?: streamedOutput
+                    }
+                }
                 if (json.optString("type") == "content_block_delta") {
                     json.optJSONObject("delta")?.optString("text").orEmpty()
                 } else {
@@ -296,9 +338,23 @@ class CustomAgentBridge(
             if (textOut.isNotBlank()) {
                 textOut.chunked(600).forEach { eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, it)) }
             }
-            return ApiTurnResult(textOut)
+            return ApiTurnResult(textOut, ProviderUsageParser.anthropic(json))
         }
-        return ApiTurnResult(response)
+        val streamedUsage = if (streamedInput == null && streamedOutput == null) {
+            null
+        } else {
+            com.codeair.mhe.model.ProviderUsage(
+                inputTokens = streamedInput,
+                outputTokens = streamedOutput,
+                totalTokens = if (streamedInput != null && streamedOutput != null) {
+                    streamedInput!! + streamedOutput!!
+                } else {
+                    null
+                },
+                source = "Provider",
+            )
+        }
+        return ApiTurnResult(response, streamedUsage)
     }
 
     /**
