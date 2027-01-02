@@ -84,6 +84,9 @@ class ProviderSafetyMatrixTest {
                 val adapter = RemoteWorkSafetyAdapter(gateway)
                 adapter.execRemote(operation.target, operation.command, effect = effect)
             }
+            is SafetyOperation.BrowserOp -> {
+                BrowserSafetyAdapter(gateway).act(operation, effect = effect)
+            }
         }
     }
 

@@ -60,7 +60,7 @@ class CodexRuntimeBridgeTest {
         val parsed = CodexEventParser.parse(
             """{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":20}}""",
         )
-        assertEquals(CodexParsedEvent.TurnCompleted, parsed)
+        assertEquals(CodexParsedEvent.TurnCompleted(com.codeair.mhe.model.ProviderUsage(inputTokens = 10, outputTokens = 20, totalTokens = 30, source = "Codex")), parsed)
     }
 
     @Test

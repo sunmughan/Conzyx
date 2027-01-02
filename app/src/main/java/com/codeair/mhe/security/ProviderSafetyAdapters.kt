@@ -107,3 +107,13 @@ class RemoteWorkSafetyAdapter(gateway: SafetyGateway) : ProviderSafetyAdapter(ga
         effect: () -> T
     ): T = guarded(SafetyOperation.RemoteExec(target, command), sessionId, projectId, effect)
 }
+
+/** Browser provider: agent browser actions go through the gateway. */
+class BrowserSafetyAdapter(gateway: SafetyGateway) : ProviderSafetyAdapter(gateway) {
+    fun <T> act(
+        operation: SafetyOperation.BrowserOp,
+        sessionId: String? = null,
+        projectId: String? = null,
+        effect: () -> T
+    ): T = guarded(operation, sessionId, projectId, effect)
+}
