@@ -2709,8 +2709,7 @@ fun ConzyxHeader(
         // menu opens as a clean drawer in the centre of the screen,
         // wide, never as a narrow dropdown stuck to the right edge.
         if (menuExpanded) {
-            Dialog(
-                onDismissRequest = { menuExpanded = false },
+            Dialog(onDismissRequest = { menuExpanded = false },
                 properties = DialogProperties(usePlatformDefaultWidth = false),
             ) {
                 Surface(
