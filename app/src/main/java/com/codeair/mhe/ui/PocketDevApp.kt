@@ -2609,9 +2609,11 @@ data class HeaderMenuItem(
  * three-dot menu, so the scratchpad pill and working spinner sit in
  * the left cluster beside the page name. Workspace destinations live
  * in the three-dot menu. On other screens existing actions sit before
- * the three-dot menu. A long page name never shrinks: it stays at
- * normal size in a capped width beside the hamburger and scrolls
- * slowly as a marquee, one word or so visible at a time.
+ * the three-dot menu. A long page name never shrinks: on chat
+ * screens only the first word shows, whole, at normal size beside
+ * the hamburger, token chip beside it on the left; on other screens
+ * it stays at normal size in a capped width and scrolls slowly as
+ * a marquee.
  */
 @Composable
 fun ConzyxHeader(
@@ -2686,7 +2688,14 @@ fun ConzyxHeader(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!title.isNullOrBlank()) {
-                    HeaderPageTitle(title, Modifier.weight(1f, fill = false))
+                    // Chat header: only the first word of the chat
+                    // name, whole, at normal size. The token chip in
+                    // otherActions stays right beside it on the left.
+                    HeaderPageTitle(
+                        title,
+                        Modifier.weight(1f, fill = false),
+                        firstWordOnly = true,
+                    )
                 }
                 otherActions()
                 Spacer(Modifier.weight(1f))
@@ -2779,28 +2788,45 @@ fun ConzyxHeader(
 /**
  * Page name beside the hamburger. Papa order 2 Jan 2027: never show
  * the full chat name squeezed in tiny text wasting header space.
- * Normal 18sp size in a capped 120dp width, about one word visible;
- * a longer name scrolls slowly as a marquee instead of shrinking.
- * A short name that fits does not scroll. Ellipsis is the fallback
- * if the marquee is not running.
+ * Chat screens (firstWordOnly): only the first word of the chat
+ * name, whole, at normal 18sp size, no marquee, no shrink even if
+ * that one word is long; the token chip stays beside it on the
+ * left. Ellipsis at the same 18sp is only the fallback if a single
+ * word is wider than the space left beside the token chip.
+ * Other screens: normal 18sp in a capped 120dp width, a longer
+ * name scrolls slowly as a marquee instead of shrinking, and a
+ * short name that fits does not scroll.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HeaderPageTitle(title: String, modifier: Modifier = Modifier) {
+private fun HeaderPageTitle(
+    title: String,
+    modifier: Modifier = Modifier,
+    firstWordOnly: Boolean = false,
+) {
+    val displayTitle = if (firstWordOnly) {
+        title.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+    } else {
+        title
+    }
     Box(
         modifier = modifier.padding(end = 6.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
-            text = title,
-            modifier = Modifier
-                .widthIn(max = 120.dp)
-                .basicMarquee(
-                    iterations = Int.MAX_VALUE,
-                    initialDelayMillis = 1_200,
-                    delayMillis = 1_200,
-                    velocity = 20.dp,
-                ),
+            text = displayTitle,
+            modifier = if (firstWordOnly) {
+                Modifier
+            } else {
+                Modifier
+                    .widthIn(max = 120.dp)
+                    .basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        initialDelayMillis = 1_200,
+                        delayMillis = 1_200,
+                        velocity = 20.dp,
+                    )
+            },
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,

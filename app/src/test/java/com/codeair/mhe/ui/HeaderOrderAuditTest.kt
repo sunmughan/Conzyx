@@ -74,10 +74,11 @@ class HeaderOrderAuditTest {
     }
 
     @Test
-    fun `header title is capped marquee at normal size never squeezed`() {
+    fun `chat header shows first word whole token stays left never squeezed`() {
         // Papa order 2 Jan 2027: full chat name squeezed tiny beside
-        // the burger wasted space. One word or so visible at normal
-        // size, the rest scrolls slowly as a marquee.
+        // the burger wasted space. Chat header shows only the first
+        // word, whole, at normal size, no marquee, no shrink. Token
+        // chip stays on the left beside it, never moved right.
         val start = pocket.indexOf("private fun HeaderPageTitle(")
         val end = pocket.indexOf("private fun ConzyxDrawer(", start)
         assertTrue(start >= 0 && end > start)
@@ -93,6 +94,21 @@ class HeaderOrderAuditTest {
         assertFalse(title.contains("rememberTextMeasurer"))
         assertFalse(title.contains("coerceAtLeast(6f)"))
         assertFalse(pocket.contains("Font shrinks until the full name fits"))
+        // Chat title is first word only, taken before rendering, at
+        // the same 18sp with no width cap on that word.
+        assertTrue(title.contains("firstWordOnly: Boolean = false"))
+        assertTrue(title.contains("split(Regex(\"\\\\s+\"))"))
+        assertTrue(title.contains("text = displayTitle"))
+        // Left cluster order: burger title first word, then the
+        // token chip actions on the left, then the spacer. Token
+        // chip (UsageMeterChip) is only in the left headerAction.
+        val headerStart = pocket.indexOf("fun ConzyxHeader(")
+        val header = pocket.substring(headerStart, start)
+        val leftStart = header.indexOf("// LEFT CLUSTER")
+        val left = header.substring(leftStart, header.indexOf("} else if", leftStart))
+        assertTrue(left.contains("firstWordOnly = true"))
+        assertTrue(left.indexOf("firstWordOnly = true") < left.indexOf("otherActions()"))
+        assertTrue(pocket.contains("UsageMeterChip(state.providerUsage)"))
     }
 
     @Test
