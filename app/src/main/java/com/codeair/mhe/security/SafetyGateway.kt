@@ -1,6 +1,8 @@
 package com.codeair.mhe.security
 
+import com.codeair.mhe.model.ExecutionMode
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * M5: the single safety gateway. Every side-effecting operation — file, shell,
@@ -9,10 +11,13 @@ import java.io.File
  *
  * Decision order for every operation:
  * 1. Emergency kill switch (deny everything).
- * 2. Path audit for file-bearing operations (traversal / symlink / absolute
+ * 2. Plan mode (edits fully off: a hard deny, never a prompt).
+ * 3. Path audit for file-bearing operations (traversal / symlink / absolute
  *    escape is a hard deny — never promptable).
- * 3. [PermissionPolicyEngine] evaluation (dangerous commands, sensitive
+ * 4. [PermissionPolicyEngine] evaluation (dangerous commands, sensitive
  *    files, explicit deny, grants, baselines).
+ * 5. Per-tool Allow/Ask/Deny (Read/Edit/Command/Browser): Deny hard-denies,
+ *    Ask prompts unless this target already holds a grant.
  *
  * Providers integrate via [ProviderSafetyAdapter]: they call
  * [authorize] / [requireAllowed] and only run their effect lambda when the
@@ -38,6 +43,24 @@ class SafetyGateway(
     private val apkInstallRoots: List<File> = emptyList()
 ) {
 
+    // Execution mode per live session, registered by the ViewModel when a
+    // task starts. Plan mode is enforced here, at the choke point every
+    // gated tool call passes, not only in the prompt text.
+    private val sessionModes = ConcurrentHashMap<String, ExecutionMode>()
+
+    fun registerSessionMode(sessionId: String, mode: ExecutionMode) {
+        if (sessionId.isNotBlank()) sessionModes[sessionId] = mode
+    }
+
+    fun clearSessionMode(sessionId: String) {
+        sessionModes.remove(sessionId)
+    }
+
+    fun sessionMode(sessionId: String?): ExecutionMode? =
+        sessionId?.let { sessionModes[it] }
+
+    fun toolPermissions(): ToolPermissionSettings = policyEngine.getToolPermissions()
+
     data class SafetyDecision(
         val verdict: SafetyVerdict,
         val reason: String,
@@ -59,7 +82,16 @@ class SafetyGateway(
             return SafetyDecision(SafetyVerdict.DENY, reason, null, categoryOf(operation))
         }
 
-        // 2. Path audit for file-bearing operations: hard deny on escape.
+        // 2. Plan mode: edits are fully off. Hard deny before any grant or
+        // baseline can allow the operation; reads and read-only commands pass.
+        if (sessionMode(sessionId) == ExecutionMode.PLAN) {
+            planModeDenial(operation)?.let { reason ->
+                audit(operation, categoryOf(operation), AuditDecision.DENIED, reason, sessionId, projectId)
+                return SafetyDecision(SafetyVerdict.DENY, reason, null, categoryOf(operation))
+            }
+        }
+
+        // 3. Path audit for file-bearing operations: hard deny on escape.
         val effectiveRoot = workspaceRootResolver?.invoke(projectId) ?: workspaceRoot
         // An APK install has no project, so no workspace root ever resolves
         // for it: without the updates-dir fallback every absolute install
@@ -102,6 +134,7 @@ class SafetyGateway(
         // e.g. rm -rf / via remote execution.
         val commandToAudit: String? = when (operation) {
             is SafetyOperation.RemoteExec -> operation.command
+            is SafetyOperation.BrowserOp -> operation.command
             else -> null
         }
         if (commandToAudit != null) {
@@ -117,27 +150,66 @@ class SafetyGateway(
             }
         }
 
-        // 3. Policy engine evaluation.
+        // 4. Policy engine evaluation.
         val category = categoryOf(operation)
         val request = toPermissionRequest(operation, sessionId, projectId, chatId)
         val policyDecision = policyEngine.evaluatePermission(request)
+
+        // 5. Per-tool Allow/Ask/Deny. Deny wins over grants and baselines.
+        // Ask prompts only when the engine allowed by baseline (no grant
+        // level): a target the user already approved is not re-asked.
+        val toolSettings = policyEngine.getToolPermissions()
+        val applicable = applicableToolCategories(operation, category)
+        val deniedTool = applicable.firstOrNull {
+            toolSettings.permissionFor(it) == ToolPermission.DENY
+        }
+        if (deniedTool != null) {
+            val reason = "${deniedTool.label} is set to Deny in Settings. Change it to Allow or Ask to run this."
+            audit(operation, category, AuditDecision.DENIED, reason, sessionId, projectId, policyDecision.level)
+            return SafetyDecision(SafetyVerdict.DENY, reason, null, category, policyDecision.level)
+        }
+        val askTool = applicable.firstOrNull {
+            toolSettings.permissionFor(it) == ToolPermission.ASK
+        }
+        val askPrompt = askTool != null && policyDecision.allowed && policyDecision.level == null
+
         val auditDecision = when {
+            askPrompt || policyDecision.requiresPrompt -> AuditDecision.REQUIRES_CONFIRMATION
             policyDecision.allowed -> AuditDecision.ALLOWED
-            policyDecision.requiresPrompt -> AuditDecision.REQUIRES_CONFIRMATION
             else -> AuditDecision.DENIED
         }
-        audit(operation, category, auditDecision, policyDecision.reason, sessionId, projectId, policyDecision.level)
+        val reason = if (askPrompt) {
+            "${askTool!!.label} is set to Ask in Settings."
+        } else {
+            policyDecision.reason
+        }
+        audit(operation, category, auditDecision, reason, sessionId, projectId, policyDecision.level)
 
         return when {
-            policyDecision.allowed ->
-                SafetyDecision(SafetyVerdict.ALLOW, policyDecision.reason, null, category, policyDecision.level)
-            policyDecision.requiresPrompt -> {
+            askPrompt || policyDecision.requiresPrompt -> {
                 val prompt = AuthorizationPrompt.forOperation(operation, policyEngine.commandDetector)
-                SafetyDecision(SafetyVerdict.PROMPT, policyDecision.reason, prompt, category, policyDecision.level)
+                SafetyDecision(SafetyVerdict.PROMPT, reason, prompt, category, policyDecision.level)
             }
+            policyDecision.allowed ->
+                SafetyDecision(SafetyVerdict.ALLOW, reason, null, category, policyDecision.level)
             else ->
-                SafetyDecision(SafetyVerdict.DENY, policyDecision.reason, null, category, policyDecision.level)
+                SafetyDecision(SafetyVerdict.DENY, reason, null, category, policyDecision.level)
         }
+    }
+
+    /**
+     * Tool categories an operation answers to. A full-access launch answers
+     * to all four (the guest agent holds every tool once launched); a shell
+     * command that drives a browser answers to Command and Browser both.
+     */
+    private fun applicableToolCategories(
+        operation: SafetyOperation,
+        category: PermissionCategory
+    ): List<ToolCategory> = when {
+        operation is SafetyOperation.ShellExec && operation.fullAccess -> ToolCategory.entries
+        operation is SafetyOperation.ShellExec && isBrowserCommand(operation.command) ->
+            listOf(ToolCategory.COMMAND, ToolCategory.BROWSER)
+        else -> listOfNotNull(toolCategoryFor(category))
     }
 
     /**
@@ -217,6 +289,7 @@ class SafetyGateway(
             GitOpKind.CLONE, GitOpKind.FETCH -> PermissionCategory.NETWORK
         }
         is SafetyOperation.NetworkRequest -> PermissionCategory.NETWORK
+        is SafetyOperation.BrowserOp -> PermissionCategory.BROWSER
         is SafetyOperation.ApkInstall -> PermissionCategory.INSTALL_APK
         is SafetyOperation.RemoteExec -> PermissionCategory.EXTERNAL_SERVICES
     }
@@ -232,6 +305,7 @@ class SafetyGateway(
         is SafetyOperation.ShellExec -> operation.workingDir ?: operation.command
         is SafetyOperation.GitOp -> operation.repoPath
         is SafetyOperation.NetworkRequest -> operation.url
+        is SafetyOperation.BrowserOp -> operation.target
         is SafetyOperation.ApkInstall -> operation.apkPath
         is SafetyOperation.RemoteExec -> "${operation.target}:${operation.command}"
     }
@@ -247,6 +321,7 @@ class SafetyGateway(
         val command = when (operation) {
             is SafetyOperation.ShellExec -> operation.command
             is SafetyOperation.RemoteExec -> operation.command
+            is SafetyOperation.BrowserOp -> operation.command
             else -> null
         }
         return PermissionRequest(

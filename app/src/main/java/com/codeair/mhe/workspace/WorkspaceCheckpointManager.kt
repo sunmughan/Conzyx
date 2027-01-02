@@ -1,6 +1,8 @@
 package com.codeair.mhe.workspace
 
 import com.codeair.mhe.AppCrashLogger
+import com.codeair.mhe.model.ChangeItem
+import com.codeair.mhe.runtime.WorkspaceCheckpoints
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -10,6 +12,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+/** Label prefix marking automatic per-step checkpoints. */
+const val STEP_LABEL_PREFIX: String = "Step: "
+
+private const val MAX_STEP_CHECKPOINTS: Int = 20
+private const val MAX_DIFF_PATHS: Int = 200
+
 data class WorkspaceCheckpoint(
     val id: String,
     val projectId: String,
@@ -17,7 +25,11 @@ data class WorkspaceCheckpoint(
     val timestamp: Long,
     val fileCount: Int,
     val modifiedFiles: List<String> = emptyList(),
+    /** Quick workspace fingerprint (path+size+mtime) at snapshot time; "" for older checkpoints. */
+    val fingerprint: String = "",
 ) {
+    /** True for automatic per-step checkpoints (one per agent change batch). */
+    val isStepCheckpoint: Boolean get() = label.startsWith(STEP_LABEL_PREFIX)
     val formattedDate: String
         get() = SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()).format(Date(timestamp))
 }
@@ -33,7 +45,12 @@ class WorkspaceCheckpointManager(private val filesDir: File) {
     /**
      * Creates a full workspace snapshot checkpoint with metadata.
      */
-    fun createCheckpoint(projectId: String, workspaceDir: File, label: String): WorkspaceCheckpoint? {
+    fun createCheckpoint(
+        projectId: String,
+        workspaceDir: File,
+        label: String,
+        changedPaths: List<String>? = null,
+    ): WorkspaceCheckpoint? {
         return runCatching {
             val id = "ckpt_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
             val checkpointDir = File(checkpointsBaseDir(projectId), id).apply { mkdirs() }
@@ -60,7 +77,8 @@ class WorkspaceCheckpointManager(private val filesDir: File) {
                 label = label.ifBlank { "Checkpoint: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}" },
                 timestamp = System.currentTimeMillis(),
                 fileCount = fileCount,
-                modifiedFiles = relativePaths.take(50),
+                modifiedFiles = (changedPaths ?: relativePaths).take(200),
+                fingerprint = workspaceFingerprint(canonicalWorkspace),
             )
 
             // Write metadata
@@ -72,6 +90,7 @@ class WorkspaceCheckpointManager(private val filesDir: File) {
                 put("timestamp", checkpoint.timestamp)
                 put("fileCount", checkpoint.fileCount)
                 put("modifiedFiles", JSONArray(checkpoint.modifiedFiles))
+                put("fingerprint", checkpoint.fingerprint)
             }
             metaFile.writeText(json.toString(2))
 
@@ -109,6 +128,7 @@ class WorkspaceCheckpointManager(private val filesDir: File) {
                         timestamp = obj.getLong("timestamp"),
                         fileCount = obj.getInt("fileCount"),
                         modifiedFiles = modifiedList,
+                        fingerprint = obj.optString("fingerprint"),
                     )
                 )
             }
@@ -211,6 +231,114 @@ class WorkspaceCheckpointManager(private val filesDir: File) {
         return workspaceDir.exists() && workspaceDir.isDirectory && workspaceDir.canRead() && workspaceDir.canWrite()
     }
 
+    // --- Per-step checkpoints -------------------------------------------
+    // One snapshot per agent change batch, on top of the existing snapshot
+    // store and the existing per-file diff/undo (WorkspaceCheckpoints).
+    // The pre-task baseline and manual checkpoints keep working unchanged;
+    // step checkpoints add diff + undo-to-previous-step + retention.
+
+    /**
+     * Saves a step checkpoint for one agent change batch. When the newest
+     * checkpoint already matches the workspace fingerprint, that checkpoint
+     * is returned instead of copying the whole workspace again.
+     * Older step checkpoints beyond [MAX_STEP_CHECKPOINTS] are pruned;
+     * manual and baseline checkpoints are never pruned here.
+     */
+    fun createStepCheckpoint(
+        projectId: String,
+        workspaceDir: File,
+        label: String,
+        changedPaths: List<String> = emptyList(),
+    ): WorkspaceCheckpoint? {
+        val fingerprint = workspaceFingerprint(workspaceDir.canonicalFile)
+        val newest = listCheckpoints(projectId).firstOrNull()
+        if (newest != null && newest.fingerprint.isNotBlank() && newest.fingerprint == fingerprint) {
+            return newest
+        }
+        val created = createCheckpoint(
+            projectId = projectId,
+            workspaceDir = workspaceDir,
+            label = STEP_LABEL_PREFIX + label.removePrefix(STEP_LABEL_PREFIX).ifBlank { "agent changes" },
+            changedPaths = changedPaths,
+        ) ?: return null
+        pruneStepCheckpoints(projectId)
+        return created
+    }
+
+    /** Step checkpoints only, newest first. */
+    fun listStepCheckpoints(projectId: String): List<WorkspaceCheckpoint> =
+        listCheckpoints(projectId).filter { it.isStepCheckpoint }
+
+    /**
+     * Diff of the current workspace against [checkpointId]: one [ChangeItem]
+     * per differing file, built with the same diff engine as the Changes
+     * tab per-file undo. Empty when the workspace matches the checkpoint.
+     */
+    fun diffCheckpoint(
+        projectId: String,
+        checkpointId: String,
+        workspaceDir: File,
+    ): List<ChangeItem> {
+        val backupDir = File(File(checkpointsBaseDir(projectId), checkpointId), "files")
+        if (!backupDir.isDirectory) return emptyList()
+        val workspace = workspaceDir.canonicalFile
+        val backupPaths = relativeFiles(backupDir)
+        val workspacePaths = relativeFiles(workspace)
+        val differing = (backupPaths + workspacePaths).distinct().filter { path ->
+            val before = File(backupDir, path)
+            val after = File(workspace, path)
+            when {
+                before.isFile != after.isFile -> true
+                !before.isFile -> false
+                before.length() != after.length() -> true
+                else -> !before.readBytes().contentEquals(after.readBytes())
+            }
+        }.sorted().take(MAX_DIFF_PATHS)
+        if (differing.isEmpty()) return emptyList()
+        return WorkspaceCheckpoints(filesDir).buildChangeDetailsFrom(backupDir, workspace, differing)
+    }
+
+    /**
+     * Undo the last step: roll back to the newest checkpoint whose state
+     * differs from the current workspace. Returns the checkpoint restored,
+     * or null when there is nothing to undo. The checkpoint itself is kept,
+     * so the same undo can be repeated or rolled forward by restoring a
+     * newer checkpoint from the list.
+     */
+    fun undoToPreviousStep(projectId: String, workspaceDir: File): WorkspaceCheckpoint? {
+        val current = workspaceFingerprint(workspaceDir.canonicalFile)
+        val target = listCheckpoints(projectId).firstOrNull {
+            it.fingerprint.isBlank() || it.fingerprint != current
+        } ?: return null
+        return if (rollbackToCheckpoint(projectId, target.id, workspaceDir)) target else null
+    }
+
+    private fun pruneStepCheckpoints(projectId: String) {
+        val steps = listStepCheckpoints(projectId)
+        steps.drop(MAX_STEP_CHECKPOINTS).forEach { deleteCheckpoint(projectId, it.id) }
+    }
+
+    private fun relativeFiles(root: File): List<String> {
+        if (!root.isDirectory) return emptyList()
+        val canonical = root.canonicalFile
+        return canonical.walkTopDown()
+            .filter { it.isFile && !isIgnored(it, canonical) }
+            .map { it.relativeTo(canonical).invariantSeparatorsPath }
+            .toList()
+    }
+
+    /** Path+size+mtime fingerprint; cheap enough to run per change batch. */
+    fun workspaceFingerprint(workspaceDir: File): String {
+        val root = workspaceDir.canonicalFile
+        if (!root.isDirectory) return ""
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        relativeFiles(root).sorted().forEach { path ->
+            val file = File(root, path)
+            digest.update("$path:${file.length()}:${file.lastModified()}\n".toByteArray(Charsets.UTF_8))
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun saveIndex(projectId: String, checkpoints: List<WorkspaceCheckpoint>) {
         val arr = JSONArray()
         checkpoints.forEach { ck ->
@@ -221,6 +349,7 @@ class WorkspaceCheckpointManager(private val filesDir: File) {
                 put("timestamp", ck.timestamp)
                 put("fileCount", ck.fileCount)
                 put("modifiedFiles", JSONArray(ck.modifiedFiles))
+                put("fingerprint", ck.fingerprint)
             })
         }
         SafeFileOps.atomicWriteText(indexFile(projectId), arr.toString(2))

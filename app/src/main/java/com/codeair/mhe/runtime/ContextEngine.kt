@@ -8,7 +8,9 @@ import com.codeair.mhe.context.ContextTrace
 import com.codeair.mhe.context.ContextTraceBuilder
 import com.codeair.mhe.context.ModelTokenizer
 import com.codeair.mhe.context.PipelineInput
+import com.codeair.mhe.context.ProjectRules
 import com.codeair.mhe.context.RankedContextPipeline
+import com.codeair.mhe.context.RepoMap
 import com.codeair.mhe.context.TraceSignal
 import com.codeair.mhe.lsp.ParserProjectIndex
 import com.codeair.mhe.workspace.GitDomainController
@@ -55,6 +57,8 @@ class ContextEngine(
     private val tokenizer: ModelTokenizer = ApproximateTokenizer(),
 ) {
     companion object {
+        private const val MAX_RULES_BUDGET = 1_000
+        private const val MIN_RANKED_BUDGET = 800
         private val CONVERSATIONAL_KEYWORDS = setOf(
             "yes", "no", "ok", "okay", "continue", "proceed", "go ahead",
             "approve", "approved", "done", "next", "thanks", "thank you",
@@ -179,14 +183,25 @@ class ContextEngine(
             limit = maxReferences,
         )
 
-        // 8. Relevant Code Block Extraction
+        // 8. Project rules (AGENTS.md and friends) + repo map, each with
+        // its own slice of the same token budget. Only tokens actually
+        // used are deducted from the ranked-context budget.
+        val (rulesAndMap, rulesAndMapTokens) = rulesAndRepoMap(
+            workspace = workspace,
+            files = snapshot.files,
+            mentionedPaths = mentionedPaths,
+            maxTokenBudget = maxTokenBudget,
+        )
+        val rankedBudget = (maxTokenBudget - rulesAndMapTokens).coerceAtLeast(MIN_RANKED_BUDGET)
+
+        // 9. Relevant Code Block Extraction
         val codeBlocks = ContextRankingEngine.extractRelevantCodeBlocks(
             workspaceDir = workspace,
             rankedFiles = ranked,
-            maxTotalChars = (maxTokenBudget * 2),
+            maxTotalChars = (rankedBudget * 2),
         )
 
-        // 9. Context Compression & Token Budget Enforcement
+        // 10. Context Compression & Token Budget Enforcement
         val compressed = ContextRankingEngine.compressContext(
             intent = intent,
             ranked = ranked,
@@ -194,13 +209,35 @@ class ContextEngine(
             codeBlocks = codeBlocks,
             projectOverview = projectOverview,
             errorContext = errorContext,
-            maxTokenBudget = maxTokenBudget,
+            maxTokenBudget = rankedBudget,
         )
+        val assembled = listOf(rulesAndMap, compressed)
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
 
-        // 10. Store in cache
-        cache[cacheKey] = now to compressed
+        // 11. Store in cache
+        cache[cacheKey] = now to assembled
 
-        return compressed
+        return assembled
+    }
+
+    /**
+     * Rules block + repo map for one request. Rules get up to a third of
+     * the budget (they are instructions, not hints), the map up to a fifth;
+     * both report real measured tokens so the caller can deduct exactly.
+     */
+    private fun rulesAndRepoMap(
+        workspace: File,
+        files: List<IndexedFile>,
+        mentionedPaths: List<String>,
+        maxTokenBudget: Int,
+    ): Pair<String, Int> {
+        val rulesBudget = (maxTokenBudget / 3).coerceIn(0, MAX_RULES_BUDGET)
+        val rules = ProjectRules.contextBlock(workspace, rulesBudget, tokenizer)
+        val mapBudget = (maxTokenBudget / 5).coerceIn(0, RepoMap.DEFAULT_TOKEN_BUDGET)
+        val map = RepoMap.build(files, mapBudget, mentionedPaths, tokenizer).text
+        val assembled = listOf(rules, map).filter { it.isNotBlank() }.joinToString("\n\n")
+        return assembled to tokenizer.countTokens(assembled)
     }
 
     /**
@@ -283,9 +320,20 @@ class ContextEngine(
         )
 
         // Assemble budget sections by priority (1 = most important).
+        // Project rules outrank everything else: they are instructions.
         val projectOverview = workspaceSemanticIndex?.getProjectOverview()
         val sections = mutableListOf<BudgetSection>()
         var priority = 1
+        val rulesBudget = (maxTokenBudget / 3).coerceIn(0, MAX_RULES_BUDGET)
+        val rules = ProjectRules.contextBlock(workspace, rulesBudget, tokenizer)
+        if (rules.isNotBlank()) {
+            sections.add(BudgetSection("project_rules", rules, priority++, truncatable = false))
+        }
+        val mapBudget = (maxTokenBudget / 5).coerceIn(0, RepoMap.DEFAULT_TOKEN_BUDGET)
+        val repoMap = RepoMap.build(snapshot.files, mapBudget, mentionedPaths, tokenizer).text
+        if (repoMap.isNotBlank()) {
+            sections.add(BudgetSection("repo_map", repoMap, priority++))
+        }
         if (!projectOverview.isNullOrBlank()) {
             sections.add(BudgetSection("project_overview", projectOverview, priority++, truncatable = false))
         }

@@ -78,6 +78,17 @@ internal fun mapClaudeApprovalToOperation(
     command: String?,
     paths: List<String>,
 ): com.codeair.mhe.security.SafetyOperation = when {
+    // Browser tools first: WebFetch/WebSearch and MCP browser tools answer
+    // to the Browser setting, not to Read.
+    com.codeair.mhe.security.toolCategoryForToolName(toolName) ==
+        com.codeair.mhe.security.ToolCategory.BROWSER ->
+        com.codeair.mhe.security.SafetyOperation.BrowserOp(
+            target = paths.firstOrNull() ?: toolName,
+            readOnly = toolName.contains("fetch", ignoreCase = true) ||
+                toolName.contains("search", ignoreCase = true) ||
+                toolName.contains("read", ignoreCase = true),
+            command = command,
+        )
     !command.isNullOrBlank() -> com.codeair.mhe.security.SafetyOperation.ShellExec(command, null)
     toolName.contains("write", ignoreCase = true) || toolName.contains("edit", ignoreCase = true) ->
         com.codeair.mhe.security.SafetyOperation.FileOp(
@@ -173,7 +184,7 @@ class ClaudeRuntimeBridge(
             // Sending a prompt must never perform network update checks or put setup
             // messages into the conversation.
             val installed = installer.installedRuntime()
-            installer.ensureSettingsAndHooks()
+            installer.ensureSettingsAndHooks(safetyGateway.toolPermissions())
             val workspace = ensureWorkspace(projectId)
             if (context.autoCheckpointsEnabled()) createCheckpoint(projectId, workspace)
             val before = snapshot(workspace)
@@ -209,6 +220,14 @@ class ClaudeRuntimeBridge(
                 add(launch.environment["ANTHROPIC_MODEL"] ?: provider.model)
                 add("--max-turns")
                 add("25")
+                // Plan mode edit fully off, enforced by the CLI itself in
+                // addition to the gateway hook denying edit tool calls.
+                if (safetyGateway.sessionMode(sessionId) ==
+                    com.codeair.mhe.model.ExecutionMode.PLAN
+                ) {
+                    add("--permission-mode")
+                    add("plan")
+                }
             }
             if (BuildConfig.DEBUG) Log.d("ClaudeBridge", "Launching command: $command")
             val process = installer.process(
@@ -423,25 +442,28 @@ class ClaudeRuntimeBridge(
 
     private suspend fun watchPermissionRequests(sessionId: String) {
         val bridge = File(context.filesDir, "runtime-bridge")
+        // Request files stay on disk while an Ask card waits for the user
+        // (the guest hook polls for the response file, ~120s, then denies).
+        // Remember handled ids so the watcher never re-asks the same call.
+        val handled = mutableSetOf<String>()
         while (kotlin.coroutines.coroutineContext.isActive) {
             bridge.listFiles { file -> file.name.endsWith(".request") }.orEmpty().forEach { file ->
                 val approvalId = file.name.removeSuffix(".request")
+                if (!handled.add(approvalId)) return@forEach
                 runCatching {
                     val json = JSONObject(file.readText())
                     val toolName = json.optString("tool_name", "Tool")
                     val input = json.optJSONObject("tool_input") ?: JSONObject()
                     val command = input.optString("command").ifBlank { null }
-                    val paths = listOf("file_path", "path", "notebook_path")
+                    val paths = listOf("file_path", "path", "notebook_path", "url", "query")
                         .mapNotNull { key -> input.optString(key).takeIf(String::isNotBlank) }
                     val explanation = input.optString("description")
                         .ifBlank { command.orEmpty() }
                         .ifBlank { "$toolName running in project" }
 
-                    // Route the request through the single SafetyGateway: kill
-                    // switch + path audit + policy engine.
-                    // PROMPT is treated as deny here — the headless bridge has
-                    // no UI channel to ask the user mid-run (same as before,
-                    // when a non-allowed engine decision was a deny).
+                    // Route the request through the single SafetyGateway:
+                    // kill switch + Plan mode + path audit + policy engine +
+                    // per-tool Allow/Ask/Deny.
                     val operation = mapClaudeApprovalToOperation(toolName, command, paths)
                     val decision = safetyGateway.authorize(
                         operation,
@@ -450,14 +472,34 @@ class ClaudeRuntimeBridge(
                     )
 
                     val response = File(file.parentFile, "$approvalId.response")
-                    if (decision.verdict == com.codeair.mhe.security.SafetyVerdict.ALLOW) {
-                        Log.d("ClaudeBridge", "Approving permission request $approvalId for $toolName ($paths)")
-                        response.writeText("allow")
-                        eventBus.emit(RuntimeEvent.ToolCompleted(sessionId, toolName, explanation))
-                    } else {
-                        Log.w("ClaudeBridge", "Denying permission request $approvalId for $toolName: ${decision.reason}")
-                        response.writeText("deny")
-                        eventBus.emit(RuntimeEvent.RuntimeLog(sessionId, "Permission Denied", decision.reason))
+                    when (decision.verdict) {
+                        com.codeair.mhe.security.SafetyVerdict.ALLOW -> {
+                            Log.d("ClaudeBridge", "Approving permission request $approvalId for $toolName ($paths)")
+                            response.writeText("allow")
+                            eventBus.emit(RuntimeEvent.ToolCompleted(sessionId, toolName, explanation))
+                        }
+                        com.codeair.mhe.security.SafetyVerdict.PROMPT -> {
+                            // Ask: surface the approval card and wait. The
+                            // guest hook blocks on the response file;
+                            // respondToApproval writes allow/deny when the
+                            // user answers. No answer in ~120s = hook denies.
+                            val request = ToolRequest(
+                                approvalId = approvalId,
+                                sessionId = sessionId,
+                                toolName = toolName,
+                                explanation = decision.reason.ifBlank { explanation },
+                                affectedPaths = paths,
+                                commandPreview = command ?: paths.firstOrNull(),
+                                risk = RiskLevel.HIGH,
+                            )
+                            pending[approvalId] = PendingPermission(request, response)
+                            eventBus.emit(RuntimeEvent.ToolRequested(sessionId, request))
+                        }
+                        com.codeair.mhe.security.SafetyVerdict.DENY -> {
+                            Log.w("ClaudeBridge", "Denying permission request $approvalId for $toolName: ${decision.reason}")
+                            response.writeText("deny")
+                            eventBus.emit(RuntimeEvent.RuntimeLog(sessionId, "Permission Denied", decision.reason))
+                        }
                     }
                 }.onFailure { err ->
                     Log.e("ClaudeBridge", "Error evaluating permission request $approvalId", err)

@@ -214,6 +214,7 @@ fun SettingsScreen(
     onBackupWorkspaces: () -> Unit = {},
     onRestoreWorkspaces: () -> Unit = {},
     onTogglePermissionPolicy: (com.codeair.mhe.security.PermissionCategory, Boolean) -> Unit = { _, _ -> },
+    onUpdateToolPermission: (com.codeair.mhe.security.ToolCategory, com.codeair.mhe.security.ToolPermission) -> Unit = { _, _ -> },
     onClearSecurityAuditLogs: () -> Unit = {},
     onReplayAppTour: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
@@ -1280,6 +1281,39 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        "Agent tools",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                    )
+                                    Text(
+                                        "Allow runs, Ask shows a card, Deny blocks. Plan mode always blocks edits.",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    com.codeair.mhe.security.ToolCategory.entries.forEach { toolCategory ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Column {
+                                                Text(toolCategory.label, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                                Text(toolCategory.detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                com.codeair.mhe.security.ToolPermission.entries.forEach { permission ->
+                                                    FilterChip(
+                                                        selected = state.toolPermissions.permissionFor(toolCategory) == permission,
+                                                        onClick = { onUpdateToolPermission(toolCategory, permission) },
+                                                        label = { Text(permission.label, maxLines = 1, softWrap = false) },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    }
+
                                     Text(
                                         "Claude Code only. Kill switch blocks all agents.",
                                         fontSize = 11.5.sp,

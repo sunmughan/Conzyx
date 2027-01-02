@@ -3165,7 +3165,27 @@ class RuntimeInstaller(private val context: Context) {
         )
     }
 
-    fun ensureSettingsAndHooks() {
+    private fun persistedToolPermissions(): com.codeair.mhe.security.ToolPermissionSettings =
+        runCatching {
+            val policyFile = File(context.filesDir, "security/permission_policies.json")
+            if (!policyFile.isFile) return@runCatching com.codeair.mhe.security.ToolPermissionSettings()
+            val stored = JSONObject(policyFile.readText()).optJSONObject("toolPermissions")
+                ?: return@runCatching com.codeair.mhe.security.ToolPermissionSettings()
+            val map = mutableMapOf<String, String>()
+            stored.keys().forEach { key ->
+                runCatching { stored.getString(key) }.getOrNull()?.let { map[key] = it }
+            }
+            com.codeair.mhe.security.ToolPermissionSettings.fromStoredMap(map)
+        }.getOrDefault(com.codeair.mhe.security.ToolPermissionSettings())
+
+    fun ensureSettingsAndHooks(
+        toolPermissions: com.codeair.mhe.security.ToolPermissionSettings? = null,
+    ) {
+        // Callers that do not carry the live settings (runtime setup and
+        // repair paths) must still honour the user's saved Read setting.
+        // Falling back to defaults there would rewrite Claude settings with
+        // read tools allow listed and silently undo Read Ask or Deny.
+        val effectiveToolPermissions = toolPermissions ?: persistedToolPermissions()
         val hook = File(rootfs, "opt/pocket/permission-hook.sh")
         hook.parentFile?.mkdirs()
         hook.writeText(
@@ -3195,12 +3215,24 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
         )
         Os.chmod(hook.absolutePath, 0b111101101)
 
+        // Per-tool Allow/Ask/Deny: read tools skip the hook only while Read
+        // is Allow. Ask/Deny routes Read/Glob/Grep through the gateway too,
+        // and browser tools always route so the Browser setting applies.
+        val readAllowed = effectiveToolPermissions.read ==
+            com.codeair.mhe.security.ToolPermission.ALLOW
+        val hookMatcher = buildString {
+            append("Bash|Edit|Write|NotebookEdit|WebFetch|WebSearch")
+            if (!readAllowed) append("|Read|Glob|Grep")
+        }
         val settingsContent = JSONObject()
             .put("disableAllHooks", false)
             .put(
                 "permissions",
                 JSONObject()
-                    .put("allow", claudeReadOnlyToolRules())
+                    .put(
+                        "allow",
+                        if (readAllowed) claudeReadOnlyToolRules() else org.json.JSONArray(),
+                    )
                     .put("defaultMode", "default"),
             )
             .put(
@@ -3209,7 +3241,7 @@ printf '%s\n' "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",
                     "PermissionRequest",
                     org.json.JSONArray().put(
                         JSONObject()
-                            .put("matcher", "Bash|Edit|Write|NotebookEdit")
+                            .put("matcher", hookMatcher)
                             .put(
                                 "hooks",
                                 org.json.JSONArray().put(

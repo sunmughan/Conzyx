@@ -4,6 +4,8 @@ import com.codeair.mhe.security.AuditDecision
 import com.codeair.mhe.security.PermissionCategory
 import com.codeair.mhe.security.PermissionLevel
 import com.codeair.mhe.security.PermissionPolicyEngine
+import com.codeair.mhe.security.ToolCategory
+import com.codeair.mhe.security.ToolPermission
 
 /**
  * Security domain coordinator (Milestone 1).
@@ -87,6 +89,7 @@ class SecurityCoordinator(
                 allowApkInstall = apkInstall,
                 allowExternalServices = extServices,
                 allowAccessEnv = accessEnv,
+                toolPermissions = permissionPolicyEngine.getToolPermissions(),
                 securityAuditLogs = logs,
                 emergencyKillSwitchActive = permissionPolicyEngine.isEmergencyKillSwitchEngaged(),
                 terminalAccessBlocked = !shell || permissionPolicyEngine.isEmergencyKillSwitchEngaged() || projectShellDenied,
@@ -100,6 +103,12 @@ class SecurityCoordinator(
         } else {
             permissionPolicyEngine.grantPermission(category, PermissionLevel.DENY)
         }
+        refreshPermissionPolicies()
+    }
+
+    /** Per-tool Allow/Ask/Deny (Read/Edit/Command/Browser), persisted by the engine. */
+    fun updateToolPermission(category: ToolCategory, permission: ToolPermission) {
+        permissionPolicyEngine.setToolPermission(category, permission)
         refreshPermissionPolicies()
     }
 

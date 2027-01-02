@@ -162,6 +162,25 @@ class ProjectsCoordinator(
         return ok
     }
 
+    /** Undo the last agent step: restore the newest differing checkpoint. */
+    fun undoLastStepCheckpoint(): WorkspaceCheckpoint? {
+        val project = host.state().activeProject ?: return null
+        val restored = checkpointManager.undoToPreviousStep(project.id, workspaceRootFor(project))
+        if (restored != null) {
+            refreshProjectFiles()
+            host.updateState { it.copy(toastMessage = "Undid last step") }
+        } else {
+            host.updateState { it.copy(toastMessage = "Nothing to undo") }
+        }
+        return restored
+    }
+
+    /** Per-file diff of the workspace against one checkpoint. */
+    fun diffWorkspaceCheckpoint(checkpointId: String): List<com.codeair.mhe.model.ChangeItem> {
+        val project = host.state().activeProject ?: return emptyList()
+        return checkpointManager.diffCheckpoint(project.id, checkpointId, workspaceRootFor(project))
+    }
+
     fun listWorkspaceCheckpoints(): List<WorkspaceCheckpoint> {
         val project = host.state().activeProject ?: return emptyList()
         return checkpointManager.listCheckpoints(project.id)

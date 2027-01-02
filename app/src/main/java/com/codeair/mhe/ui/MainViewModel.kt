@@ -490,6 +490,9 @@ data class AppUiState(
     val allowApkInstall: Boolean = false,
     val allowExternalServices: Boolean = false,
     val allowAccessEnv: Boolean = false,
+    /** Per-tool Allow/Ask/Deny (Read/Edit/Command/Browser) from Settings. */
+    val toolPermissions: com.codeair.mhe.security.ToolPermissionSettings =
+        com.codeair.mhe.security.ToolPermissionSettings(),
     val securityAuditLogs: List<com.codeair.mhe.security.SecurityAuditEntry> = emptyList(),
     val gitStatusInfo: com.codeair.mhe.git.model.GitStatusInfo = com.codeair.mhe.git.model.GitStatusInfo(),
     val gitBranches: List<com.codeair.mhe.git.model.GitBranchInfo> = emptyList(),
@@ -587,7 +590,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         context = application,
         safetyGateway = safetyGateway,
     )
-    private val codexRuntime = CodexRuntimeBridge(application, { profile -> vault.get(profile.kind.name) })
+    private val codexRuntime = CodexRuntimeBridge(application, { profile -> vault.get(profile.kind.name) }, safetyGateway)
     private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime, customRuntime, codexRuntime)
     private fun createRuntimeBridge(kind: AgentKind, interactiveApprovals: Boolean = true): com.codeair.mhe.runtime.RuntimeBridge =
         when (kind) {
@@ -618,7 +621,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 context = getApplication<Application>(),
                 safetyGateway = safetyGateway,
             )
-            AgentKind.CODEX -> CodexRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) })
+            AgentKind.CODEX -> CodexRuntimeBridge(getApplication<Application>(), { profile -> vault.get(profile.kind.name) }, safetyGateway)
         }
     private val projectBridgePool = ProjectBridgePool { kind -> createRuntimeBridge(kind) }
     private fun sessionBridge(projectId: String, kind: AgentKind = _state.value.agentKind): com.codeair.mhe.runtime.RuntimeBridge {
@@ -686,6 +689,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // sessionStartQueue + the max-agents start gate) is removed: user
     // sessions now start unthrottled in any chat and any project.
     private val sessionChats = ConcurrentHashMap<String, String>()
+    // Execution mode per live session: registered with the safety gateway
+    // at task start so Plan mode denies edits at the tool choke point, and
+    // kept here for the post-run Plan rollback guard.
+    private val sessionModes = ConcurrentHashMap<String, ExecutionMode>()
+    private val planRollbackDone = ConcurrentHashMap.newKeySet<String>()
     private val chatLiveStash = ConcurrentHashMap<String, ProjectSessionState>()
     private data class SessionRecoveryState(var job: Job? = null, var attempt: Int = 0, var startedAtMillis: Long? = null)
     private val sessionRecoveryStates = ConcurrentHashMap<String, SessionRecoveryState>()
@@ -1547,6 +1555,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updatePermissionPolicy(category: com.codeair.mhe.security.PermissionCategory, allowed: Boolean) =
         securityCoordinator.updatePermissionPolicy(category, allowed)
+
+    fun updateToolPermission(
+        category: com.codeair.mhe.security.ToolCategory,
+        permission: com.codeair.mhe.security.ToolPermission,
+    ) = securityCoordinator.updateToolPermission(category, permission)
 
     fun loadSecurityAuditLogs(limit: Int = 200) =
         securityCoordinator.loadSecurityAuditLogs(limit)
@@ -5221,6 +5234,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val mentionedPaths = resolveMentionedWorkspacePaths(effectiveTask, project)
         updateActiveChatTitle(requestText, targetChatId)
         val mode = executionMode ?: _state.value.executionMode
+        sessionModes[sessionId] = mode
+        safetyGateway.registerSessionMode(sessionId, mode)
         val modeInstruction = agentChatController.buildModeInstruction(mode, effectiveTask)
         // Scoped state: the active chat mutates _state directly, a background
         // chat mutates its stash copy (updateSessionScoped routes both).
@@ -5364,17 +5379,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun answerApprovalWithLevel(level: com.codeair.mhe.security.PermissionLevel, approved: Boolean) {
         val request = state.value.pendingApproval ?: return
         val project = _state.value.activeProject
-        val target = request.affectedPaths.firstOrNull() ?: request.toolName
+        // Grant target must match what the gateway matches grants against:
+        // the file path, the exact command, or the browser target.
+        val target = request.affectedPaths.firstOrNull()
+            ?: request.commandPreview?.takeIf { it.isNotBlank() }
+            ?: request.toolName
         val category = when {
-            request.toolName.contains("bash", true) || request.toolName.contains("exec", true) -> com.codeair.mhe.security.PermissionCategory.SHELL_EXEC
-            request.toolName.contains("write", true) || request.toolName.contains("edit", true) -> com.codeair.mhe.security.PermissionCategory.FILE_WRITE
-            request.toolName.contains("delete", true) || request.toolName.contains("remove", true) -> com.codeair.mhe.security.PermissionCategory.FILE_DELETE
+            request.toolName.contains("delete", true) || request.toolName.contains("remove", true) ->
+                com.codeair.mhe.security.PermissionCategory.FILE_DELETE
             // Launch-gate cards carry the agent label ("Antigravity CLI",
-            // "DeepSeek Harness") as the tool name; they authorize a shell
-            // launch, so a Chat grant for them must be SHELL_EXEC, or the
-            // gate's next authorize call would never match it.
-            request.toolName.contains("antigravity", true) || request.toolName.contains("deepseek", true) -> com.codeair.mhe.security.PermissionCategory.SHELL_EXEC
-            else -> com.codeair.mhe.security.PermissionCategory.FILE_READ
+            // "DeepSeek Harness", "Codex", "Gemini API") as the tool name;
+            // they authorize a shell launch, so a Chat grant for them must
+            // be SHELL_EXEC, or the gate's next authorize call would never
+            // match it.
+            request.toolName.contains("antigravity", true) ||
+                request.toolName.contains("deepseek", true) ||
+                request.toolName.equals("Codex", true) ||
+                request.toolName.contains("gemini api", true) ->
+                com.codeair.mhe.security.PermissionCategory.SHELL_EXEC
+            else -> when (com.codeair.mhe.security.toolCategoryForToolName(request.toolName)) {
+                com.codeair.mhe.security.ToolCategory.READ ->
+                    com.codeair.mhe.security.PermissionCategory.FILE_READ
+                com.codeair.mhe.security.ToolCategory.EDIT ->
+                    com.codeair.mhe.security.PermissionCategory.FILE_WRITE
+                com.codeair.mhe.security.ToolCategory.COMMAND ->
+                    com.codeair.mhe.security.PermissionCategory.SHELL_EXEC
+                com.codeair.mhe.security.ToolCategory.BROWSER ->
+                    com.codeair.mhe.security.PermissionCategory.BROWSER
+            }
         }
         // The chat that owns this approval: the run's session maps to its
         // chat, falling back to the active chat. Null when unknown, in
@@ -5389,7 +5421,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 level = level,
                 targetPattern = target,
                 projectId = project?.slug ?: project?.id,
-                sessionId = _state.value.activeSessionId,
+                sessionId = request.sessionId,
                 chatId = chatKey
             )
         }
@@ -5720,14 +5752,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        if (event is RuntimeEvent.FilesChanged && event.paths.isNotEmpty()) {
+            onAgentFilesChanged(projectId, event)
+        }
         flushPendingAssistantDelta(projectId, event.sessionId)
         if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
+            sessionModes.remove(event.sessionId)
+            safetyGateway.clearSessionMode(event.sessionId)
+            planRollbackDone.remove(event.sessionId)
             viewModelScope.launch(Dispatchers.Default) {
                 processRuntimeEvent(projectId, event)
             }
             return
         }
         processRuntimeEvent(projectId, event)
+    }
+
+    /**
+     * Agent safety side effects for one change batch:
+     * - Plan mode: edits are fully off. Gated bridges never get here, but a
+     *   full-access guest agent without a read-only CLI flag could still
+     *   write inside its sandbox, so any Plan change batch is rolled back
+     *   through the existing checkpoint undo and cleared from Changes.
+     * - Build/Unified: save a per-step checkpoint (diff + rollback in the
+     *   Checkpoints list), honouring the auto-checkpoints setting.
+     */
+    private fun onAgentFilesChanged(projectId: String, event: RuntimeEvent.FilesChanged) {
+        val project = _state.value.projects.firstOrNull { it.id == projectId } ?: return
+        if (sessionModes[event.sessionId] == ExecutionMode.PLAN) {
+            if (!planRollbackDone.add(event.sessionId)) return
+            MobileHarnessApplication.appScope.launch {
+                val restored = runCatching {
+                    sessionBridge(projectId).undoLastChanges(projectId)
+                }.getOrDefault(false)
+                updateSessionScoped(projectId, sessionChats[event.sessionId]) { current ->
+                    current.copy(
+                        changes = emptyList(),
+                        activity = listOf(
+                            ActivityItem(
+                                "Plan edits blocked",
+                                if (restored) {
+                                    "Plan mode is read-only, so ${event.paths.size} changed file(s) were rolled back."
+                                } else {
+                                    "Plan mode is read-only, but rollback found no checkpoint. Check Changes before building."
+                                },
+                            ),
+                        ) + current.activity,
+                    )
+                }
+                if (restored) refreshProjectFiles()
+            }
+            return
+        }
+        if (!preferences.autoCheckpointsEnabled || !project.autoCheckpoints) return
+        MobileHarnessApplication.appScope.launch(Dispatchers.IO) {
+            runCatching {
+                checkpointManager.createStepCheckpoint(
+                    projectId = projectId,
+                    workspaceDir = projectWorkspaceRoot(project),
+                    label = "${event.paths.size} file(s) changed",
+                    changedPaths = event.paths,
+                )
+            }
+            if (projectId == _state.value.activeProject?.id) {
+                _state.update { it.copy(gitCheckpoints = projectsCoordinator.listWorkspaceCheckpoints()) }
+            }
+        }
     }
 
     private fun flushPendingAssistantDelta(projectId: String, sessionId: String) {
@@ -6595,6 +6685,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistMessages(includeLiveProcess = true)
 
         val mode = _state.value.executionMode
+        sessionModes[resumeSessionId] = mode
+        safetyGateway.registerSessionMode(resumeSessionId, mode)
         val modeInstruction = when {
             mode == ExecutionMode.PLAN -> """
 <execution_mode name="PLAN">
@@ -6740,6 +6832,12 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
         sessionRuntimeRequests[newSessionId] = request
         sessionProjects[newSessionId] = projectId
         sessionChats[newSessionId] = resolvedChatId
+        sessionModes[oldSessionId]?.let { mode ->
+            sessionModes[newSessionId] = mode
+            safetyGateway.registerSessionMode(newSessionId, mode)
+        }
+        sessionModes.remove(oldSessionId)
+        safetyGateway.clearSessionMode(oldSessionId)
         sessionRuntimeRequests.remove(oldSessionId)
         sessionProjects.remove(oldSessionId)
         sessionChats.remove(oldSessionId)
@@ -7115,6 +7213,15 @@ Your objective: Work directly on the request end-to-end. Do NOT output a roadmap
 
     fun listWorkspaceCheckpoints(): List<com.codeair.mhe.workspace.WorkspaceCheckpoint> =
         projectsCoordinator.listWorkspaceCheckpoints()
+
+    /** Undo the last agent step from the Checkpoints list. */
+    fun undoLastStep() {
+        val restored = projectsCoordinator.undoLastStepCheckpoint()
+        if (restored != null) refreshGitStudio()
+    }
+
+    fun diffWorkspaceCheckpoint(checkpointId: String): List<ChangeItem> =
+        projectsCoordinator.diffWorkspaceCheckpoint(checkpointId)
 
     fun backupAllWorkspaces(): Int =
         projectsCoordinator.backupAllWorkspaces()

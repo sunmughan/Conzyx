@@ -1,5 +1,6 @@
 package com.codeair.mhe.runtime
 
+import com.codeair.mhe.security.FileOpKind
 import com.codeair.mhe.security.SafetyGateway
 import com.codeair.mhe.security.SafetyOperation
 import com.codeair.mhe.security.SafetyVerdict
@@ -115,7 +116,36 @@ class WorkspaceToolExecutor(
     private val sessionId: String? = null,
     private val projectId: String? = null,
     private val onShellPrompt: (suspend (SafetyOperation.ShellExec) -> Boolean)? = null,
+    /**
+     * Approval-card callback for any gated tool (read/edit/command/browser).
+     * When null, an Ask verdict fails closed: the tool does not run.
+     */
+    private val onToolPrompt: (suspend (SafetyOperation, String) -> Boolean)? = null,
 ) : GeminiToolExecutor {
+
+    /**
+     * Every tool passes the gateway: Plan mode denies edits, the user's
+     * Read/Edit/Command/Browser setting applies, and Ask surfaces a card
+     * through [onToolPrompt] (or the legacy shell callback for commands).
+     * Returns an error string when the tool must not run, else null.
+     */
+    private suspend fun gate(operation: SafetyOperation, toolName: String): String? {
+        val decision = safetyGateway.authorize(operation, sessionId = sessionId, projectId = projectId)
+        return when (decision.verdict) {
+            SafetyVerdict.ALLOW -> null
+            SafetyVerdict.DENY -> "Error: $toolName refused: ${decision.reason}"
+            SafetyVerdict.PROMPT -> {
+                val approved = when {
+                    onToolPrompt != null -> onToolPrompt.invoke(operation, toolName)
+                    operation is SafetyOperation.ShellExec && onShellPrompt != null ->
+                        onShellPrompt.invoke(operation)
+                    else -> false
+                }
+                if (approved) null
+                else "Error: $toolName requires approval and was not approved: ${decision.reason}"
+            }
+        }
+    }
 
     @Volatile private var activeProcess: Process? = null
 
@@ -160,17 +190,7 @@ class WorkspaceToolExecutor(
             "cd '${cleanWorkdir.replace("'", "'\\''")}' && $command"
         }
         // Safety gate: no model shell command reaches sh -c unchecked.
-        val operation = SafetyOperation.ShellExec(fullCommand)
-        val decision = safetyGateway.authorize(operation, sessionId = sessionId, projectId = projectId)
-        if (decision.verdict == SafetyVerdict.DENY) {
-            return "Error: command refused: ${decision.reason}"
-        }
-        if (decision.verdict == SafetyVerdict.PROMPT) {
-            val approved = onShellPrompt?.invoke(operation) ?: false
-            if (!approved) {
-                return "Error: command requires approval and was not approved: ${decision.reason}"
-            }
-        }
+        gate(SafetyOperation.ShellExec(fullCommand), "run_shell")?.let { return it }
         val installed = installer.installedRuntime()
         val outputFile = File(cacheDir, "gemini-shell-${System.nanoTime()}.log")
         return try {
@@ -199,7 +219,8 @@ class WorkspaceToolExecutor(
         }
     }
 
-    private fun readFile(path: String, offset: Int, limit: Int): String {
+    private suspend fun readFile(path: String, offset: Int, limit: Int): String {
+        gate(SafetyOperation.FileOp(FileOpKind.READ, path), "read_file")?.let { return it }
         val file = runCatching { checkpoints.safeWorkspaceFile(workspace, path) }.getOrNull()
             ?: return "Error: unsafe path '$path'."
         if (!file.isFile) return "Error: file not found '$path'."
@@ -211,15 +232,18 @@ class WorkspaceToolExecutor(
         return lines.subList(start, end).joinToString("\n").take(MAX_TOOL_OUTPUT_BYTES)
     }
 
-    private fun writeFile(path: String, content: String): String {
-        val file = runCatching { checkpoints.safeWorkspaceFile(workspace, path) }.getOrNull()
-            ?: return "Error: unsafe path '$path'."
+    private suspend fun writeFile(path: String, content: String): String {
+        val existing = runCatching { checkpoints.safeWorkspaceFile(workspace, path) }.getOrNull()
+        val kind = if (existing?.isFile == true) FileOpKind.WRITE else FileOpKind.CREATE
+        gate(SafetyOperation.FileOp(kind, path), "write_file")?.let { return it }
+        val file = existing ?: return "Error: unsafe path '$path'."
         file.parentFile?.mkdirs()
         file.writeText(content)
         return "Wrote ${content.length} characters to '$path'."
     }
 
-    private fun editFile(path: String, oldText: String, newText: String): String {
+    private suspend fun editFile(path: String, oldText: String, newText: String): String {
+        gate(SafetyOperation.FileOp(FileOpKind.WRITE, path), "edit_file")?.let { return it }
         if (oldText.isEmpty()) return "Error: old_text must not be empty."
         val file = runCatching { checkpoints.safeWorkspaceFile(workspace, path) }.getOrNull()
             ?: return "Error: unsafe path '$path'."
@@ -230,7 +254,11 @@ class WorkspaceToolExecutor(
         return "Edited '$path'."
     }
 
-    private fun listDir(path: String): String {
+    private suspend fun listDir(path: String): String {
+        gate(
+            SafetyOperation.FileOp(FileOpKind.READ, path.ifBlank { "." }),
+            "list_dir",
+        )?.let { return it }
         val dir = if (path.isBlank()) {
             workspace
         } else {

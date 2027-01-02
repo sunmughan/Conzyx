@@ -96,6 +96,7 @@ class DshRuntimeBridge(
             operation = com.codeair.mhe.security.SafetyOperation.ShellExec(
                 "dsh --profile sdk (DSH_PERMISSION_MODE=danger-full-access)",
                 "/workspace/$projectSlug",
+                fullAccess = true,
             ),
             explanation = "DeepSeek Harness runs with full access (DSH_PERMISSION_MODE=danger-full-access): " +
                 "it can run any shell command and read, write or delete any file in the project workspace " +

@@ -320,6 +320,7 @@ class AntigravityRuntimeBridge(
             operation = com.codeair.mhe.security.SafetyOperation.ShellExec(
                 "agy --dangerously-skip-permissions",
                 "/workspace/$projectSlug",
+                fullAccess = true,
             ),
             explanation = "Antigravity CLI runs with --dangerously-skip-permissions: it can run any shell command " +
                 "and read, write or delete any file in the project workspace without asking again. " +
@@ -567,9 +568,10 @@ class AntigravityRuntimeBridge(
                 safetyGateway = safetyGateway,
                 sessionId = sessionId,
                 projectId = projectSlug,
-                onShellPrompt = { operation ->
-                    launchGate.authorizeShellCommand(
+                onToolPrompt = { operation, toolName ->
+                    launchGate.authorizeOperation(
                         operation = operation,
+                        toolName = toolName,
                         sessionId = sessionId,
                         projectId = projectSlug,
                         emit = { eventBus.emit(it) },
