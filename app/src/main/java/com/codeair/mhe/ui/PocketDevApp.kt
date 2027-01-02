@@ -4441,7 +4441,6 @@ internal enum class ProjectSubScreen { LIST, NEW, IMPORT, IMPORT_GIT, IMPORT_GIT
 /** Parent sub-screen for back navigation (null = entry list). */
 internal fun projectSubScreenParent(sub: ProjectSubScreen): ProjectSubScreen? = when (sub) {
     ProjectSubScreen.LIST -> null
-    ProjectSubScreen.IMPORT_GIT, ProjectSubScreen.IMPORT_GITHUB -> ProjectSubScreen.IMPORT
     else -> ProjectSubScreen.LIST
 }
 
@@ -4777,7 +4776,6 @@ private fun ProjectsScreen(
                     },
                     menuItems = listOf(
                         HeaderMenuItem("Search projects") { showGlobalSearch = true },
-                        HeaderMenuItem("New chat") { onCreateQuickProject() },
                         HeaderMenuItem("Toggle theme") { onToggleTheme() },
                         HeaderMenuItem("Settings") { onSettings() },
                     ),
@@ -4807,7 +4805,7 @@ private fun ProjectsScreen(
                                 selectedTemplate = com.codeair.mhe.workspace.ProjectTemplate.NONE
                             }
                             ProjectSubScreen.IMPORT_GIT,
-                            ProjectSubScreen.IMPORT_GITHUB -> projectSubScreen = ProjectSubScreen.IMPORT
+                            ProjectSubScreen.IMPORT_GITHUB -> projectSubScreen = ProjectSubScreen.LIST
                             else -> projectSubScreen = ProjectSubScreen.LIST
                         }
                     },
@@ -5090,13 +5088,13 @@ private fun ProjectsScreen(
                         TextButton(
                             onClick = {
                                 if (state.gitCloneRunning) onCancelGitClone()
-                                projectSubScreen = ProjectSubScreen.IMPORT
+                                projectSubScreen = ProjectSubScreen.LIST
                             },
                             modifier = Modifier.weight(1f),
                         ) { Text(if (state.gitCloneRunning) "Cancel clone" else "Cancel") }
                         Button(
                             enabled = gitUrl.isNotBlank() && !state.gitCloneRunning,
-                            onClick = { onCloneGit(gitUrl); projectSubScreen = ProjectSubScreen.IMPORT; gitUrl = "" },
+                            onClick = { onCloneGit(gitUrl); projectSubScreen = ProjectSubScreen.LIST; gitUrl = "" },
                             colors = pocketCtaColors(),
                             modifier = Modifier.weight(1f).height(52.dp),
                         ) { Text(if (state.gitCloneRunning) "Cloning…" else "Clone project") }
@@ -5215,7 +5213,7 @@ private fun ProjectsScreen(
                                 items(filteredRepositories, key = { it.fullName }) { repository ->
                                     Surface(
                                         modifier = Modifier.fillMaxWidth().clickable(enabled = !state.gitCloneRunning) {
-                                            projectSubScreen = ProjectSubScreen.IMPORT
+                                            projectSubScreen = ProjectSubScreen.LIST
                                             onCloneGitHub(repository)
                                         },
                                         shape = RoundedCornerShape(12.dp),
@@ -5252,14 +5250,14 @@ private fun ProjectsScreen(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (state.gitCloneRunning) {
-                            TextButton(onClick = { onCancelGitClone(); projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Cancel clone") }
+                            TextButton(onClick = { onCancelGitClone(); projectSubScreen = ProjectSubScreen.LIST }) { Text("Cancel clone") }
                         } else {
                             if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED) {
                                 // Proper styled buttons, not plain text.
-                                Button(onClick = { projectSubScreen = ProjectSubScreen.IMPORT }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Close") }
-                                OutlinedButton(onClick = { onDisconnectGitHub(); projectSubScreen = ProjectSubScreen.IMPORT }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Disconnect") }
+                                Button(onClick = { projectSubScreen = ProjectSubScreen.LIST }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Close") }
+                                OutlinedButton(onClick = { onDisconnectGitHub(); projectSubScreen = ProjectSubScreen.LIST }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Disconnect") }
                             } else if (state.githubAuthStatus != GitHubAuthStatus.STARTING) {
-                                TextButton(onClick = { projectSubScreen = ProjectSubScreen.IMPORT }) { Text("Cancel") }
+                                TextButton(onClick = { projectSubScreen = ProjectSubScreen.LIST }) { Text("Cancel") }
                             }
                         }
                     }
@@ -5387,7 +5385,6 @@ private fun ProjectsScreen(
                 title = "Projects",
                 menuItems = listOf(
                     HeaderMenuItem("Search projects") { showGlobalSearch = true },
-                    HeaderMenuItem("New chat") { onCreateQuickProject() },
                     HeaderMenuItem("Toggle theme") { onToggleTheme() },
                     HeaderMenuItem("Settings") { onSettings() },
                 ),
@@ -5409,9 +5406,10 @@ private fun ProjectsScreen(
         val visibleProjects = if (projectSearchQuery.isBlank()) projects else projects.filter {
             it.name.contains(projectSearchQuery.trim(), ignoreCase = true)
         }
+        Box(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -5467,20 +5465,6 @@ private fun ProjectsScreen(
                                 Text("A new update is ready", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text("Update", color = PocketOrange, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Recents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { showRecents = true }) {
-                            Text("View all", color = PocketOrange, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -5546,13 +5530,30 @@ private fun ProjectsScreen(
                 }
             }
         }
+        // Smooth scrolling blur: content fades at top and bottom edges
+        // as it scrolls under them, in both directions.
+        Box(
+            Modifier.fillMaxWidth().height(28.dp).align(Alignment.TopCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(MaterialTheme.colorScheme.background, Color.Transparent),
+                    ),
+                ),
+        )
+        Box(
+            Modifier.fillMaxWidth().height(36.dp).align(Alignment.BottomCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, MaterialTheme.colorScheme.background),
+                    ),
+                ),
+        )
+        }
         if (showNewProjectSheet) {
             ModalBottomSheet(onDismissRequest = { showNewProjectSheet = false }) {
                 Column(
-                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
+                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
                 ) {
-                    Text("New project", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
                     NewProjectSheetRow(Icons.Default.Edit, "Create new") {
                         showNewProjectSheet = false
                         projectSubScreen = ProjectSubScreen.NEW
