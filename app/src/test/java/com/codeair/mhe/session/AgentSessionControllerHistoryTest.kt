@@ -63,4 +63,24 @@ class AgentSessionControllerHistoryTest {
         assertEquals(1, history.size)
         assertEquals(AgentSessionStatus.INTERRUPTED, history[0].status)
     }
+
+    @Test
+    fun renamedRecentTitlePersistsAndDeleteRemovesIt() {
+        val dir = tempFolder.newFolder("history_rename_delete")
+        val controller = AgentSessionController(AgentSessionManager(dir))
+        controller.startSession("s-1", "p-1", "Project One", "c-1", "can you unlock my pc")
+        controller.completeSession("s-1", "Done")
+        assertEquals("can you unlock my pc", controller.history.value[0].recentTitle)
+
+        assertTrue(controller.renameSession("s-1", "AMD unlock"))
+        assertEquals("AMD unlock", controller.history.value[0].recentTitle)
+        // Fresh manager over same files: rename survived on disk.
+        val reopened = AgentSessionController(AgentSessionManager(dir))
+        assertEquals("AMD unlock", reopened.history.value[0].recentTitle)
+        assertEquals("can you unlock my pc", reopened.history.value[0].initialPrompt)
+
+        assertTrue(reopened.deleteSession("s-1"))
+        assertTrue(reopened.history.value.isEmpty())
+        assertTrue(AgentSessionController(AgentSessionManager(dir)).history.value.isEmpty())
+    }
 }

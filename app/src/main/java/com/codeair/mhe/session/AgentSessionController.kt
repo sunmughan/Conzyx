@@ -157,6 +157,39 @@ class AgentSessionController(
         _state.value.activeSessions[sessionId]?.chatId
             ?: _state.value.interruptedSessions.firstOrNull { it.sessionId == sessionId }?.chatId
 
+    fun renameSession(sessionId: String, newTitle: String): Boolean {
+        val changed = sessionManager.renameSession(sessionId, newTitle)
+        if (changed) {
+            refreshHistory()
+            _state.update { current ->
+                current.copy(
+                    activeSessions = current.activeSessions.mapValues { (_, s) ->
+                        if (s.sessionId == sessionId) s.copy(displayTitle = newTitle.trim()) else s
+                    },
+                    interruptedSessions = current.interruptedSessions.map { s ->
+                        if (s.sessionId == sessionId) s.copy(displayTitle = newTitle.trim()) else s
+                    },
+                )
+            }
+        }
+        return changed
+    }
+
+    fun deleteSession(sessionId: String): Boolean {
+        val deleted = sessionManager.deleteSession(sessionId)
+        if (deleted) {
+            refreshHistory()
+            _state.update { current ->
+                current.copy(
+                    activeSessions = current.activeSessions - sessionId,
+                    interruptedSessions = current.interruptedSessions.filterNot { it.sessionId == sessionId },
+                    sessionRoadmaps = current.sessionRoadmaps - sessionId,
+                )
+            }
+        }
+        return deleted
+    }
+
     fun listHistory(): List<PersistedAgentSession> = sessionManager.listSessionHistory()
 
     fun cleanupOldSessions(days: Int = 14): Int = sessionManager.cleanupOldSessions(days)

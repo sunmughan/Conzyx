@@ -3749,6 +3749,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Papa order 2 Jan 2027: long press a Recent title to rename it.
+     * Updates the session record and the project chat title, both persisted. */
+    fun renameRecentChat(session: com.codeair.mhe.session.PersistedAgentSession, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isBlank()) return
+        agentSessionController.renameSession(session.sessionId, trimmed)
+        if (session.chatId.isNotBlank()) {
+            preferences.renameProjectChat(session.projectId, session.chatId, trimmed)
+        }
+        _state.update { current ->
+            current.copy(
+                sessionHistory = current.sessionHistory.map {
+                    if (it.sessionId == session.sessionId) it.copy(displayTitle = trimmed) else it
+                },
+                projectChats = if (current.activeProject?.id == session.projectId) {
+                    current.projectChats.map { if (it.id == session.chatId) it.copy(title = trimmed) else it }
+                } else current.projectChats,
+                readOnlyProjectChats = if (current.readOnlyProject?.id == session.projectId) {
+                    current.readOnlyProjectChats.map { if (it.id == session.chatId) it.copy(title = trimmed) else it }
+                } else current.readOnlyProjectChats,
+            )
+        }
+    }
+
+    /** Papa order 2 Jan 2027: long press a Recent title to delete the
+     * conversation. Deletes session record, chat transcript and chat entry.
+     * A running chat is never deleted. If the open chat is deleted, the
+     * next chat opens, or a fresh chat when it was the only one. */
+    fun deleteRecentChat(session: com.codeair.mhe.session.PersistedAgentSession) {
+        val current = _state.value
+        val isActiveProject = current.activeProject?.id == session.projectId
+        val isActiveChat = isActiveProject && current.activeChatId == session.chatId
+        val targetRunning = when {
+            session.chatId.isBlank() -> false
+            isActiveChat -> current.isRunning
+            else -> chatLiveStash[session.chatId]?.isRunning == true
+        }
+        if (targetRunning) {
+            showToast("Chat is running, stop it first")
+            return
+        }
+        agentSessionController.deleteSession(session.sessionId)
+        if (session.chatId.isNotBlank()) {
+            chatLiveStash.remove(session.chatId)
+            preferences.deleteProjectChat(session.projectId, session.chatId)
+        }
+        val remaining = if (session.chatId.isNotBlank()) {
+            preferences.loadProjectChats(session.projectId)
+        } else emptyList()
+        _state.update { state ->
+            state.copy(sessionHistory = state.sessionHistory.filterNot { it.sessionId == session.sessionId })
+        }
+        if (!isActiveProject) return
+        if (!isActiveChat) {
+            _state.update { it.copy(projectChats = remaining) }
+            return
+        }
+        val nextChat = remaining.firstOrNull() ?: ProjectChat(title = "New chat").also { fresh ->
+            preferences.saveProjectChats(session.projectId, listOf(fresh))
+        }
+        val chatsNow = preferences.loadProjectChats(session.projectId)
+        preferences.setLastActiveChatId(session.projectId, nextChat.id)
+        chatLiveStash[nextChat.id]?.let { stash ->
+            _state.update {
+                applyChatSliceToState(it, stash, nextChat.id).copy(
+                    projectChats = chatsNow,
+                    pendingAttachments = emptyList(),
+                )
+            }
+            return
+        }
+        val saved = dropActiveSessionInterruptedRow(preferences.loadMessages(session.projectId, nextChat.id))
+        val msgs = saved.ifEmpty { listOf(ChatMessage(fromUser = false, text = "Hi! Tell me what you want to build or change.")) }
+        val loadedRoadmap = msgs.mapNotNull { it.roadmap }.lastOrNull()
+        _state.update {
+            it.copy(
+                projectChats = chatsNow,
+                activeChatId = nextChat.id,
+                messages = msgs,
+                activeRoadmap = loadedRoadmap,
+                scratchpadItems = deriveScratchpadItems(loadedRoadmap, emptyList(), false),
+                liveProcess = emptyList(),
+                liveThinking = false,
+                taskStartedAtMillis = null,
+                taskFinishedAtMillis = null,
+                pendingApproval = null,
+                pendingAttachments = emptyList(),
+                queuedPrompts = preferences.loadQueuedPrompts(session.projectId, nextChat.id),
+            )
+        }
+    }
+
     fun deleteChat(chatId: String) {
         val project = _state.value.activeProject ?: return
         if (_state.value.projectChats.size <= 1) return

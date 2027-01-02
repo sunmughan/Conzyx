@@ -31,7 +31,11 @@ data class PersistedAgentSession(
     val summary: String? = null,
     /** Role agent that ran this session, so detail screens can show real per-role runs. Null = plain run. */
     val roleId: String? = null,
-)
+    /** User renamed title shown in Recents. Null falls back to initialPrompt. */
+    val displayTitle: String? = null,
+) {
+    val recentTitle: String get() = displayTitle?.takeIf { it.isNotBlank() } ?: initialPrompt.ifBlank { projectTitle }
+}
 
 class AgentSessionManager(private val baseSessionsDir: File) {
 
@@ -225,6 +229,37 @@ class AgentSessionManager(private val baseSessionsDir: File) {
         return list.sortedByDescending { it.updatedAt }
     }
 
+    /** Renames a session everywhere it is stored: history and active file. */
+    fun renameSession(sessionId: String, newTitle: String): Boolean {
+        val title = newTitle.trim()
+        if (title.isBlank()) return false
+        var changed = false
+        val historyFile = File(File(sessionsDir, "history"), "session_$sessionId.json")
+        if (historyFile.exists()) {
+            val session = runCatching {
+                deserializeSession(JSONObject(SafeFileOps.safeReadText(historyFile) ?: return@runCatching null))
+            }.getOrNull()
+            if (session != null) {
+                archiveSession(session.copy(displayTitle = title))
+                changed = true
+            }
+        }
+        readActiveSession(sessionId)?.let { active ->
+            writeActiveSession(sessionId, active.copy(displayTitle = title))
+            changed = true
+        }
+        return changed
+    }
+
+    /** Deletes a session record from history and active storage. */
+    fun deleteSession(sessionId: String): Boolean {
+        val historyFile = File(File(sessionsDir, "history"), "session_$sessionId.json")
+        val historyDeleted = !historyFile.exists() || historyFile.delete()
+        val activeFile = activeSessionFile(sessionId)
+        val activeDeleted = !activeFile.exists() || activeFile.delete()
+        return historyDeleted && activeDeleted
+    }
+
     /**
      * Prunes session history older than [retentionDays].
      */
@@ -283,6 +318,7 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             put("status", session.status.name)
             put("summary", session.summary)
             put("roleId", session.roleId)
+            put("displayTitle", session.displayTitle)
             session.activeRoadmap?.let { rm ->
                 put("roadmap", JSONObject().apply {
                     put("id", rm.id)
@@ -347,6 +383,7 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             activeRoadmap = roadmap,
             summary = json.optString("summary").takeIf { it.isNotBlank() },
             roleId = json.optString("roleId").takeIf { it.isNotBlank() },
+            displayTitle = json.optString("displayTitle").takeIf { it.isNotBlank() },
         )
     }
 }

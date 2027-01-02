@@ -625,6 +625,8 @@ fun PocketDevApp(
                 },
                 dailyHoursText = formatDailyHours(dailyMillis),
                 recents = state.sessionHistory,
+                onRenameRecent = viewModel::renameRecentChat,
+                onDeleteRecent = viewModel::deleteRecentChat,
                 onCompose = { clearOverlays(); viewModel.createQuickProject() },
                 onSearch = { clearOverlays(); showGlobalSearch = true },
                 executionMode = state.executionMode,
@@ -2780,6 +2782,7 @@ private fun HeaderPageTitle(title: String, modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConzyxDrawer(
     currentScreen: RootScreen,
@@ -2790,6 +2793,8 @@ private fun ConzyxDrawer(
     onOpenRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
     dailyHoursText: String = "0 min",
     recents: List<com.codeair.mhe.session.PersistedAgentSession> = emptyList(),
+    onRenameRecent: (com.codeair.mhe.session.PersistedAgentSession, String) -> Unit = { _, _ -> },
+    onDeleteRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
     onCompose: () -> Unit = {},
     onSearch: () -> Unit = {},
     executionMode: ExecutionMode = ExecutionMode.UNIFIED,
@@ -2804,6 +2809,15 @@ private fun ConzyxDrawer(
 ) {
     var drawerSearchOpen by remember { mutableStateOf(false) }
     var drawerSearchQuery by remember { mutableStateOf("") }
+    var recentActionSession by remember { mutableStateOf<com.codeair.mhe.session.PersistedAgentSession?>(null) }
+    recentActionSession?.let { session ->
+        RecentTitleActionsDialog(
+            session = session,
+            onDismiss = { recentActionSession = null },
+            onRename = { title -> onRenameRecent(session, title); recentActionSession = null },
+            onDelete = { onDeleteRecent(session); recentActionSession = null },
+        )
+    }
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -2835,18 +2849,22 @@ private fun ConzyxDrawer(
                 )
                 recents.filter { session ->
                     drawerSearchQuery.isBlank() ||
+                        session.recentTitle.contains(drawerSearchQuery, true) ||
                         session.initialPrompt.contains(drawerSearchQuery, true) ||
                         session.projectTitle.contains(drawerSearchQuery, true)
                 }.take(6).forEach { session ->
                     Text(
-                        session.initialPrompt.ifBlank { session.projectTitle },
+                        session.recentTitle,
                         fontSize = 17.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { onOpenRecent(session); onClose() }
+                            .combinedClickable(
+                                onClick = { onOpenRecent(session); onClose() },
+                                onLongClick = { recentActionSession = session },
+                            )
                             .padding(horizontal = 12.dp, vertical = 14.dp),
                     )
                 }
@@ -2924,6 +2942,105 @@ private fun ConzyxDrawer(
                 )
             }
         }
+        }
+    }
+}
+
+/** Papa order 2 Jan 2027: long press a Recent chat title for Rename
+ * and Delete. Clean centred menu, then rename field or delete confirm.
+ * Buttons stay 1 or 2 words. */
+@Composable
+private fun RecentTitleActionsDialog(
+    session: com.codeair.mhe.session.PersistedAgentSession,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    var step by remember(session.sessionId) { mutableStateOf("menu") }
+    var title by remember(session.sessionId) { mutableStateOf(session.recentTitle) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.88f).widthIn(max = 420.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+                when (step) {
+                    "rename" -> {
+                        Text("Rename chat", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = onDismiss) { Text("Cancel", maxLines = 1, softWrap = false) }
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = { if (title.isNotBlank()) onRename(title.trim()) }, enabled = title.isNotBlank()) {
+                                Text("Save", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    "delete" -> {
+                        Text("Delete chat", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "This conversation will be permanently removed.",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = onDismiss) { Text("Cancel", maxLines = 1, softWrap = false) }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = onDelete,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            ) { Text("Delete", maxLines = 1, softWrap = false) }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            session.recentTitle,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable { step = "rename" }
+                                .padding(horizontal = 4.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(16.dp))
+                            Text("Rename", fontSize = 16.sp, maxLines = 1, softWrap = false)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable { step = "delete" }
+                                .padding(horizontal = 4.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Text("Delete", fontSize = 16.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -5623,7 +5740,7 @@ private fun RecentsScreen(
                             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        session.initialPrompt.ifBlank { "Agent run" },
+                                        session.recentTitle.ifBlank { "Agent run" },
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 2,
