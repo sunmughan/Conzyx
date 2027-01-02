@@ -353,6 +353,46 @@ data class ToolRequest(
     val risk: RiskLevel,
 )
 
+/**
+ * Token and cost usage exactly as a provider reported it. Every field is
+ * nullable: null means the provider did not report it, and the UI shows a
+ * dash. Conzyx never estimates tokens or invents a price, so a missing
+ * number stays missing. [source] names who reported it, for the detail
+ * view. Cost is only present when the provider itself sent a cost figure.
+ */
+data class ProviderUsage(
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
+    val totalTokens: Long? = null,
+    val costUsd: Double? = null,
+    val source: String = "",
+) {
+    val isEmpty: Boolean
+        get() = inputTokens == null && outputTokens == null &&
+            totalTokens == null && costUsd == null
+
+    /** Adds two provider reports. Unknown stays unknown unless the other
+     * report knows it; known values sum because each report covers its
+     * own turn or run. */
+    operator fun plus(other: ProviderUsage): ProviderUsage = ProviderUsage(
+        inputTokens = sumKnown(inputTokens, other.inputTokens),
+        outputTokens = sumKnown(outputTokens, other.outputTokens),
+        totalTokens = sumKnown(totalTokens, other.totalTokens),
+        costUsd = when {
+            costUsd == null -> other.costUsd
+            other.costUsd == null -> costUsd
+            else -> costUsd + other.costUsd
+        },
+        source = other.source.ifBlank { source },
+    )
+
+    private fun sumKnown(a: Long?, b: Long?): Long? = when {
+        a == null -> b
+        b == null -> a
+        else -> a + b
+    }
+}
+
 sealed interface RuntimeEvent {
     val sessionId: String
 
@@ -392,6 +432,8 @@ sealed interface RuntimeEvent {
         val paths: List<String> get() = changes.map { it.path }
     }
     data class PreviewStarted(override val sessionId: String, val url: String) : RuntimeEvent
+    /** Real provider reported usage for the chat meter. Never estimated. */
+    data class UsageReported(override val sessionId: String, val usage: ProviderUsage) : RuntimeEvent
     data class SessionCompleted(override val sessionId: String) : RuntimeEvent
     data class SessionFailed(override val sessionId: String, val reason: String) : RuntimeEvent
 }

@@ -122,6 +122,8 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -707,6 +709,7 @@ fun PocketDevApp(
                 onStartLogin = viewModel::startAntigravityLogin,
                 onSubmitCode = viewModel::submitAntigravityCode,
                 onContinue = viewModel::finishAntigravityOnboarding,
+                onExploreFirst = viewModel::exploreWithoutApiKey,
                 onToggleTheme = viewModel::toggleTheme,
                 onBackToSetup = viewModel::backToSetup,
             )
@@ -719,6 +722,7 @@ fun PocketDevApp(
             initialAgentKind = state.onboardingAgentKind,
             onProgress = viewModel::saveOnboardingProgress,
             onSave = viewModel::finishOnboarding,
+            onExploreFirst = viewModel::exploreWithoutApiKey,
             onDiscover = viewModel::discoverModels,
             onValidate = viewModel::validateProvider,
             onSelectAgent = viewModel::chooseOnboardingAgent,
@@ -928,6 +932,7 @@ private fun AntigravityOnboardingScreen(
     onContinue: () -> Unit,
     onToggleTheme: () -> Unit,
     onBackToSetup: () -> Unit = {},
+    onExploreFirst: (() -> Unit)? = null,
 ) {
     // System back returns to setup; no back icon in the header.
     BackHandler(onBack = onBackToSetup)
@@ -1011,6 +1016,11 @@ private fun AntigravityOnboardingScreen(
                         Text("Continue")
                     }
                 }
+            }
+            if (onExploreFirst != null &&
+                state.antigravityAuth.status != AntigravityAuthStatus.SIGNED_IN
+            ) {
+                ExploreFirstBlock(onExploreFirst)
             }
             Surface(color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f), shape = RoundedCornerShape(14.dp)) {
                 Text(
@@ -3394,6 +3404,7 @@ private fun ProviderSetupScreen(
     onSelectAgent: (AgentKind) -> Unit,
     onToggleTheme: (() -> Unit)? = null,
     themeMode: AppThemeMode = AppThemeMode.DARK,
+    onExploreFirst: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // Agent and provider were already asked once in setup steps 1 and 2.
@@ -3534,6 +3545,9 @@ private fun ProviderSetupScreen(
                         onSave(ProviderProfile(selected, url, model.trim(), dshApi = dshApi), apiKey)
                     },
                 )
+            }
+            if (onboarding && onExploreFirst != null) {
+                ExploreFirstBlock(onExploreFirst)
             }
         }
     }
@@ -6068,6 +6082,34 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
+    var showUsageDetail by remember { mutableStateOf(false) }
+    var showTaskBoard by remember { mutableStateOf(false) }
+    if (showUsageDetail) {
+        UsageDetailDialog(state.providerUsage) { showUsageDetail = false }
+    }
+    if (showTaskBoard) {
+        TaskBoardDialog(
+            entries = buildTaskBoard(
+                history = state.sessionHistory,
+                activeRunning = state.isRunning,
+                activeProjectId = state.activeProject?.id,
+                activeProjectTitle = state.activeProject?.name,
+                activeChatId = state.activeChatId,
+                activeTaskTitle = state.currentTaskRequest,
+                nowMillis = System.currentTimeMillis(),
+            ),
+            onOpenEntry = { entry ->
+                showTaskBoard = false
+                val project = state.projects.firstOrNull { it.id == entry.projectId }
+                if (project != null) {
+                    viewModel?.openProject(project)
+                    if (entry.chatId.isNotBlank()) viewModel?.switchChat(entry.chatId)
+                    selectedTab = WorkspaceTab.CHAT
+                }
+            },
+            onDismiss = { showTaskBoard = false },
+        )
+    }
     var chatSubScreen by rememberSaveable(saver = ChatSubScreenSaver) { mutableStateOf(ChatSubScreen.CHAT) }
     LaunchedEffect(selectedTab) { onSelectedTabChanged(selectedTab) }
     // Agent terminal sync: bash opens the live terminal panel inside
@@ -6390,6 +6432,9 @@ private fun WorkspaceScreen(
                     },
                     isWorking = state.isRunning,
                     headerAction = {
+                        if (selectedTab == WorkspaceTab.CHAT) {
+                            UsageMeterChip(state.providerUsage) { showUsageDetail = true }
+                        }
                         if (selectedTab == WorkspaceTab.CHAT &&
                             scratchpadVisibility != ScratchpadHeaderVisibility.HIDDEN
                         ) {
@@ -6446,6 +6491,27 @@ private fun WorkspaceScreen(
                                     icon = Icons.Default.Terminal,
                                 ) { selectedTab = WorkspaceTab.TERMINAL },
                             )
+                            add(HeaderMenuItem("Tasks", icon = Icons.Default.Schedule) {
+                                showTaskBoard = true
+                            })
+                            add(HeaderMenuItem("Share preview", icon = Icons.Default.Share) {
+                                val shareable = shareablePreviewUrl(state.previewUrl)
+                                if (shareable == null) {
+                                    Toast.makeText(
+                                        context,
+                                        "Preview is local only. No public deploy link exists yet.",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                } else {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, shareable)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(send, "Share preview"))
+                                    }
+                                }
+                            })
                             if (state.activeChatId != null) {
                                 add(HeaderMenuItem("Rename", icon = Icons.Default.Edit) {
                                     renameChatText = state.projectChats

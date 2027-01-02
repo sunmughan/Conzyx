@@ -5,6 +5,7 @@ import com.codeair.mhe.model.ActiveRoadmap
 import com.codeair.mhe.model.ChangeItem
 import com.codeair.mhe.model.ChatMessage
 import com.codeair.mhe.model.ProjectChat
+import com.codeair.mhe.model.ProviderUsage
 import com.codeair.mhe.model.QueuedPrompt
 import com.codeair.mhe.model.ScratchpadItem
 import com.codeair.mhe.model.ToolRequest
@@ -150,6 +151,7 @@ fun applyChatSliceToState(base: AppUiState, slice: ProjectSessionState, chatId: 
         activeRoadmap = slice.activeRoadmap,
         scratchpadItems = slice.scratchpadItems,
         lastTaskOutcome = slice.lastTaskOutcome,
+        providerUsage = slice.providerUsage,
     )
 
 fun chatSliceFromState(projectId: String, chatId: String, state: AppUiState): ProjectSessionState =
@@ -178,6 +180,7 @@ fun chatSliceFromState(projectId: String, chatId: String, state: AppUiState): Pr
         activeRoadmap = state.activeRoadmap,
         scratchpadItems = state.scratchpadItems,
         lastTaskOutcome = state.lastTaskOutcome,
+        providerUsage = state.providerUsage,
     )
 
 data class ProjectSessionState(
@@ -212,4 +215,6 @@ data class ProjectSessionState(
     val scratchpadItems: List<ScratchpadItem> = emptyList(),
     val pendingOrchestratorTransition: OrchestratorTransition? = null,
     val lastTaskOutcome: TaskOutcome? = null,
+    /** Provider reported usage for this chat meter. Null shows a dash. */
+    val providerUsage: ProviderUsage? = null,
 )

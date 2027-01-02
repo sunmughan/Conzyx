@@ -331,6 +331,11 @@ class DshRuntimeBridge(
                 DshSdkProtocolEvent.ShutdownAcknowledged -> closeInput()
                 DshSdkProtocolEvent.Ignored -> Unit
             }
+            // Provider reported usage, only when the SDK payload carried
+            // it. Absent usage leaves the meter on a dash.
+            parser.takeUsage()?.let { usage ->
+                eventBus.emit(RuntimeEvent.UsageReported(sessionId, usage))
+            }
         }
 
         while (process.isAlive || nativeProcess.outputFile.length() > outputOffset) {
@@ -820,6 +825,20 @@ internal class DshSdkProtocolParser(private val expectedSessionId: String) {
     private val textByBlock = mutableMapOf<Long, StringBuilder>()
     private val streamedTextSinceMessage = StringBuilder()
     private val toolNames = mutableMapOf<String, String>()
+    private var pendingUsage: com.codeair.mhe.model.ProviderUsage? = null
+
+    /** Usage captured from the last parsed frame, drained once. */
+    fun takeUsage(): com.codeair.mhe.model.ProviderUsage? =
+        pendingUsage.also { pendingUsage = null }
+
+    private fun captureUsage(data: JSONObject) {
+        val usage = data.optJSONObject("usage")
+            ?: data.optJSONObject("message")?.optJSONObject("usage")
+            ?: return
+        ProviderUsageParser.fromUsageObject(usage, "DeepSeek Harness")?.let {
+            pendingUsage = it
+        }
+    }
 
     fun parseLine(line: String): DshSdkProtocolEvent {
         val frame = runCatching { JSONObject(line) }.getOrNull()
@@ -866,6 +885,7 @@ internal class DshSdkProtocolParser(private val expectedSessionId: String) {
         return when (event.optString("type")) {
             "assistant/chunk" -> parseAssistantChunk(data)
             "assistant/message" -> {
+                captureUsage(data)
                 val content = data.optJSONObject("message")?.optJSONArray("content")
                 val text = contentText(content)
                 if (text.isBlank()) {
@@ -903,6 +923,7 @@ internal class DshSdkProtocolParser(private val expectedSessionId: String) {
                 DshSdkProtocolEvent.ToolCompleted(callId, name, summary)
             }
             "turn/end" -> {
+                captureUsage(data)
                 val reason = data.optJSONObject("reason")
                 when (reason?.optString("kind")) {
                     "error" -> DshSdkProtocolEvent.Failed(

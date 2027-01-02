@@ -27,7 +27,7 @@ internal sealed interface CodexParsedEvent {
     data class Text(val value: String) : CodexParsedEvent
     data class ToolStarted(val name: String, val detail: String) : CodexParsedEvent
     data class ToolCompleted(val name: String, val detail: String) : CodexParsedEvent
-    object TurnCompleted : CodexParsedEvent
+    data class TurnCompleted(val usage: com.codeair.mhe.model.ProviderUsage? = null) : CodexParsedEvent
     data class TurnFailed(val error: String) : CodexParsedEvent
 }
 
@@ -44,7 +44,9 @@ internal object CodexEventParser {
             // text arrives once on item.completed, so updated is ignored to
             // avoid duplicating it in chat.
             "item.updated" -> null
-            "turn.completed" -> CodexParsedEvent.TurnCompleted
+            "turn.completed" -> CodexParsedEvent.TurnCompleted(
+                ProviderUsageParser.codexTurnCompleted(root),
+            )
             "turn.failed" -> CodexParsedEvent.TurnFailed(turnFailedError(root))
             "error" -> CodexParsedEvent.TurnFailed(
                 root.optString("message").ifBlank { "Codex reported an error" },
@@ -196,6 +198,9 @@ class CodexRuntimeBridge(
                     is CodexParsedEvent.ToolCompleted -> eventBus.emit(RuntimeEvent.ToolCompleted(sessionId, event.name, event.detail))
                     is CodexParsedEvent.TurnCompleted -> {
                         resultSeen = true
+                        event.usage?.let { usage ->
+                            eventBus.emit(RuntimeEvent.UsageReported(sessionId, usage))
+                        }
                         val paths = checkpoints.changedFiles(workspace, before)
                         checkpoints.saveChangedPaths(projectId, paths)
                         if (paths.isNotEmpty()) {

@@ -172,7 +172,7 @@ import com.codeair.mhe.auth.ui.ChangePasswordDialog
 import com.codeair.mhe.auth.ui.DeleteAccountDialog
 import com.codeair.mhe.auth.ui.EditDisplayNameDialog
 
-private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, APPEARANCE, MACHINE, CONTRIBUTORS, PERMISSIONS, NOTIFICATIONS, LEGAL, APP_UPDATE }
+private enum class SettingsSection { ACCOUNT, GENERAL, USAGE, PRICING, APPEARANCE, MACHINE, CONTRIBUTORS, PERMISSIONS, NOTIFICATIONS, LEGAL, APP_UPDATE }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -324,6 +324,7 @@ fun SettingsScreen(
                     SettingsSection.NOTIFICATIONS -> "Notifications"
                     SettingsSection.ACCOUNT -> "Account"
                     SettingsSection.USAGE -> "Usage"
+                    SettingsSection.PRICING -> "Pricing"
                     SettingsSection.APPEARANCE -> "Appearance"
                     SettingsSection.MACHINE -> "Machine details"
                     SettingsSection.PERMISSIONS -> "Permissions & Safety"
@@ -459,6 +460,14 @@ fun SettingsScreen(
                         subtitle = "Run history",
                         icon = Icons.Default.Bolt,
                         onClick = { expanded = SettingsSection.USAGE },
+                    )
+                }
+                item {
+                    SettingsRow(
+                        title = "Pricing",
+                        subtitle = "Open source, your AI plan",
+                        icon = Icons.Default.Bolt,
+                        onClick = { expanded = SettingsSection.PRICING },
                     )
                 }
                 item {
@@ -750,6 +759,9 @@ fun SettingsScreen(
                                     }
                             }
                         }
+                    }
+                    SettingsSection.PRICING -> {
+                        item { PricingFactsList() }
                     }
                     SettingsSection.USAGE -> {
                         item {

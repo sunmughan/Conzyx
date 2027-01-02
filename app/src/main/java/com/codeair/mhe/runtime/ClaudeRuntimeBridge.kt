@@ -576,6 +576,11 @@ class ClaudeRuntimeBridge(
                     val message = json.optString("result").ifBlank { "Claude Code reported an error" }
                     throw IllegalStateException(message)
                 }
+                // Real provider reported usage for the chat meter, when
+                // Claude Code sent it. Absent usage stays a dash.
+                ProviderUsageParser.claudeResult(json)?.let { usage ->
+                    eventBus.emit(RuntimeEvent.UsageReported(sessionId, usage))
+                }
                 // The structured result is Claude Code's authoritative terminal event.
                 // Update the UI immediately instead of waiting for a PRoot/Node wrapper
                 // that may remain alive after the answer has already completed.
