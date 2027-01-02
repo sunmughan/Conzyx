@@ -2837,7 +2837,6 @@ private fun ConzyxDrawer(
             DrawerNavItem("Browser", Icons.Default.Language, false) { onOpenBrowser(); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
             DrawerNavItem("Terminal", Icons.Default.Terminal, false) { onOpenTerminal(); onClose() }
-            DrawerNavItem("GitHub", Icons.Default.Code, false) { onOpenGitHub(); onClose() }
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString()) { onNavigate(RootScreen.TRICKS); onClose() }
             DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
             if (recents.isNotEmpty()) {
