@@ -211,7 +211,7 @@ class ContextEngine(
             errorContext = errorContext,
             maxTokenBudget = rankedBudget,
         )
-        val assembled = listOf(rulesAndMap, compressed)
+        val assembled = listOf(compressed, rulesAndMap)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
 
