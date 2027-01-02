@@ -2043,9 +2043,6 @@ private fun BrowserNavRow(title: String, onClick: () -> Unit, trailing: (@Compos
     }
 }
 
-/** Tabs as a screen: list, switch, new, close. Tab state stays in PreviewTab. */
-@Composable
-
 /**
  * Vault: logins stored only on this device (Android Keystore AES-GCM).
  * Passwords are never shown here and never reach the agent.
@@ -2165,6 +2162,7 @@ private fun BrowserVaultScreen(onBack: () -> Unit) {
     }
 }
 
+@Composable
 private fun BrowserTabsScreen(
     tabs: List<BrowserTab>,
     activeTabId: String,
