@@ -2822,7 +2822,6 @@ private fun HeaderPageTitle(
                     .basicMarquee(
                         iterations = Int.MAX_VALUE,
                         initialDelayMillis = 1_200,
-                        delayMillis = 1_200,
                         velocity = 20.dp,
                     )
             },
