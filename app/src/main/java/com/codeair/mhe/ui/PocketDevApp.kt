@@ -196,6 +196,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -4728,6 +4729,8 @@ private fun ProjectsScreen(
     var selectedTemplate by rememberSaveable { mutableStateOf(com.codeair.mhe.workspace.ProjectTemplate.NONE) }
     val projects = state.projects
     var showRecents by rememberSaveable { mutableStateOf(false) }
+    var showNewProjectSheet by rememberSaveable { mutableStateOf(false) }
+    var projectSearchQuery by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
     val selectFolderForNewProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -5391,83 +5394,59 @@ private fun ProjectsScreen(
                 onBack = onBackHome,
             )
         },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showNewProjectSheet = true },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = PocketOrange,
+                contentColor = Color.Black,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "New project", modifier = Modifier.size(28.dp))
+            }
+        },
     ) { padding ->
+        val visibleProjects = if (projectSearchQuery.isBlank()) projects else projects.filter {
+            it.name.contains(projectSearchQuery.trim(), ignoreCase = true)
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = onCreateQuickProject,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        colors = pocketCtaColors(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Chat,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "New chat",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { projectSubScreen = ProjectSubScreen.NEW },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "New project",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                val importSubtitle = when {
-                    state.projectImporting -> "Importing…"
-                    state.gitCloneRunning -> "Cloning…"
-                    else -> "ZIP file, Git repository, or GitHub"
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clickable { projectSubScreen = ProjectSubScreen.IMPORT },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Import project", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                            Text(importSubtitle, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value = projectSearchQuery,
+                    onValueChange = { projectSearchQuery = it },
+                    placeholder = { Text("Search projects", fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
+                    trailingIcon = {
+                        if (projectSearchQuery.isNotEmpty()) {
+                            IconButton(onClick = { projectSearchQuery = "" }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                            }
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                )
+                if (state.projectImporting || state.gitCloneRunning) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = PocketOrange)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (state.gitCloneRunning) "Cloning\u2026" else "Importing\u2026",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                }
+                (state.projectImportMessage ?: state.gitCloneMessage)?.let { message ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(message, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
             }
             state.appUpdate?.let { update ->
@@ -5498,15 +5477,15 @@ private fun ProjectsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Your projects", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Recents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { showRecents = true }) {
-                            Text("Recents", color = PocketOrange, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            Text("View all", color = PocketOrange, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
-            if (projects.isEmpty()) {
+            if (visibleProjects.isEmpty()) {
                 item {
                     Card(
                         modifier = Modifier
@@ -5538,13 +5517,13 @@ private fun ProjectsScreen(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "No projects yet",
+                                if (projectSearchQuery.isBlank()) "No projects yet" else "No matching projects",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                "Create a named project or start instantly with New chat.",
+                                if (projectSearchQuery.isBlank()) "Tap + to create your first project." else "Try a different search.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -5554,7 +5533,7 @@ private fun ProjectsScreen(
                     }
                 }
             } else {
-                items(projects, key = { it.id }) { project ->
+                items(visibleProjects, key = { it.id }) { project ->
                     ProjectCard(
                         project = project,
                         taskRunning = state.isRunning && state.activeProject?.id == project.id,
@@ -5567,8 +5546,54 @@ private fun ProjectsScreen(
                 }
             }
         }
+        if (showNewProjectSheet) {
+            ModalBottomSheet(onDismissRequest = { showNewProjectSheet = false }) {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
+                ) {
+                    Text("New project", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    NewProjectSheetRow(Icons.Default.Edit, "Create new") {
+                        showNewProjectSheet = false
+                        projectSubScreen = ProjectSubScreen.NEW
+                    }
+                    NewProjectSheetRow(Icons.Default.Code, "Import from GitHub") {
+                        showNewProjectSheet = false
+                        projectSubScreen = ProjectSubScreen.IMPORT_GITHUB
+                        if (state.githubAuthStatus == GitHubAuthStatus.CONNECTED && state.githubRepositories.isEmpty()) onRefreshGitHub()
+                    }
+                    NewProjectSheetRow(Icons.Default.Download, "Import from ZIP", showDivider = false) {
+                        showNewProjectSheet = false
+                        importZipLauncher.launch("*/*")
+                    }
+                }
+            }
+        }
     }
     } // else: project list
+}
+
+@Composable
+private fun NewProjectSheetRow(
+    icon: ImageVector,
+    label: String,
+    showDivider: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(shape = RoundedCornerShape(11.dp), color = PocketOrange.copy(alpha = 0.14f), modifier = Modifier.size(38.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = PocketOrange, modifier = Modifier.size(19.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+    }
+    if (showDivider) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 }
 
 @Composable
@@ -5677,11 +5702,13 @@ private fun ProjectCard(
     var renameText by rememberSaveable(project.id) { mutableStateOf(project.name) }
     Card(Modifier.fillMaxWidth().clickable(onClick = onOpen), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column {
-        Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Icon(Icons.Default.Folder, null, Modifier.padding(13.dp), tint = PocketOrange)
+        Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = RoundedCornerShape(12.dp), color = PocketOrange.copy(alpha = 0.14f), modifier = Modifier.size(42.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Folder, null, Modifier.size(22.dp), tint = PocketOrange)
+                }
             }
-            Spacer(Modifier.width(13.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
