@@ -2689,13 +2689,12 @@ fun ConzyxHeader(
             ) {
                 if (!title.isNullOrBlank()) {
                     // Chat header: only the first word of the chat
-                    // name, whole, at normal size. The token chip in
-                    // otherActions stays right beside it on the left.
-                    HeaderPageTitle(
-                        title,
-                        Modifier.weight(1f, fill = false),
-                        firstWordOnly = true,
-                    )
+                    // name, whole, at normal size. No weight and no
+                    // width cap, so the word takes its natural width
+                    // first and is never cut or shrunk. The token
+                    // chip in otherActions stays right beside it on
+                    // the left, the spacer absorbs the rest.
+                    HeaderPageTitle(title, firstWordOnly = true)
                 }
                 otherActions()
                 Spacer(Modifier.weight(1f))
@@ -2792,7 +2791,7 @@ fun ConzyxHeader(
  * name, whole, at normal 18sp size, no marquee, no shrink even if
  * that one word is long; the token chip stays beside it on the
  * left. Ellipsis at the same 18sp is only the fallback if a single
- * word is wider than the space left beside the token chip.
+ * word alone is wider than the whole header space.
  * Other screens: normal 18sp in a capped 120dp width, a longer
  * name scrolls slowly as a marquee instead of shrinking, and a
  * short name that fits does not scroll.

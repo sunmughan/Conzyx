@@ -108,6 +108,9 @@ class HeaderOrderAuditTest {
         val left = header.substring(leftStart, header.indexOf("} else if", leftStart))
         assertTrue(left.contains("firstWordOnly = true"))
         assertTrue(left.indexOf("firstWordOnly = true") < left.indexOf("otherActions()"))
+        // No weight or cap on the chat word: natural width first,
+        // so a long first word is whole, never cut by the chip.
+        assertFalse(left.contains("weight(1f, fill = false)"))
         assertTrue(pocket.contains("UsageMeterChip(state.providerUsage)"))
     }
 
