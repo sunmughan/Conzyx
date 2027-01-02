@@ -166,6 +166,15 @@ class HeaderOrderAuditTest {
     }
 
     @Test
+    fun `user bubble is orange primary never green`() {
+        // Papa 2 Jan 2027: orange is the app primary. Green stays
+        // status only, never the user message background.
+        assertTrue(pocket.contains("color = if (message.fromUser) PocketOrange"))
+        assertFalse(pocket.contains("0xFF2F7A33"))
+        assertFalse(pocket.contains("0xFF4C9A2A"))
+    }
+
+    @Test
     fun `thinking row only no working live or done row`() {
         val start = pocket.indexOf("private fun LiveClaudeProcess(")
         val end = pocket.indexOf("private fun WorkBlockCard(", start)

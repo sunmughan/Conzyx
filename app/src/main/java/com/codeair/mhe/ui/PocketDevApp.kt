@@ -9693,10 +9693,10 @@ private fun MessageBubble(
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
         Surface(
-            // Papa reference 1 Jan 2027: the user message sits on a green
-            // coloured background, the assistant message stays plain with
-            // no coloured background at all.
-            color = if (message.fromUser) Color(0xFF2F7A33) else Color.Transparent,
+            // Papa 2 Jan 2027: orange is the app primary, so the user
+            // message sits on PocketOrange, never green. The assistant
+            // message stays plain with no coloured background.
+            color = if (message.fromUser) PocketOrange else Color.Transparent,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth(if (message.fromUser) .88f else 1f),
         ) {
@@ -9747,8 +9747,8 @@ private fun MessageBubble(
                                 Spacer(Modifier.height(8.dp))
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = Color.White.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    color = Color.Black.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color.Black.copy(alpha = 0.30f)),
                                     modifier = Modifier.clickable {
                                         userTextExpanded = !userTextExpanded
                                     },
@@ -9760,7 +9760,7 @@ private fun MessageBubble(
                                         Text(
                                             if (userTextExpanded) "Show less" else "Show more",
                                             fontSize = 13.sp,
-                                            color = Color.White,
+                                            color = Color(0xFF241107),
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Icon(
@@ -9768,7 +9768,7 @@ private fun MessageBubble(
                                             else Icons.Default.KeyboardArrowDown,
                                             null,
                                             Modifier.size(16.dp),
-                                            tint = Color.White,
+                                            tint = Color(0xFF241107),
                                         )
                                     }
                                 }
@@ -9817,7 +9817,7 @@ private fun MessageBubble(
                             contentDescription = if (message.fromUser) "Copy prompt" else "Copy response",
                             tint = when {
                                 copied -> MaterialTheme.colorScheme.primary
-                                message.fromUser -> Color.White.copy(alpha = 0.85f)
+                                message.fromUser -> Color(0xFF241107).copy(alpha = 0.85f)
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             },
                             modifier = Modifier.size(15.dp),
