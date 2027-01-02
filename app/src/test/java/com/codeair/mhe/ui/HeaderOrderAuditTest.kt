@@ -158,6 +158,14 @@ class HeaderOrderAuditTest {
     }
 
     @Test
+    fun `drawer has no duplicate code chat toggle`() {
+        // Papa 2 Jan 2027: the drawer Code Chat toggle only duplicated
+        // the composer Build Chat mode selector and confused the mode.
+        assertFalse(pocket.contains("\"Code\" to ExecutionMode.BUILD"))
+        assertFalse(pocket.contains("\"Chat\" to ExecutionMode.PLAN"))
+    }
+
+    @Test
     fun `thinking row only no working live or done row`() {
         val start = pocket.indexOf("private fun LiveClaudeProcess(")
         val end = pocket.indexOf("private fun WorkBlockCard(", start)

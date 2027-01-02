@@ -2991,7 +2991,7 @@ private fun ConzyxDrawer(
             }
         }
         }
-        // Bottom bar like the reference: Code Chat toggle, new chat edit
+        // Bottom bar: new chat edit
         // icon, search icon that becomes a cross while search is open,
         // settings icon, and the Search chats box under it.
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -3000,42 +3000,6 @@ private fun ConzyxDrawer(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Row(Modifier.padding(3.dp)) {
-                        listOf(
-                            "Code" to ExecutionMode.BUILD,
-                            "Chat" to ExecutionMode.PLAN,
-                        ).forEach { (label, mode) ->
-                            val selected = executionMode == mode ||
-                                (mode == ExecutionMode.BUILD &&
-                                    executionMode == ExecutionMode.UNIFIED)
-                            Surface(
-                                shape = RoundedCornerShape(11.dp),
-                                color = if (selected) Color(0xFF4C9A2A)
-                                else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    onSelectExecutionMode(mode)
-                                },
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) Color.White
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(
-                                        horizontal = 20.dp,
-                                        vertical = 9.dp,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { onCompose(); onClose() }, modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Default.Edit, contentDescription = "New chat", modifier = Modifier.size(24.dp))
