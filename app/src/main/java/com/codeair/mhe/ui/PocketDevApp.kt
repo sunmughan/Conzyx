@@ -2828,35 +2828,10 @@ private fun ConzyxDrawer(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("S", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("sunmughan", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
-                }
-                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close menu", modifier = Modifier.size(20.dp))
-                }
-            }
-            Text(
-                "Conzyx",
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
-            )
+            DrawerNavItem("Chat", Icons.AutoMirrored.Filled.Chat, currentScreen == RootScreen.HOME) { onNavigate(RootScreen.HOME); onClose() }
             if (pendingApproval) {
                 DrawerNavItem("Approval needed", Icons.Default.Warning, false, badge = "1", subtitle = "Agent is waiting for your decision") { onOpenApproval(); onClose() }
             }
-            DrawerNavItem("Conzyx", Icons.Default.SmartToy, currentScreen == RootScreen.HOME) { onNavigate(RootScreen.HOME); onClose() }
             DrawerNavItem("Projects", Icons.Default.Folder, currentScreen == RootScreen.PROJECTS) { onNavigate(RootScreen.PROJECTS); onClose() }
             DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
             DrawerNavItem("Browser", Icons.Default.Language, false) { onOpenBrowser(); onClose() }
@@ -2866,45 +2841,31 @@ private fun ConzyxDrawer(
             DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString()) { onNavigate(RootScreen.TRICKS); onClose() }
             DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
             if (recents.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(20.dp))
                 Text(
                     "Recents",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
                 )
                 recents.filter { session ->
                     drawerSearchQuery.isBlank() ||
                         session.initialPrompt.contains(drawerSearchQuery, true) ||
                         session.projectTitle.contains(drawerSearchQuery, true)
                 }.take(6).forEach { session ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    Text(
+                        session.initialPrompt.ifBlank { session.projectTitle },
+                        fontSize = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { onOpenRecent(session); onClose() }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                session.initialPrompt.ifBlank { session.projectTitle },
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "${session.projectTitle}, ${relativeTimeAgo(session.updatedAt)}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                    )
                 }
             }
-            DrawerNavItem("New chat", Icons.Default.Add, false) { onCompose(); onClose() }
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Spacer(Modifier.height(8.dp))
@@ -3340,8 +3301,12 @@ private fun RootScreenHost(
     }
         }
     if (showQuickTerminal) {
-        QuickTerminalSheet(
-            onDismiss = { onQuickTerminalChange(false) },
+        // Papa 2 Jan 2027: Terminal is its own full screen, never a
+        // half open bottom sheet over Home.
+        BackHandler(onBack = { onQuickTerminalChange(false) })
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
         ) {
             TerminalScreen(
                 lines = terminalLines,
@@ -3358,85 +3323,12 @@ private fun RootScreenHost(
                 currentCommand = terminalCurrentCommand,
                 showThemeAction = true,
                 showQuickCommands = true,
-                compactHeader = true,
+                compactHeader = false,
+                title = "Terminal",
                 onShareLogToChat = viewModel.let { vm -> { log -> vm.shareTerminalLogToChat(log) } },
             )
         }
     }
-    }
-}
-
-@Composable
-private fun QuickTerminalSheet(
-    onDismiss: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    var sheetFraction by rememberSaveable { mutableFloatStateOf(0.45f) }
-    BackHandler(onBack = onDismiss)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val density = LocalDensity.current
-        val maxHeightPx = with(density) { maxHeight.toPx() }
-        val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
-        LaunchedEffect(keyboardVisible) {
-            if (keyboardVisible) sheetFraction = 0.85f
-        }
-        val dragState = rememberDraggableState { dragAmount ->
-            sheetFraction = (sheetFraction - dragAmount / maxHeightPx)
-                .coerceIn(0.40f, 0.85f)
-        }
-        Box(Modifier.fillMaxSize()) {
-            // Dimmed backdrop — tap to dismiss.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() },
-                        onClick = onDismiss,
-                    ),
-            )
-            // This container consumes the keyboard inset outside the sheet rather
-            // than turning it into empty padding inside the terminal.
-            Box(Modifier.fillMaxSize().imePadding()) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .fillMaxHeight(sheetFraction)
-                        .draggable(
-                            state = dragState,
-                            orientation = Orientation.Vertical,
-                            startDragImmediately = false,
-                        ),
-                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 8.dp,
-                    shadowElevation = 28.dp,
-                ) {
-                    Column(Modifier.fillMaxSize()) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier
-                                    .width(36.dp)
-                                    .height(4.dp)
-                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f), CircleShape),
-                            )
-                        }
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        )
-                        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
-                    }
-                }
-            }
-        }
     }
 }
 

@@ -175,6 +175,23 @@ class HeaderOrderAuditTest {
     }
 
     @Test
+    fun `drawer starts at chat and terminal is full screen`() {
+        // Papa 2 Jan 2027: no username, no app name heading above the
+        // drawer items. First item is Chat with a chat icon. Terminal
+        // opens full screen, never a bottom sheet.
+        val drawerStart = pocket.indexOf("private fun ConzyxDrawer(")
+        val drawerEnd = pocket.indexOf("private fun DrawerNavItem(", drawerStart)
+        val drawer = pocket.substring(drawerStart, drawerEnd)
+        assertFalse(drawer.contains("Text(\"sunmughan\""))
+        assertFalse(drawer.contains("DrawerNavItem(\"Conzyx\""))
+        val chatIndex = drawer.indexOf("DrawerNavItem(\"Chat\", Icons.AutoMirrored.Filled.Chat")
+        assertTrue(chatIndex >= 0)
+        assertTrue(chatIndex < drawer.indexOf("DrawerNavItem(\"Projects\""))
+        assertFalse(pocket.contains("QuickTerminalSheet"))
+        assertFalse(pocket.contains("sheetFraction"))
+    }
+
+    @Test
     fun `thinking row only no working live or done row`() {
         val start = pocket.indexOf("private fun LiveClaudeProcess(")
         val end = pocket.indexOf("private fun WorkBlockCard(", start)
