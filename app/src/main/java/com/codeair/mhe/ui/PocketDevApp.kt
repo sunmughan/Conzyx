@@ -237,6 +237,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.graphics.Color
@@ -2700,34 +2702,51 @@ fun ConzyxHeader(
         } else {
             otherActions()
         }
-        Box {
-            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.MoreVert, contentDescription = "More options")
-            }
-            AnimatedDropdownMenu(
-                expanded = menuExpanded,
+        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Default.MoreVert, contentDescription = "More options")
+        }
+        // Papa order 1 Jan 2027, repeated 2 Jan 2027: the three dot
+        // menu opens as a clean drawer in the centre of the screen,
+        // wide, never as a narrow dropdown stuck to the right edge.
+        if (menuExpanded) {
+            Dialog(
                 onDismissRequest = { menuExpanded = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
             ) {
-                (menuItems + workspaceMenuItems.orEmpty()).forEach { item ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(item.label, fontSize = 15.sp, maxLines = 1, softWrap = false)
-                        },
-                        leadingIcon = item.icon?.let { icon ->
-                            {
-                                Icon(
-                                    icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(0.88f).widthIn(max = 420.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp,
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                    ) {
+                        items(menuItems + workspaceMenuItems.orEmpty()) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(if (item.enabled) 1f else 0.4f)
+                                    .clickable(enabled = item.enabled) {
+                                        menuExpanded = false
+                                        item.onClick()
+                                    }
+                                    .padding(horizontal = 20.dp, vertical = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (item.icon != null) {
+                                    Icon(
+                                        item.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(Modifier.width(16.dp))
+                                }
+                                Text(item.label, fontSize = 16.sp, maxLines = 1, softWrap = false)
                             }
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            item.onClick()
-                        },
-                        enabled = item.enabled,
-                    )
+                        }
+                    }
                 }
             }
         }
@@ -6468,8 +6487,6 @@ private fun WorkspaceScreen(
                                 ),
                             )
                         }
-                        add(HeaderMenuItem("Command") { selectedTab = WorkspaceTab.COMMAND })
-                        add(HeaderMenuItem("Command palette") { showCommandPalette = true })
                     },
                     isWorking = state.isRunning,
                     headerAction = {

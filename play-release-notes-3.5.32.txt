@@ -1,0 +1,3 @@
+Bash commands now run automatically.
+Live terminal panel inside chat.
+One terminal per project.

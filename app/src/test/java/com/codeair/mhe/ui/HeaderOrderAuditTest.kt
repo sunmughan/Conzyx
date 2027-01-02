@@ -131,7 +131,7 @@ class HeaderOrderAuditTest {
 
     @Test
     fun `workspace destinations live in the three dot menu`() {
-        listOf("Files", "Studio", "Browser", "Command", "Changes", "Terminal").forEach { label ->
+        listOf("Files", "Studio", "Browser", "Changes", "Terminal").forEach { label ->
             assertTrue(
                 "missing menu item $label",
                 pocket.contains("HeaderMenuItem(\"$label\")") ||
@@ -139,6 +139,22 @@ class HeaderOrderAuditTest {
             )
         }
         assertTrue(pocket.contains("workspaceMenuItems"))
+        // Papa 2 Jan 2027: Command and Command palette have no use
+        // in the chat three dot menu and stay out of it.
+        assertFalse(pocket.contains("HeaderMenuItem(\"Command\")"))
+        assertFalse(pocket.contains("HeaderMenuItem(\"Command palette\")"))
+    }
+
+    @Test
+    fun `three dot menu is a wide centred drawer not a right dropdown`() {
+        val headerStart = pocket.indexOf("fun ConzyxHeader(")
+        val headerEnd = pocket.indexOf("private fun HeaderPageTitle(", headerStart)
+        val header = pocket.substring(headerStart, headerEnd)
+        assertTrue(header.contains("Dialog(onDismissRequest"))
+        assertTrue(header.contains("fillMaxWidth(0.88f)"))
+        assertTrue(header.contains("widthIn(max = 420.dp)"))
+        assertFalse(header.contains("AnimatedDropdownMenu"))
+        assertFalse(header.contains("DropdownMenuItem"))
     }
 
     @Test
