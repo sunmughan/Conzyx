@@ -66,13 +66,19 @@ data class WebViewTargetInfo(
     val tabUrl: String,
     val tabTitle: String,
     val discoveredAt: Long,
+    // RAM-derived window ceiling, fetched by the app via ActivityManager
+    // and read by the guest CLI before it opens another window. 0 means
+    // the writer did not probe RAM; the CLI then refuses new windows
+    // rather than guessing.
+    val maxWindows: Int = 0,
 ) {
     fun toJson(): String =
         "{\"devtoolsSocket\":" + jsonEscape(devtoolsSocket) +
             ",\"webSocketDebuggerUrl\":" + jsonEscape(webSocketDebuggerUrl) +
             ",\"tabUrl\":" + jsonEscape(tabUrl) +
             ",\"tabTitle\":" + jsonEscape(tabTitle) +
-            ",\"discoveredAt\":" + discoveredAt + "}"
+            ",\"discoveredAt\":" + discoveredAt +
+            ",\"maxWindows\":" + maxWindows + "}"
 
     companion object {
         fun fromJson(json: String): WebViewTargetInfo? {
@@ -85,6 +91,7 @@ data class WebViewTargetInfo(
                 tabUrl = parseStringField(json, "tabUrl"),
                 tabTitle = parseStringField(json, "tabTitle"),
                 discoveredAt = parseLongField(json, "discoveredAt"),
+                maxWindows = parseLongField(json, "maxWindows").toInt(),
             )
         }
     }
@@ -169,7 +176,12 @@ fun clearAgentBrowserAttachState(rootfsTmp: File, projectKey: String? = null) {
     runCatching { File(rootfsTmp, attachFileNameFor(projectKey)).delete() }
 }
 
-fun refreshWebViewTargetFile(rootfsTmp: File, preferredUrl: String?, projectKey: String? = null): Boolean {
+fun refreshWebViewTargetFile(
+    rootfsTmp: File,
+    preferredUrl: String?,
+    projectKey: String? = null,
+    maxWindows: Int = 0,
+): Boolean {
     return try {
         rootfsTmp.mkdirs()
         val socketName = devToolsSocketName(android.os.Process.myPid())
@@ -181,6 +193,7 @@ fun refreshWebViewTargetFile(rootfsTmp: File, preferredUrl: String?, projectKey:
             tabUrl = selected.url,
             tabTitle = selected.title,
             discoveredAt = System.currentTimeMillis(),
+            maxWindows = maxWindows,
         )
         File(rootfsTmp, discoveryFileNameFor(projectKey)).writeText(info.toJson())
         true

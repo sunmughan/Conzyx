@@ -31,6 +31,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.coroutineContext
+import com.codeair.mhe.browser.VAULT_EVAL_BLOCK_PATTERNS
 import com.codeair.mhe.model.DevStack
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -3722,8 +3723,12 @@ function discoveryFileFor(key) {
 function attachFileFor(key) {
   return key ? `/tmp/pocket-browser-attach-${'$'}{key}.json` : '/tmp/pocket-browser-attach.json';
 }
+function controlFileFor(key) {
+  return key ? `/tmp/pocket-browser-control-${'$'}{key}.json` : '/tmp/pocket-browser-control.json';
+}
 const PROJECT_KEY = projectKeyFromArgs(process.argv.slice(3));
 const ATTACH_FILE = attachFileFor(PROJECT_KEY);
+const CONTROL_FILE = controlFileFor(PROJECT_KEY);
 const WEBVIEW_FILE = discoveryFileFor(PROJECT_KEY);
 const BRIDGE_PORT = bridgePortForProject(PROJECT_KEY);
 
@@ -3784,6 +3789,56 @@ function getAttachState() {
 function clearAttachState() {
   try { if (fs.existsSync(ATTACH_FILE)) fs.unlinkSync(ATTACH_FILE); } catch (e) {}
   try { execSync('pkill -f "pocket-browser __bridge" 2>/dev/null || true'); } catch (e) {}
+}
+
+// Take Over / Stop gate: the app writes the control file, and every
+// agent command except status/detach/help is refused until the user
+// taps Resume in the app. Attach is gated too, so Stop really stops.
+function readControl() {
+  const st = readJsonFile(CONTROL_FILE);
+  if (!st || (st.mode !== 'user' && st.mode !== 'stopped')) return null;
+  return st;
+}
+function requireAgentControl(cmd) {
+  if (cmd === 'status' || cmd === 'detach' || cmd === '__bridge' || !cmd) return;
+  const control = readControl();
+  if (!control) return;
+  if (control.mode === 'user') {
+    console.error('User took over the browser tab. Agent commands are paused until the user taps Resume in the app.');
+  } else {
+    console.error('User stopped the browser agent. Attach is refused until the user taps Resume in the app.');
+  }
+  process.exit(1);
+}
+
+// Vault guard: passwords live only in the on-device vault and are filled
+// by the app after agent control is paused. The CLI never types into a
+// password field, never evals password-reading code, masks vault fields
+// before screenshots, and redacts password values out of page HTML.
+const EVAL_BLOCK_PATTERNS = [${VAULT_EVAL_BLOCK_PATTERNS.joinToString(",") { "\"" + it + "\"" }}];
+function isBlockedEval(code) {
+  const lower = String(code).toLowerCase();
+  return EVAL_BLOCK_PATTERNS.some((pattern) => lower.includes(pattern));
+}
+async function maskVaultFields(page) {
+  try {
+    await page.evaluate(() => {
+      document.querySelectorAll('[data-conzyx-vault]').forEach((el) => { el.type = 'password'; });
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    });
+  } catch (e) {}
+}
+function redactPasswordValues(html) {
+  return String(html).replace(
+    /(<input[^>]*type\s*=\s*["']?password["']?[^>]*?)\svalue\s*=\s*("[^"]*"|'[^']*')/gi,
+    '$1 value="[redacted]"'
+  );
+}
+function logSafeUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.origin + u.pathname;
+  } catch (e) { return String(url).split('?')[0]; }
 }
 
 async function ensureBridge(socketName, port) {
@@ -3916,6 +3971,7 @@ async function chromixRead(url, format, outPath) {
   const { browser, page } = await getBrowserAndPage();
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   if (format === 'screenshot') {
+    await maskVaultFields(page);
     await page.screenshot({ path: outPath, fullPage: false });
     console.log('Screenshot saved to: ' + outPath);
   } else if (format === 'links') {
@@ -3930,6 +3986,7 @@ async function chromixRead(url, format, outPath) {
 
 async function main() {
   const [,, cmd, ...args] = process.argv;
+  requireAgentControl(cmd);
 
   switch (cmd) {
     case 'attach': {
@@ -4032,6 +4089,12 @@ async function main() {
     }
 
     case 'status': {
+      const control = readControl();
+      if (control) {
+        console.log(JSON.stringify({ status: control.mode === 'user' ? 'paused' : 'stopped', mode: control.mode, url: control.tabUrl || '' }));
+        process.exit(0);
+        break;
+      }
       const attached = getAttachState();
       if (attached) {
         try {
@@ -4097,7 +4160,7 @@ async function main() {
       const current = page.url();
       const title = await page.title();
       console.log(`Navigated to: ${'$'}{current} ("${'$'}{title}")`);
-      agentLog('open', targetUrl);
+      agentLog('open', logSafeUrl(current));
       browser.disconnect();
       process.exit(0);
       break;
@@ -4129,9 +4192,15 @@ async function main() {
       }
       const { browser, page } = await getBrowserAndPage();
       await page.waitForSelector(selector, { timeout: 10000 });
+      const fieldType = await page.$eval(selector, (el) => (el.type || '').toLowerCase()).catch(() => '');
+      if (fieldType === 'password') {
+        browser.disconnect();
+        console.error('Refused: agent never types passwords. The user fills logins from the on-device vault.');
+        process.exit(1);
+      }
       await page.click(selector, { clickCount: 3 }).catch(() => {});
       await page.type(selector, text);
-      console.log(`Typed into ${'$'}{selector}: "${'$'}{text}"`);
+      console.log('Typed into ' + selector + ' (' + text.length + ' chars)');
       agentLog('type', selector);
       browser.disconnect();
       process.exit(0);
@@ -4153,6 +4222,7 @@ async function main() {
       const outPath = args[0] || 'screenshot.png';
       const absPath = path.resolve(process.cwd(), outPath);
       const { browser, page } = await getBrowserAndPage();
+      await maskVaultFields(page);
       await page.screenshot({ path: absPath, fullPage: false });
       console.log(`Screenshot saved to: ${'$'}{absPath}`);
       agentLog('screenshot', absPath);
@@ -4167,7 +4237,7 @@ async function main() {
       const selector = args[0] || 'body';
       const { browser, page } = await getBrowserAndPage();
       const text = await page.${'$'}${'$'}eval(selector, el => el.innerText || el.textContent).catch(async () => {
-        return await page.content();
+        return redactPasswordValues(await page.content());
       });
       console.log(text ? text.trim() : '');
       agentLog('get-text', selector);
@@ -4183,10 +4253,14 @@ async function main() {
         console.error('Usage: pocket-browser eval <code>');
         process.exit(1);
       }
+      if (isBlockedEval(code)) {
+        console.error('Refused: agent eval may not read password fields. Logins are filled from the on-device vault by the user.');
+        process.exit(1);
+      }
       const { browser, page } = await getBrowserAndPage();
       const result = await page.evaluate(code);
       console.log(JSON.stringify(result, null, 2));
-      agentLog('eval', code.slice(0, 80));
+      agentLog('eval', code.length + ' chars');
       browser.disconnect();
       process.exit(0);
       break;
@@ -4220,6 +4294,32 @@ async function main() {
       break;
     }
 
+    case 'new-window': {
+      const disc = readJsonFile(WEBVIEW_FILE);
+      const maxWindows = disc && disc.maxWindows ? disc.maxWindows : 0;
+      const { browser } = await getBrowserAndPage();
+      const pages = await browser.pages();
+      if (!maxWindows || pages.length >= maxWindows) {
+        browser.disconnect();
+        console.error('Window limit reached: ' + pages.length + ' of ' + (maxWindows || 'unknown') + ' windows for this device RAM.');
+        process.exit(1);
+      }
+      const page = await browser.newPage();
+      const urlArg = args[0];
+      if (urlArg) {
+        const targetUrl = urlArg.includes('://') ? urlArg : 'https://' + urlArg;
+        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      }
+      const url = page.url();
+      const title = await page.title().catch(() => '');
+      updateAttachTab(url, title);
+      console.log(JSON.stringify({ status: 'opened', windows: pages.length + 1, maxWindows, url, title }));
+      agentLog('new-window', logSafeUrl(url));
+      browser.disconnect();
+      process.exit(0);
+      break;
+    }
+
     default:
       console.log(`PocketBrowser CLI - Visible browser tab control
 Every command drives the visible tab the user watches in the app.
@@ -4233,6 +4333,7 @@ Commands:
   detach                    Release the browser tab back to the user
   status                    Show attach state and active page URL
   tabs [index|url]          List pages of the attached visible tab; with an argument, switch to that tab
+  new-window [url]          Open another window, up to the device RAM limit
   open <url>                Navigate to URL
   click <selector>          Click element by CSS selector
   type <selector> <text>    Type text into input element
