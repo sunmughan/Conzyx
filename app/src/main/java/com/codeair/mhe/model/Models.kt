@@ -500,6 +500,10 @@ data class ProjectChat(
     val title: String = "New chat",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
+    /** Pinned chats stay on top of Recents and the chat switcher. */
+    val pinned: Boolean = false,
+    /** Archived chats leave Recents and the switcher; search still finds them. */
+    val archived: Boolean = false,
 )
 
 enum class DiffLineType { CONTEXT, ADDITION, DELETION, INFO }

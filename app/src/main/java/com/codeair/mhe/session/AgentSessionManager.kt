@@ -33,6 +33,10 @@ data class PersistedAgentSession(
     val roleId: String? = null,
     /** User renamed title shown in Recents. Null falls back to initialPrompt. */
     val displayTitle: String? = null,
+    /** Chat level flag mirrored on every session of the chat: pinned on top of Recents. */
+    val pinned: Boolean = false,
+    /** Chat level flag mirrored on every session of the chat: hidden from Recents, found by search. */
+    val archived: Boolean = false,
 ) {
     val recentTitle: String get() = displayTitle?.takeIf { it.isNotBlank() } ?: initialPrompt.ifBlank { projectTitle }
 }
@@ -74,6 +78,10 @@ class AgentSessionManager(private val baseSessionsDir: File) {
         roadmap: ActiveRoadmap? = null,
         roleId: String? = null,
     ) {
+        // A new run in a pinned or archived chat keeps the chat flags,
+        // so pinning survives the next message in that chat.
+        val prior = if (chatId.isBlank()) null else listSessionHistory()
+            .firstOrNull { it.projectId == projectId && it.chatId == chatId }
         val session = PersistedAgentSession(
             sessionId = sessionId,
             projectId = projectId,
@@ -85,6 +93,8 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             status = AgentSessionStatus.RUNNING,
             activeRoadmap = roadmap,
             roleId = roleId,
+            pinned = prior?.pinned ?: false,
+            archived = prior?.archived ?: false,
         )
         writeActiveSession(sessionId, session)
         AppCrashLogger.checkpoint("AgentSessionStarted", "Session $sessionId in project $projectTitle")
@@ -251,6 +261,46 @@ class AgentSessionManager(private val baseSessionsDir: File) {
         return changed
     }
 
+    /**
+     * Sets pin/archive for a whole chat: every history and active
+     * session of the same project and chat, so Recents never shows one
+     * entry pinned and the next entry of the same chat unpinned. A
+     * session without a chat id is updated on its own. Returns how
+     * many stored records changed.
+     */
+    fun setChatFlags(
+        sessionId: String,
+        projectId: String,
+        chatId: String,
+        pinned: Boolean? = null,
+        archived: Boolean? = null,
+    ): Int {
+        fun matches(session: PersistedAgentSession): Boolean =
+            if (chatId.isBlank()) session.sessionId == sessionId
+            else session.projectId == projectId && session.chatId == chatId
+        fun updated(session: PersistedAgentSession): PersistedAgentSession = session.copy(
+            pinned = pinned ?: session.pinned,
+            archived = archived ?: session.archived,
+        )
+        var changed = 0
+        listSessionHistory().filter(::matches).forEach { session ->
+            archiveSession(updated(session))
+            changed++
+        }
+        val activeDir = activeSessionsDir()
+        activeDir.listFiles()?.forEach { file ->
+            if (!file.isFile || !file.name.startsWith("session_") || file.extension != "json") return@forEach
+            val session = runCatching {
+                deserializeSession(JSONObject(SafeFileOps.safeReadText(file) ?: return@runCatching null))
+            }.getOrNull() ?: return@forEach
+            if (matches(session)) {
+                writeActiveSession(session.sessionId, updated(session))
+                changed++
+            }
+        }
+        return changed
+    }
+
     /** Deletes a session record from history and active storage. */
     fun deleteSession(sessionId: String): Boolean {
         val historyFile = File(File(sessionsDir, "history"), "session_$sessionId.json")
@@ -319,6 +369,8 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             put("summary", session.summary)
             put("roleId", session.roleId)
             put("displayTitle", session.displayTitle)
+            put("pinned", session.pinned)
+            put("archived", session.archived)
             session.activeRoadmap?.let { rm ->
                 put("roadmap", JSONObject().apply {
                     put("id", rm.id)
@@ -384,6 +436,8 @@ class AgentSessionManager(private val baseSessionsDir: File) {
             summary = json.optString("summary").takeIf { it.isNotBlank() },
             roleId = json.optString("roleId").takeIf { it.isNotBlank() },
             displayTitle = json.optString("displayTitle").takeIf { it.isNotBlank() },
+            pinned = json.optBoolean("pinned", false),
+            archived = json.optBoolean("archived", false),
         )
     }
 }

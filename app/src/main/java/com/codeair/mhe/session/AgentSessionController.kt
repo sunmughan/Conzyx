@@ -58,6 +58,8 @@ class AgentSessionController(
             roadmap = roadmap,
             roleId = roleId,
         )
+        val prior = if (chatId.isBlank()) null else _history.value
+            .firstOrNull { it.projectId == projectId && it.chatId == chatId }
         val session = PersistedAgentSession(
             sessionId = sessionId,
             projectId = projectId,
@@ -69,6 +71,8 @@ class AgentSessionController(
             status = AgentSessionStatus.RUNNING,
             activeRoadmap = roadmap,
             roleId = roleId,
+            pinned = prior?.pinned ?: false,
+            archived = prior?.archived ?: false,
         )
         _state.update {
             it.copy(
@@ -173,6 +177,42 @@ class AgentSessionController(
             }
         }
         return changed
+    }
+
+    /** Pins or archives a whole chat from Recents. See manager setChatFlags. */
+    fun setChatFlags(
+        session: PersistedAgentSession,
+        pinned: Boolean? = null,
+        archived: Boolean? = null,
+    ): Boolean {
+        val changed = sessionManager.setChatFlags(
+            sessionId = session.sessionId,
+            projectId = session.projectId,
+            chatId = session.chatId,
+            pinned = pinned,
+            archived = archived,
+        )
+        if (changed > 0) {
+            refreshHistory()
+            _state.update { current ->
+                fun matches(s: PersistedAgentSession): Boolean =
+                    if (session.chatId.isBlank()) s.sessionId == session.sessionId
+                    else s.projectId == session.projectId && s.chatId == session.chatId
+                fun updated(s: PersistedAgentSession): PersistedAgentSession = s.copy(
+                    pinned = pinned ?: s.pinned,
+                    archived = archived ?: s.archived,
+                )
+                current.copy(
+                    activeSessions = current.activeSessions.mapValues { (_, s) ->
+                        if (matches(s)) updated(s) else s
+                    },
+                    interruptedSessions = current.interruptedSessions.map { s ->
+                        if (matches(s)) updated(s) else s
+                    },
+                )
+            }
+        }
+        return changed > 0
     }
 
     fun deleteSession(sessionId: String): Boolean {

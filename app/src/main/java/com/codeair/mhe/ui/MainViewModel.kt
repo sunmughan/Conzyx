@@ -3773,6 +3773,150 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Chat management: pin or unpin a chat from Recents long press.
+     * Flags persist on the session records and the project chat. */
+    fun setRecentChatPinned(session: com.codeair.mhe.session.PersistedAgentSession, pinned: Boolean) {
+        agentSessionController.setChatFlags(session, pinned = pinned)
+        if (session.chatId.isNotBlank()) {
+            preferences.setProjectChatFlags(session.projectId, session.chatId, pinned = pinned)
+        }
+        _state.update { current ->
+            fun matches(s: com.codeair.mhe.session.PersistedAgentSession): Boolean =
+                if (session.chatId.isBlank()) s.sessionId == session.sessionId
+                else s.projectId == session.projectId && s.chatId == session.chatId
+            current.copy(
+                sessionHistory = current.sessionHistory.map {
+                    if (matches(it)) it.copy(pinned = pinned) else it
+                },
+                projectChats = current.projectChats.map {
+                    if (current.activeProject?.id == session.projectId && it.id == session.chatId) {
+                        it.copy(pinned = pinned)
+                    } else it
+                },
+                readOnlyProjectChats = current.readOnlyProjectChats.map {
+                    if (current.readOnlyProject?.id == session.projectId && it.id == session.chatId) {
+                        it.copy(pinned = pinned)
+                    } else it
+                },
+            )
+        }
+        showToast(if (pinned) "Chat pinned" else "Chat unpinned")
+    }
+
+    /** Chat management: archive or unarchive a chat from Recents long
+     * press. Archived chats leave Recents and the chat switcher, stay
+     * fully stored, and search still finds them. The open chat is
+     * never yanked away; archiving it only hides it from the lists. */
+    fun setRecentChatArchived(session: com.codeair.mhe.session.PersistedAgentSession, archived: Boolean) {
+        agentSessionController.setChatFlags(session, archived = archived)
+        if (session.chatId.isNotBlank()) {
+            preferences.setProjectChatFlags(session.projectId, session.chatId, archived = archived)
+        }
+        _state.update { current ->
+            fun matches(s: com.codeair.mhe.session.PersistedAgentSession): Boolean =
+                if (session.chatId.isBlank()) s.sessionId == session.sessionId
+                else s.projectId == session.projectId && s.chatId == session.chatId
+            current.copy(
+                sessionHistory = current.sessionHistory.map {
+                    if (matches(it)) it.copy(archived = archived) else it
+                },
+                projectChats = current.projectChats.map {
+                    if (current.activeProject?.id == session.projectId && it.id == session.chatId) {
+                        it.copy(archived = archived)
+                    } else it
+                },
+                readOnlyProjectChats = current.readOnlyProjectChats.map {
+                    if (current.readOnlyProject?.id == session.projectId && it.id == session.chatId) {
+                        it.copy(archived = archived)
+                    } else it
+                },
+            )
+        }
+        showToast(if (archived) "Chat archived" else "Chat unarchived")
+    }
+
+    /**
+     * Full transcript search over Recents, archived chats included.
+     * Loads each distinct chat transcript once, off the main thread.
+     * The open chat is searched from live state so a word typed a
+     * moment ago is found before the next disk write.
+     */
+    suspend fun searchRecentChats(
+        query: String,
+    ): List<com.codeair.mhe.session.RecentChatHit> = withContext(Dispatchers.IO) {
+        val sessions = _state.value.sessionHistory
+        if (query.isBlank()) {
+            return@withContext com.codeair.mhe.session.visibleRecents(sessions)
+        }
+        val transcripts = mutableMapOf<String, List<ChatMessage>>()
+        sessions.forEach { session ->
+            if (session.chatId.isBlank()) return@forEach
+            val key = com.codeair.mhe.session.transcriptKey(session.projectId, session.chatId)
+            if (key in transcripts) return@forEach
+            val current = _state.value
+            transcripts[key] = if (
+                current.activeProject?.id == session.projectId &&
+                current.activeChatId == session.chatId
+            ) {
+                current.messages
+            } else {
+                preferences.loadMessages(session.projectId, session.chatId)
+            }
+        }
+        com.codeair.mhe.session.searchRecents(sessions, query, transcripts)
+    }
+
+    /** Real transcript for share/export. The open chat exports from
+     * live state; any other chat from its stored messages. A session
+     * without a chat exports its prompt and summary, nothing invented. */
+    fun exportTextForRecent(session: com.codeair.mhe.session.PersistedAgentSession): String {
+        val current = _state.value
+        val messages = when {
+            session.chatId.isBlank() -> listOfNotNull(
+                session.initialPrompt.takeIf { it.isNotBlank() }
+                    ?.let { ChatMessage(fromUser = true, text = it) },
+                session.summary?.takeIf { it.isNotBlank() }
+                    ?.let { ChatMessage(fromUser = false, text = it) },
+            )
+            current.activeProject?.id == session.projectId &&
+                current.activeChatId == session.chatId -> current.messages
+            else -> preferences.loadMessages(session.projectId, session.chatId)
+        }
+        return com.codeair.mhe.session.exportChatText(
+            title = session.recentTitle,
+            projectTitle = session.projectTitle,
+            messages = messages,
+        )
+    }
+
+    /** Shares the chat as a markdown file through the system chooser.
+     * Staged under the existing FileProvider shared/open root, so no
+     * storage permission is asked. */
+    fun shareRecentChat(session: com.codeair.mhe.session.PersistedAgentSession) {
+        runCatching {
+            val app = getApplication<Application>()
+            val dir = SharedExport.openDir(app.filesDir)
+            val file = File(
+                dir,
+                com.codeair.mhe.session.exportChatFileName(session.recentTitle),
+            )
+            file.writeText(exportTextForRecent(session))
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/markdown"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, session.recentTitle)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, "Share chat").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(chooser)
+        }.onFailure { error ->
+            showToast(error.message ?: "Could not share this chat")
+        }
+    }
+
     /** Papa order 2 Jan 2027: long press a Recent title to delete the
      * conversation. Deletes session record, chat transcript and chat entry.
      * A running chat is never deleted. If the open chat is deleted, the

@@ -105,6 +105,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Android
@@ -332,6 +335,10 @@ import com.codeair.mhe.network.ModelDiscoveryResult
 import com.codeair.mhe.git.ui.GitHubStudioScreen
 import com.codeair.mhe.network.GitHubRepository
 import com.codeair.mhe.workspace.GlobalSearchEngine
+import com.codeair.mhe.session.RecentChatHit
+import com.codeair.mhe.session.exportChatFileName
+import com.codeair.mhe.session.sortRecents
+import com.codeair.mhe.session.visibleRecents
 import com.codeair.mhe.workspace.SearchResult
 import com.codeair.mhe.workspace.WorkspaceCheckpoint
 import com.codeair.mhe.ui.theme.PocketBlue
@@ -627,6 +634,13 @@ fun PocketDevApp(
                 recents = state.sessionHistory,
                 onRenameRecent = viewModel::renameRecentChat,
                 onDeleteRecent = viewModel::deleteRecentChat,
+                onPinRecent = viewModel::setRecentChatPinned,
+                onArchiveRecent = viewModel::setRecentChatArchived,
+                onShareRecent = viewModel::shareRecentChat,
+                onExportRecent = { session ->
+                    exportChatFileName(session.recentTitle) to viewModel.exportTextForRecent(session)
+                },
+                onSearchRecents = viewModel::searchRecentChats,
                 onCompose = { clearOverlays(); viewModel.createQuickProject() },
                 onSearch = { clearOverlays(); showGlobalSearch = true },
                 executionMode = state.executionMode,
@@ -2795,6 +2809,11 @@ private fun ConzyxDrawer(
     recents: List<com.codeair.mhe.session.PersistedAgentSession> = emptyList(),
     onRenameRecent: (com.codeair.mhe.session.PersistedAgentSession, String) -> Unit = { _, _ -> },
     onDeleteRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
+    onPinRecent: (com.codeair.mhe.session.PersistedAgentSession, Boolean) -> Unit = { _, _ -> },
+    onArchiveRecent: (com.codeair.mhe.session.PersistedAgentSession, Boolean) -> Unit = { _, _ -> },
+    onShareRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Unit = {},
+    onExportRecent: (com.codeair.mhe.session.PersistedAgentSession) -> Pair<String, String> = { "chat.md" to "" },
+    onSearchRecents: suspend (String) -> List<RecentChatHit> = { visibleRecents(recents) },
     onCompose: () -> Unit = {},
     onSearch: () -> Unit = {},
     executionMode: ExecutionMode = ExecutionMode.UNIFIED,
@@ -2810,12 +2829,55 @@ private fun ConzyxDrawer(
     var drawerSearchOpen by remember { mutableStateOf(false) }
     var drawerSearchQuery by remember { mutableStateOf("") }
     var recentActionSession by remember { mutableStateOf<com.codeair.mhe.session.PersistedAgentSession?>(null) }
+    // Full transcript search: blank query is the default Recents list
+    // (archived hidden, pinned on top); a query searches message words
+    // too and includes archived chats, off the main thread.
+    var recentHits by remember { mutableStateOf(visibleRecents(recents)) }
+    LaunchedEffect(drawerSearchQuery, recents) {
+        if (drawerSearchQuery.isBlank()) {
+            recentHits = visibleRecents(recents)
+        } else {
+            delay(250)
+            recentHits = onSearchRecents(drawerSearchQuery)
+        }
+    }
+    // Export saves the chat file where the user picks. No permission.
+    val drawerContext = LocalContext.current
+    var pendingExportText by remember { mutableStateOf<String?>(null) }
+    val exportChatLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown"),
+        onResult = { uri ->
+            val text = pendingExportText
+            pendingExportText = null
+            if (uri != null && text != null) {
+                val written = runCatching {
+                    drawerContext.contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: error("No output stream")
+                }.isSuccess
+                Toast.makeText(
+                    drawerContext,
+                    if (written) "Chat exported" else "Export failed",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        },
+    )
     recentActionSession?.let { session ->
         RecentTitleActionsDialog(
             session = session,
             onDismiss = { recentActionSession = null },
             onRename = { title -> onRenameRecent(session, title); recentActionSession = null },
             onDelete = { onDeleteRecent(session); recentActionSession = null },
+            onPin = { pinned -> onPinRecent(session, pinned); recentActionSession = null },
+            onArchive = { archived -> onArchiveRecent(session, archived); recentActionSession = null },
+            onShare = { onShareRecent(session); recentActionSession = null },
+            onExport = {
+                val (fileName, text) = onExportRecent(session)
+                pendingExportText = text
+                recentActionSession = null
+                exportChatLauncher.launch(fileName)
+            },
         )
     }
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
@@ -2839,7 +2901,16 @@ private fun ConzyxDrawer(
             DrawerNavItem("Browser", Icons.Default.Language, false) { onOpenBrowser(); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
             DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
-            if (recents.isNotEmpty()) {
+            if (recentHits.isEmpty() && drawerSearchQuery.isNotBlank() && recents.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    "No chats found",
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
+                )
+            }
+            if (recentHits.isNotEmpty()) {
                 Spacer(Modifier.height(20.dp))
                 Text(
                     "Recents",
@@ -2847,26 +2918,50 @@ private fun ConzyxDrawer(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
                 )
-                recents.filter { session ->
-                    drawerSearchQuery.isBlank() ||
-                        session.recentTitle.contains(drawerSearchQuery, true) ||
-                        session.initialPrompt.contains(drawerSearchQuery, true) ||
-                        session.projectTitle.contains(drawerSearchQuery, true)
-                }.take(6).forEach { session ->
-                    Text(
-                        session.recentTitle,
-                        fontSize = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                recentHits.take(if (drawerSearchQuery.isBlank()) 6 else 20).forEach { hit ->
+                    val session = hit.session
+                    Row(
                         modifier = Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .combinedClickable(
                                 onClick = { onOpenRecent(session); onClose() },
                                 onLongClick = { recentActionSession = session },
                             )
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                    )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (session.pinned) {
+                            Icon(
+                                Icons.Default.PushPin,
+                                contentDescription = "Pinned",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                session.recentTitle,
+                                fontSize = 17.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subtitle = hit.snippet
+                                ?: if (session.archived) "Archived" else null
+                            if (subtitle != null) {
+                                Text(
+                                    if (session.archived && hit.snippet != null) {
+                                        "Archived · $subtitle"
+                                    } else subtitle,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -2947,14 +3042,19 @@ private fun ConzyxDrawer(
 }
 
 /** Papa order 2 Jan 2027: long press a Recent chat title for Rename
- * and Delete. Clean centred menu, then rename field or delete confirm.
- * Buttons stay 1 or 2 words. */
+ * and Delete. Chat management adds Pin, Archive, Share and Export in
+ * the same menu. Clean centred menu, then rename field or delete
+ * confirm. Buttons stay 1 or 2 words. */
 @Composable
 private fun RecentTitleActionsDialog(
     session: com.codeair.mhe.session.PersistedAgentSession,
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
+    onPin: (Boolean) -> Unit = {},
+    onArchive: (Boolean) -> Unit = {},
+    onShare: () -> Unit = {},
+    onExport: () -> Unit = {},
 ) {
     var step by remember(session.sessionId) { mutableStateOf("menu") }
     var title by remember(session.sessionId) { mutableStateOf(session.recentTitle) }
@@ -3013,35 +3113,66 @@ private fun RecentTitleActionsDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .clickable { step = "rename" }
-                                .padding(horizontal = 4.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(16.dp))
-                            Text("Rename", fontSize = 16.sp, maxLines = 1, softWrap = false)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .clickable { step = "delete" }
-                                .padding(horizontal = 4.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                            Spacer(Modifier.width(16.dp))
-                            Text("Delete", fontSize = 16.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
-                        }
+                        RecentActionRow(
+                            icon = Icons.Default.PushPin,
+                            label = if (session.pinned) "Unpin" else "Pin",
+                        ) { onPin(!session.pinned) }
+                        RecentActionRow(
+                            icon = Icons.Default.Archive,
+                            label = if (session.archived) "Unarchive" else "Archive",
+                        ) { onArchive(!session.archived) }
+                        RecentActionRow(
+                            icon = Icons.Default.Share,
+                            label = "Share",
+                        ) { onShare() }
+                        RecentActionRow(
+                            icon = Icons.Default.Download,
+                            label = "Export",
+                        ) { onExport() }
+                        RecentActionRow(
+                            icon = Icons.Default.Edit,
+                            label = "Rename",
+                        ) { step = "rename" }
+                        RecentActionRow(
+                            icon = Icons.Default.Delete,
+                            label = "Delete",
+                            tint = MaterialTheme.colorScheme.error,
+                        ) { step = "delete" }
                     }
                 }
             }
         }
+    }
+}
+
+/** One long press menu row: icon and label centred as one group. */
+@Composable
+private fun RecentActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = tint ?: MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(
+            label,
+            fontSize = 16.sp,
+            color = tint ?: MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -5691,14 +5822,18 @@ private fun RecentsScreen(
         )
     }
     val todayDay = System.currentTimeMillis() / 86_400_000L
-    val grouped = sessions.sortedByDescending { it.updatedAt }.groupBy { session ->
-        when (session.updatedAt / 86_400_000L) {
-            todayDay -> "Today"
-            todayDay - 1 -> "Yesterday"
-            else -> "Earlier"
-        }
-    }
-    val order = listOf("Today", "Yesterday", "Earlier")
+    // Archived chats leave Recents (search still finds them); pinned
+    // chats sit in their own group on top.
+    val visibleSessions = sessions.filterNot { it.archived }
+    val grouped = visibleSessions.filterNot { it.pinned }
+        .sortedByDescending { it.updatedAt }.groupBy { session ->
+            when (session.updatedAt / 86_400_000L) {
+                todayDay -> "Today"
+                todayDay - 1 -> "Yesterday"
+                else -> "Earlier"
+            }
+        } + mapOf("Pinned" to sortRecents(visibleSessions.filter { it.pinned }))
+    val order = listOf("Pinned", "Today", "Yesterday", "Earlier")
     Scaffold(
         topBar = {
             ConzyxHeader(
@@ -5711,7 +5846,7 @@ private fun RecentsScreen(
             )
         },
     ) { padding ->
-        if (sessions.isEmpty()) {
+        if (visibleSessions.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text("No recent activity yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -5759,6 +5894,7 @@ private fun RecentsScreen(
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (session.pinned) DetailBadge("Pinned")
                                     DetailBadge(sessionStatusLabel(session.status))
                                 }
                             }
@@ -7136,6 +7272,14 @@ private fun ChatSwitcherDialog(
     var renamingChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameTitle by rememberSaveable { mutableStateOf("") }
     var deletingChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Pinned chats on top; archived chats hidden unless open right now,
+    // so archiving the open chat never makes it vanish from under the user.
+    val visibleChats = chats
+        .filter { !it.archived || it.id == activeChatId }
+        .sortedWith(
+            compareByDescending<ProjectChat> { it.pinned }
+                .thenByDescending { it.updatedAtMillis },
+        )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -7154,11 +7298,11 @@ private fun ChatSwitcherDialog(
                 }
                 // Medium: no empty state — zero chats used to show only the
                 // "New chat" button with no explanation.
-                if (chats.isEmpty()) {
+                if (visibleChats.isEmpty()) {
                     Text("No chats yet. Tap New chat to start your first conversation.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(chats, key = { it.id }) { chat ->
+                    items(visibleChats, key = { it.id }) { chat ->
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable(enabled = switchingEnabled) { onSwitch(chat.id) },
                             shape = RoundedCornerShape(12.dp),
@@ -7171,9 +7315,18 @@ private fun ChatSwitcherDialog(
                                     Text(chat.title, fontWeight = if (chat.id == activeChatId) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         if (chat.id == activeChatId && pendingApproval) "Approval needed in this chat"
+                                        else if (chat.archived) "Archived"
                                         else if (chat.id == activeChatId) "Current chat" else "Saved conversation",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (chat.pinned) {
+                                    Icon(
+                                        Icons.Default.PushPin,
+                                        contentDescription = "Pinned",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                                 if (allowCreate && switchingEnabled) {

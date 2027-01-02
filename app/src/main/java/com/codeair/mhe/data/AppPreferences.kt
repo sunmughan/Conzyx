@@ -614,6 +614,8 @@ class AppPreferences(private val context: Context) {
                 put("title", chat.title)
                 put("createdAtMillis", chat.createdAtMillis)
                 put("updatedAtMillis", chat.updatedAtMillis)
+                put("pinned", chat.pinned)
+                put("archived", chat.archived)
             })
         }
         File(projectDir, "index.json").writeText(arr.toString())
@@ -632,6 +634,8 @@ class AppPreferences(private val context: Context) {
                         title = obj.optString("title", "Chat"),
                         createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
                         updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis()),
+                        pinned = obj.optBoolean("pinned", false),
+                        archived = obj.optBoolean("archived", false),
                     )
                 }.sortedByDescending { it.updatedAtMillis }
             }.getOrDefault(emptyList())
@@ -838,6 +842,17 @@ class AppPreferences(private val context: Context) {
         val currentChats = loadProjectChats(projectId).map {
             if (it.id == chatId) it.copy(title = newTitle, updatedAtMillis = System.currentTimeMillis())
             else it
+        }
+        saveProjectChats(projectId, currentChats)
+    }
+
+    /** Persists pin/archive flags for one chat. Unknown chat is a no-op. */
+    fun setProjectChatFlags(projectId: String, chatId: String, pinned: Boolean? = null, archived: Boolean? = null) {
+        val currentChats = loadProjectChats(projectId).map {
+            if (it.id == chatId) it.copy(
+                pinned = pinned ?: it.pinned,
+                archived = archived ?: it.archived,
+            ) else it
         }
         saveProjectChats(projectId, currentChats)
     }
