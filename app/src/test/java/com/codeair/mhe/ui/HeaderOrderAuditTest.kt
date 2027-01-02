@@ -185,6 +185,7 @@ class HeaderOrderAuditTest {
         assertFalse(drawer.contains("Text(\"sunmughan\""))
         assertFalse(drawer.contains("DrawerNavItem(\"Conzyx\""))
         assertFalse(drawer.contains("DrawerNavItem(\"GitHub\""))
+        assertFalse(drawer.contains("DrawerNavItem(\"Terminal\""))
         val chatIndex = drawer.indexOf("DrawerNavItem(\"Chat\", Icons.AutoMirrored.Filled.Chat")
         assertTrue(chatIndex >= 0)
         assertTrue(chatIndex < drawer.indexOf("DrawerNavItem(\"Projects\""))
