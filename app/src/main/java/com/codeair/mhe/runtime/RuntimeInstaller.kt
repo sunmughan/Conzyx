@@ -4224,7 +4224,7 @@ async function main() {
       }
       const { browser, page } = await getBrowserAndPage();
       await page.waitForSelector(selector, { timeout: 10000 });
-      const fieldType = await page.\$eval(selector, (el) => (el.type || '').toLowerCase()).catch(() => '');
+      const fieldType = await page.${'$'}eval(selector, (el) => (el.type || '').toLowerCase()).catch(() => '');
       if (fieldType === 'password') {
         browser.disconnect();
         console.error('Refused: agent never types passwords. The user fills logins from the on-device vault.');
