@@ -255,6 +255,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -4444,6 +4446,15 @@ internal fun projectSubScreenParent(sub: ProjectSubScreen): ProjectSubScreen? = 
     else -> ProjectSubScreen.LIST
 }
 
+/** Composer right slot: exactly one action. After a prompt is sent the
+ * field is empty and the task runs, so the slot shows Stop only, never
+ * Send beside it. Typing a new prompt while running brings Send back in
+ * the same slot so the queue action stays reachable. */
+internal enum class ComposerAction { SEND, STOP }
+
+internal fun composerAction(isRunning: Boolean, canSend: Boolean): ComposerAction =
+    if (isRunning && !canSend) ComposerAction.STOP else ComposerAction.SEND
+
 /** Home (HTML §1): the standalone home empty state — "What can I help
  * build?", "+ New project", suggestion chips, the mode explanation, and a
  * composer. Sending starts a quick project with the prompt in its composer;
@@ -4466,6 +4477,8 @@ private fun HomeScreen(
     var prompt by rememberSaveable { mutableStateOf("") }
     var toolsOpen by rememberSaveable { mutableStateOf(false) }
     var showYouTubeBrief by rememberSaveable { mutableStateOf(false) }
+    val homeKeyboard = LocalSoftwareKeyboardController.current
+    val homeFocus = LocalFocusManager.current
     if (showYouTubeBrief) {
         YouTubeBriefScreen(
             initialUrl = if (YouTubeUrlValidator.isValid(prompt)) prompt.trim() else "",
@@ -4623,6 +4636,8 @@ private fun HomeScreen(
                                     val text = prompt.trim()
                                     if (text.isNotBlank()) {
                                         prompt = ""
+                                        homeKeyboard?.hide()
+                                        homeFocus.clearFocus()
                                         onStartPrompt(text)
                                     }
                                 },
@@ -8856,6 +8871,8 @@ private fun ChatTab(
                 }
 
                 val canSend = prompt.isNotBlank() || pendingAttachments.isNotEmpty()
+                val chatKeyboard = LocalSoftwareKeyboardController.current
+                val chatFocus = LocalFocusManager.current
 
                 // Issue 10: /skill autocomplete. Shows while the skill name
                 // is being typed; a tap fills the name so the task can be
@@ -9193,47 +9210,13 @@ private fun ChatTab(
                             )
                         }
 
-                        // P1: the composer stays live while a task runs — the
-                        // send button queues the prompt under the running task
-                        // (onSend routes to the queue while isRunning) and the
-                        // red Stop button stays right next to it. No keyboard
-                        // shortcut: the on-screen button IS the queue action.
-                        Box(
-                            modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .clickable(
-                                    enabled = canSend,
-                                    onClick = {
-                                        if (canSend) {
-                                            onSend(prompt)
-                                            prompt = ""
-                                            mentionQuery = null
-                                        }
-                                    },
-                                )
-                                .align(Alignment.Bottom),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .background(
-                                        // Artifact: the send button is the green accent.
-                                        color = if (canSend) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
-                                        shape = CircleShape,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowUpward,
-                                    contentDescription = if (isRunning) "Queue prompt" else "Send",
-                                    tint = if (canSend) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                        }
-                        if (isRunning) {
-                            Box(
+                        // One slot only (Papa, 2 Jan 2027): after send, the
+                        // empty composer shows Stop in the send position,
+                        // never Send beside Stop eating pill width. Typing
+                        // a new prompt while running swaps Send back into
+                        // the same slot, so queueing still works.
+                        when (composerAction(isRunning, canSend)) {
+                            ComposerAction.STOP -> Box(
                                 modifier = Modifier
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clickable(onClick = onStop)
@@ -9254,6 +9237,44 @@ private fun ChatTab(
                                         contentDescription = "Stop AI task",
                                         tint = MaterialTheme.colorScheme.onError,
                                         modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            ComposerAction.SEND -> Box(
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clickable(
+                                        enabled = canSend,
+                                        onClick = {
+                                            if (canSend) {
+                                                onSend(prompt)
+                                                prompt = ""
+                                                mentionQuery = null
+                                                // Send ke baad keyboard neeche:
+                                                // aadha screen khaali karo taaki
+                                                // kaam dikhe (Papa, 2 Jan 2027).
+                                                chatKeyboard?.hide()
+                                                chatFocus.clearFocus()
+                                            }
+                                        },
+                                    )
+                                    .align(Alignment.Bottom),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(
+                                            color = if (canSend) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowUpward,
+                                        contentDescription = if (isRunning) "Queue prompt" else "Send",
+                                        tint = if (canSend) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 }
                             }
