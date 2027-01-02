@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -76,7 +75,6 @@ import com.codeair.mhe.runtime.SkillInfo
 import com.codeair.mhe.runtime.SkillManager
 import com.codeair.mhe.runtime.SkillScanReport
 import com.codeair.mhe.runtime.SkillSearchResult
-import com.codeair.mhe.ui.theme.AstryxRadiusContainer
 import com.codeair.mhe.ui.theme.PocketGreen
 import com.codeair.mhe.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
@@ -143,25 +141,41 @@ internal fun skillSubScreenParent(sub: SkillSubScreen): SkillSubScreen? = when (
 }
 
 
-/** One row that opens a Skills sub-screen. Short label, chevron, nothing else. */
+/**
+ * One compact row that opens a Skills sub-screen. Icon, title and
+ * subtitle sit as one group at the exact vertical centre with equal
+ * space above and below; the row is 52dp, never a tall stacked card.
+ */
 @Composable
-private fun SkillsNavRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun SkillsNavRow(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(AstryxRadiusContainer),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(52.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            Modifier.fillMaxSize().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(icon, contentDescription = null, tint = PocketOrange, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 10.5.sp, lineHeight = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -338,8 +352,8 @@ fun SkillsScreen(
                 SkillSubScreen.FIND -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(padding),
-                        contentPadding = PaddingValues(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         // GitHub search has its own box here; the entry
                         // box filters installed skills only.
@@ -356,7 +370,7 @@ fun SkillsScreen(
                                 Button(
                                     onClick = { onSearch(githubQuery) },
                                     enabled = githubQuery.trim().length >= 2 && !busy,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    modifier = Modifier.fillMaxWidth().height(40.dp),
                                     shape = RoundedCornerShape(8.dp),
                                     colors = pocketCtaColors(),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -390,10 +404,10 @@ fun SkillsScreen(
                                     Modifier.fillMaxWidth(),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 ) {
-                                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
                                             Text(result.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(result.description, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                            Text(result.description, fontSize = 10.5.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                             Text(result.repositoryUrl, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Button(
@@ -420,8 +434,8 @@ fun SkillsScreen(
                 SkillSubScreen.ADD -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(padding),
-                        contentPadding = PaddingValues(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         // GitHub URL: scan the repo before installing, or
                         // import it directly.
@@ -444,7 +458,7 @@ fun SkillsScreen(
                                             githubUrl = ""
                                         },
                                         enabled = githubUrl.startsWith("https://github.com/") && !busy && !scanBusy,
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        modifier = Modifier.weight(1f).height(40.dp),
                                         shape = RoundedCornerShape(8.dp),
                                         colors = pocketCtaColors(),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -461,7 +475,7 @@ fun SkillsScreen(
                                             githubUrl = ""
                                         },
                                         enabled = githubUrl.startsWith("https://github.com/") && !busy && !scanBusy,
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        modifier = Modifier.weight(1f).height(40.dp),
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                     ) {
@@ -488,7 +502,7 @@ fun SkillsScreen(
                                 OutlinedButton(
                                     onClick = { zipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                                     enabled = !busy,
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    modifier = Modifier.weight(1f).height(40.dp),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 ) {
@@ -499,7 +513,7 @@ fun SkillsScreen(
                                 OutlinedButton(
                                     onClick = { folderLauncher.launch(null) },
                                     enabled = !busy,
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    modifier = Modifier.weight(1f).height(40.dp),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 ) {
@@ -514,8 +528,8 @@ fun SkillsScreen(
                 SkillSubScreen.TEMPLATES -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(padding),
-                        contentPadding = PaddingValues(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         // §7.3–§7.8: the six built-in skill templates. Each installs
                         // a real SKILL.md that the agent actually gets as context.
@@ -523,50 +537,70 @@ fun SkillsScreen(
                             val isInstalled = installed.any { skill -> skill.name == template.name }
                             Card(
                                 Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             ) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        // SK-4: a leading green icon on each row.
-                                        Icon(
-                                            Icons.Default.Extension,
-                                            contentDescription = null,
-                                            tint = PocketOrange,
-                                            modifier = Modifier.size(28.dp),
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(templateDisplayName(template.name), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(template.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                        ) {
+                                // One compact row: icon and text centred as
+                                // one group, small Install button at the
+                                // side, no stacked bottom pill row.
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Default.Extension,
+                                        contentDescription = null,
+                                        tint = PocketOrange,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
-                                                template.folder,
-                                                fontSize = 10.5.sp,
+                                                templateDisplayName(template.name),
                                                 fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                fontSize = 13.sp,
+                                                lineHeight = 15.sp,
+                                                modifier = Modifier.weight(1f, fill = false),
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
+                                            Spacer(Modifier.width(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            ) {
+                                                Text(
+                                                    template.folder,
+                                                    fontSize = 9.5.sp,
+                                                    lineHeight = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
+                                        Text(
+                                            template.description,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (isInstalled) {
-                                            Text("Installed", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                        } else {
-                                            Button(
-                                                onClick = { installTemplate = template },
-                                                enabled = !busy,
-                                                colors = pocketCtaColors(),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                            ) { Text("Install", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                        }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (isInstalled) {
+                                        Text("Installed", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    } else {
+                                        Button(
+                                            onClick = { installTemplate = template },
+                                            enabled = !busy,
+                                            modifier = Modifier.height(32.dp),
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = pocketCtaColors(),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        ) { Text("Install", fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     }
                                 }
                             }
@@ -576,8 +610,8 @@ fun SkillsScreen(
                 SkillSubScreen.UPDATES -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(padding),
-                        contentPadding = PaddingValues(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         item {
                             Surface(
@@ -586,7 +620,7 @@ fun SkillsScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             ) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -604,7 +638,7 @@ fun SkillsScreen(
                                     OutlinedButton(
                                         onClick = onCheckUpdates,
                                         enabled = !busy,
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        modifier = Modifier.fillMaxWidth().height(40.dp),
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                     ) {
@@ -625,8 +659,8 @@ fun SkillsScreen(
                 SkillSubScreen.LIST -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding),
-                    contentPadding = PaddingValues(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // Installed filter only; GitHub search lives on Find skills.
                     item {
@@ -646,7 +680,7 @@ fun SkillsScreen(
                             Text(
                                 if (query.isBlank()) "Installed Agent Skills (${installed.size})"
                                 else "Installed Agent Skills (${filteredInstalled.size} of ${installed.size})",
-                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -675,11 +709,11 @@ fun SkillsScreen(
                     }
 
                     // Sub-screen rows: one row per screen, nothing else here.
-                    item { SkillsNavRow("Skill folders", "Organise skills into folders", onClick = { skillSub = SkillSubScreen.FOLDERS }) }
-                    item { SkillsNavRow("Find skills", "Search GitHub for new skills", onClick = { skillSub = SkillSubScreen.FIND }) }
-                    item { SkillsNavRow("Add skill", "GitHub URL, ZIP or folder", onClick = { skillSub = SkillSubScreen.ADD }) }
-                    item { SkillsNavRow("Built-in templates", "Six ready-made skills", onClick = { skillSub = SkillSubScreen.TEMPLATES }) }
-                    item { SkillsNavRow("Skill updates", "Auto-update and check now", onClick = { skillSub = SkillSubScreen.UPDATES }) }
+                    item { SkillsNavRow("Skill folders", "Organise skills into folders", Icons.Default.FolderOpen, onClick = { skillSub = SkillSubScreen.FOLDERS }) }
+                    item { SkillsNavRow("Find skills", "Search GitHub for new skills", Icons.Default.Search, onClick = { skillSub = SkillSubScreen.FIND }) }
+                    item { SkillsNavRow("Add skill", "GitHub URL, ZIP or folder", Icons.Default.FileUpload, onClick = { skillSub = SkillSubScreen.ADD }) }
+                    item { SkillsNavRow("Built-in templates", "Six ready-made skills", Icons.Default.Extension, onClick = { skillSub = SkillSubScreen.TEMPLATES }) }
+                    item { SkillsNavRow("Skill updates", "Auto-update and check now", Icons.Default.Refresh, onClick = { skillSub = SkillSubScreen.UPDATES }) }
 
                     // Empty installed list: the nav rows above are the way in.
                     if (!busy && installed.isEmpty()) {
@@ -758,12 +792,12 @@ private fun SkillDetailScreen(
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(templateDisplayName(skill.name), fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text(templateDisplayName(skill.name), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         if (lead.isNotBlank()) {
-            Text(lead, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(lead, fontSize = 12.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (rows.isNotEmpty()) {
             Text("What it can do", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -798,36 +832,43 @@ private fun SkillDetailScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Builder", "Tester", "Conzyx project").forEach { chip ->
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
                     Text(
                         chip,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = onUse,
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(8.dp),
-            colors = pocketCtaColors(),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Use skill", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Button(
-            onClick = onRemove,
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(8.dp),
-            colors = darkButtonColors(),
-        ) {
-            Text("Remove", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Button(
+                onClick = onUse,
+                enabled = !busy,
+                modifier = Modifier.weight(1f).height(40.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = pocketCtaColors(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                Text("Use skill", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(
+                onClick = onRemove,
+                enabled = !busy,
+                modifier = Modifier.weight(1f).height(40.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = darkButtonColors(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                Text("Remove", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -843,23 +884,23 @@ private fun SkillFoldersScreen(
 ) {
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(folders, key = { "folder:$it" }) { folder ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(13.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(24.dp))
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = PocketOrange, modifier = Modifier.size(20.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(folder, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(folder, fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             folderSubtitle(folder, folderCounts[folder] ?: 0),
                             fontSize = 12.sp,
@@ -938,49 +979,77 @@ private fun SkillCard(
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(
             Modifier
-                .padding(14.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
                 .alpha(if (skill.enabled) 1f else 0.45f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // SK-4: a leading green icon on each row (HTML `.ic.g`).
                 Icon(
                     Icons.Default.Extension,
                     contentDescription = null,
                     tint = PocketOrange,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(22.dp),
                 )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    templateDisplayName(skill.name),
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                    Text(
+                        templateDisplayName(skill.name),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        lineHeight = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        skill.description,
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 Switch(
                     checked = skill.enabled,
                     onCheckedChange = onToggleEnabled,
                     enabled = !busy,
                 )
             }
-            Text(skill.description, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-            Text(skill.source, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth().height(32.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Text(
+                    skill.source,
+                    fontSize = 9.5.sp,
+                    lineHeight = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (updateAvailable && skill.source.startsWith("https://github.com/", ignoreCase = true)) {
-                    TextButton(onClick = onUpdate, enabled = !busy) { Text("Update", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    TextButton(
+                        onClick = onUpdate,
+                        enabled = !busy,
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("Update", fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
-                TextButton(onClick = onExport, enabled = !busy) { Text("Export", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                IconButton(onClick = onRemove, enabled = !busy, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove skill", modifier = Modifier.size(18.dp))
+                TextButton(
+                    onClick = onExport,
+                    enabled = !busy,
+                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) { Text("Export", fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                IconButton(onClick = onRemove, enabled = !busy, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Delete, contentDescription = "Remove skill", modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -1002,7 +1071,7 @@ private fun SkillScanReportCard(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         border = BorderStroke(1.dp, verdictColor.copy(alpha = 0.4f)),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     if (report.isSkill) Icons.Default.CheckCircle else Icons.Default.Warning,
@@ -1080,7 +1149,7 @@ private fun SkillScanReportCard(
                     Button(
                         onClick = onInstall,
                         enabled = !busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        modifier = Modifier.weight(1f).height(40.dp),
                         shape = RoundedCornerShape(8.dp),
                         colors = pocketCtaColors(),
                     ) {
@@ -1091,10 +1160,10 @@ private fun SkillScanReportCard(
                         OutlinedButton(
                             onClick = onInstallRelease,
                             enabled = !busy,
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            modifier = Modifier.weight(1f).height(40.dp),
                             shape = RoundedCornerShape(8.dp),
                         ) {
-                            Text("Install ${release.tag}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Release", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1161,19 +1230,19 @@ private fun BuiltinSkillInstallDialog(
             }
         },
         confirmButton = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { onInstall(folder) },
                     enabled = !busy,
                     colors = pocketCtaColors(),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier = Modifier.weight(1f).height(40.dp),
                     shape = RoundedCornerShape(8.dp),
                 ) {
-                    Text("Install skill", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Install", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier = Modifier.weight(1f).height(40.dp),
                     shape = RoundedCornerShape(8.dp),
                     colors = darkButtonColors(),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
