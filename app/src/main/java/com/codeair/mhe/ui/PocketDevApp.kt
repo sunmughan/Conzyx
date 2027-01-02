@@ -4490,6 +4490,8 @@ private fun HomeScreen(
                     focusMode = focusMode,
                 )
                 showYouTubeBrief = false
+                homeKeyboard?.hide()
+                homeFocus.clearFocus()
                 onStartPrompt(videoPrompt)
             },
         )
@@ -8293,6 +8295,8 @@ private fun ChatTab(
     var mentionQuery by remember { mutableStateOf<String?>(null) }
     var activeCommentTarget by remember { mutableStateOf<Triple<String, String?, String>?>(null) }
     val chatScope = rememberCoroutineScope()
+    val chatKeyboard = LocalSoftwareKeyboardController.current
+    val chatFocus = LocalFocusManager.current
 
     if (showYouTubeDialog) {
         YouTubeVideoDialog(
@@ -8306,6 +8310,8 @@ private fun ChatTab(
                 )
                 onSend(videoPrompt)
                 prompt = ""
+                chatKeyboard?.hide()
+                chatFocus.clearFocus()
             },
         )
     }
@@ -8871,8 +8877,6 @@ private fun ChatTab(
                 }
 
                 val canSend = prompt.isNotBlank() || pendingAttachments.isNotEmpty()
-                val chatKeyboard = LocalSoftwareKeyboardController.current
-                val chatFocus = LocalFocusManager.current
 
                 // Issue 10: /skill autocomplete. Shows while the skill name
                 // is being typed; a tap fills the name so the task can be
