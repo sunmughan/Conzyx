@@ -80,8 +80,8 @@ class HeaderOrderAuditTest {
         root.walkTopDown().filter { it.extension == "kt" }.forEach { file ->
             callSites += Regex("ConzyxHeader\\(").findAll(file.readText()).count()
         }
-        // 21 call sites plus the ConzyxHeader definition itself.
-        assertEquals(22, callSites)
+        // 18 call sites plus the ConzyxHeader definition itself.
+        assertEquals(19, callSites)
     }
 
     @Test
@@ -186,6 +186,8 @@ class HeaderOrderAuditTest {
         assertFalse(drawer.contains("DrawerNavItem(\"Conzyx\""))
         assertFalse(drawer.contains("DrawerNavItem(\"GitHub\""))
         assertFalse(drawer.contains("DrawerNavItem(\"Terminal\""))
+        assertFalse(drawer.contains("DrawerNavItem(\"My Tricks\""))
+        assertFalse(pocket.contains("RootScreen.TRICKS"))
         val chatIndex = drawer.indexOf("DrawerNavItem(\"Chat\", Icons.AutoMirrored.Filled.Chat")
         assertTrue(chatIndex >= 0)
         assertTrue(chatIndex < drawer.indexOf("DrawerNavItem(\"Projects\""))

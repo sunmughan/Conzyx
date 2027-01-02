@@ -29,12 +29,4 @@ class NotificationEventGateTest {
         )
     }
 
-    @Test
-    fun `streak reminder fires only in the evening, once a day, when enabled`() {
-        assertTrue(shouldSendStreakReminder(hourOfDay = 19, ranTrickToday = false, remindedToday = false, enabled = true))
-        assertFalse(shouldSendStreakReminder(hourOfDay = 10, ranTrickToday = false, remindedToday = false, enabled = true))
-        assertFalse(shouldSendStreakReminder(hourOfDay = 19, ranTrickToday = true, remindedToday = false, enabled = true))
-        assertFalse(shouldSendStreakReminder(hourOfDay = 19, ranTrickToday = false, remindedToday = true, enabled = true))
-        assertFalse(shouldSendStreakReminder(hourOfDay = 19, ranTrickToday = false, remindedToday = false, enabled = false))
-    }
 }

@@ -477,10 +477,10 @@ fun DeleteAccountDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Aligned with the Account section's warning card (SE-8):
-                // what is deleted is projects, checkpoints, skills and
-                // tricks — not the Firebase identity wording.
+                // what is deleted is projects, checkpoints and skills,
+                // not the Firebase identity wording.
                 Text(
-                    "Deletes your projects, checkpoints, skills and tricks. This cannot be undone.",
+                    "Deletes your projects, checkpoints and skills. This cannot be undone.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (isEmailProvider) {

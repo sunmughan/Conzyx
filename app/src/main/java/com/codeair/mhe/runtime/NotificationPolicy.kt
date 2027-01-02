@@ -10,12 +10,11 @@ package com.codeair.mhe.runtime
 object NotificationPolicy {
     enum class Delivery { ALERT, SILENT }
 
-    /** The five per-event toggles in Settings → Notifications. */
+    /** The per-event toggles in Settings → Notifications. */
     enum class NotificationEvent {
         RUN_FINISHED,
         RUN_NEEDS_INPUT,
         WORKFLOW_RESULT,
-        TRICK_STREAK_REMINDER,
         TEAM_UPDATES,
     }
 

@@ -216,7 +216,6 @@ fun SettingsScreen(
     onTogglePermissionPolicy: (com.codeair.mhe.security.PermissionCategory, Boolean) -> Unit = { _, _ -> },
     onClearSecurityAuditLogs: () -> Unit = {},
     onReplayAppTour: () -> Unit = {},
-    onOpenTricks: () -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onNewChat: () -> Unit = {},
     onConnectGitHub: () -> Unit = {},
@@ -376,10 +375,6 @@ fun SettingsScreen(
         ) {
             if (expanded == null) {
                 item {
-                    val headerTricksStore = remember { TricksStore(context) }
-                    val headerTricks = remember { headerTricksStore.loadTricks() }
-                    val headerRunDays = remember { headerTricksStore.loadRunDays() }
-                    val headerStreak = currentStreak(headerRunDays)
                     val headerUser = authViewModel?.authState?.collectAsStateWithLifecycle()?.value?.let { auth ->
                         when (auth) {
                             is AuthState.Authenticated -> auth.user
@@ -391,7 +386,7 @@ fun SettingsScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenTricks() },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -421,19 +416,13 @@ fun SettingsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    "${headerTricks.size} tricks built, $headerStreak day trick streak",
+                                    headerUser?.email ?: "Local account",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     softWrap = false,
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
                         }
                     }
                 }
@@ -467,7 +456,7 @@ fun SettingsScreen(
                 item {
                     SettingsRow(
                         title = "Usage",
-                        subtitle = "Run history and trick streak",
+                        subtitle = "Run history",
                         icon = Icons.Default.Bolt,
                         onClick = { expanded = SettingsSection.USAGE },
                     )
@@ -671,7 +660,6 @@ fun SettingsScreen(
                                 var runFinishedOn by remember { mutableStateOf(appPrefs.notificationRunFinishedEnabled) }
                                 var runNeedsInputOn by remember { mutableStateOf(appPrefs.notificationRunNeedsInputEnabled) }
                                 var workflowResultOn by remember { mutableStateOf(appPrefs.notificationWorkflowResultEnabled) }
-                                var streakReminderOn by remember { mutableStateOf(appPrefs.notificationTrickStreakReminderEnabled) }
                                 var teamUpdatesOn by remember { mutableStateOf(appPrefs.notificationTeamUpdatesEnabled) }
                                 NotificationToggleRow(
                                     title = "Run finished",
@@ -690,12 +678,6 @@ fun SettingsScreen(
                                     subtitle = "Pass or fail from GitHub",
                                     checked = workflowResultOn,
                                     onCheckedChange = { appPrefs.notificationWorkflowResultEnabled = it; workflowResultOn = it },
-                                )
-                                NotificationToggleRow(
-                                    title = "Trick streak reminder",
-                                    subtitle = "Evening nudge if no trick yet",
-                                    checked = streakReminderOn,
-                                    onCheckedChange = { appPrefs.notificationTrickStreakReminderEnabled = it; streakReminderOn = it },
                                 )
                                 NotificationToggleRow(
                                     title = "Team updates",
@@ -772,45 +754,12 @@ fun SettingsScreen(
                     SettingsSection.USAGE -> {
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                val tricksStore = remember { TricksStore(context) }
-                                val tricks = remember { tricksStore.loadTricks() }
-                                val runDays = remember { tricksStore.loadRunDays() }
                                 val sessions = state.sessionHistory
                                 val nowMillis = System.currentTimeMillis()
                                 val todaySummary = todayRunSummary(sessions, nowMillis)
                                 val activeByProject = activeTimeByProject(sessions, nowMillis)
                                 val activeTotalMillis = activeByProject.sumOf { it.second }
                                 val longest = longestSession(sessions)
-                                val weekStripDays = weekDays()
-                                val todayEpochDay = nowMillis / 86_400_000L
-                                    // Tricks built (SE-10): the count is a badge, not plain text.
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text("Tricks built", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                        ) {
-                                            Text(
-                                                "${tricks.size} tricks",
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        "Across all your projects",
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                     // Today (10.18): real counts from today's sessions only.
                                     // "Today" is its own label (SE-11); "Agent runs" is a
                                     // standalone row below it.
@@ -856,37 +805,6 @@ fun SettingsScreen(
                                             }
                                         }
                                     }
-                                    // Trick streak this week (10.20): real done days.
-                                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text("Trick streak this week", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                            weekStripDays.forEachIndexed { index, day ->
-                                                val ran = day in runDays
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(34.dp)
-                                                        .background(
-                                                            color = if (ran) PocketOrange else MaterialTheme.colorScheme.surface,
-                                                            shape = RoundedCornerShape(9.dp),
-                                                        )
-                                                        .border(
-                                                            width = 1.dp,
-                                                            color = if (day == todayEpochDay && !ran) PocketOrange else MaterialTheme.colorScheme.outline,
-                                                            shape = RoundedCornerShape(9.dp),
-                                                        ),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        weekDayLetters[index],
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (ran) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
                                     // Longest run (10.21): the real longest recorded session.
                                     Row(
                                         Modifier.fillMaxWidth().padding(vertical = 5.dp),
@@ -903,11 +821,6 @@ fun SettingsScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Text(
-                                        "Build or run a trick each day to keep your trick streak going.",
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                             }
                         }
                     }
@@ -3168,7 +3081,7 @@ private fun AccountSectionContent(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Delete account", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                 Text(
-                    "Deletes your projects, checkpoints, skills and tricks. This cannot be undone.",
+                    "Deletes your projects, checkpoints and skills. This cannot be undone.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

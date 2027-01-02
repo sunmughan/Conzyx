@@ -367,19 +367,9 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getBoolean("notification_workflow_result_enabled", true)
         set(value) { preferences.edit().putBoolean("notification_workflow_result_enabled", value).commit() }
 
-    var notificationTrickStreakReminderEnabled: Boolean
-        get() = preferences.getBoolean("notification_trick_streak_reminder_enabled", false)
-        set(value) { preferences.edit().putBoolean("notification_trick_streak_reminder_enabled", value).commit() }
-
     var notificationTeamUpdatesEnabled: Boolean
         get() = preferences.getBoolean("notification_team_updates_enabled", false)
         set(value) { preferences.edit().putBoolean("notification_team_updates_enabled", value).commit() }
-
-    /** Epoch day of the last trick-streak evening reminder, so the watchdog
-     * nudges at most once a day. */
-    var lastTrickStreakReminderDay: Long
-        get() = preferences.getLong("last_trick_streak_reminder_day", -1L)
-        set(value) { preferences.edit().putLong("last_trick_streak_reminder_day", value).commit() }
 
     /** Offline CI bundle (More → Offline CI): the last real check run, so
      * steps 3–4 report what actually ran instead of permanent placeholders. */

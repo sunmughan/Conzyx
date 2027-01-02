@@ -109,7 +109,6 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
@@ -368,7 +367,6 @@ private enum class RootScreen(val label: String, val icon: ImageVector) {
     PROJECTS("Projects", Icons.Default.Folder),
     AGENT("Agent", Icons.Default.SmartToy),
     SKILLS("Skills", Icons.Default.Extension),
-    TRICKS("Tricks", Icons.Default.Bolt),
     SETTINGS("Settings", Icons.Default.Settings),
 }
 private enum class WorkspaceTab(val label: String, val icon: ImageVector) {
@@ -2566,10 +2564,7 @@ private fun formatDownloadBytes(bytes: Long): String =
     if (bytes < 1_048_576) "${bytes / 1024} KB" else formatMegabytes(bytes)
 
 @OptIn(ExperimentalMaterial3Api::class)
-// Artifact Drawer: avatar + name + close, "Conzyx" title, Home / Agents /
-// GitHub destinations, My Tricks with the real
-// count badge, Daily hours from real per-day usage, real trick streak with
-// week strip and subtitle, Trick of the day, and Recents from sessionHistory.
+// Drawer: Chat first, destinations, Daily hours, and Recents.
 /** One item inside a screen's three-dot menu. */
 data class HeaderMenuItem(
     val label: String,
@@ -2807,13 +2802,6 @@ private fun ConzyxDrawer(
     pendingApproval: Boolean = false,
     onOpenApproval: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val store = remember { TricksStore(context) }
-    val tricks = remember { store.loadTricks() }
-    val runDays = remember { store.loadRunDays() }
-    val streak = currentStreak(runDays)
-    val week = weekDays()
-    val trickOfDay = tricks.firstOrNull { it.enabled } ?: tricks.firstOrNull()
     var drawerSearchOpen by remember { mutableStateOf(false) }
     var drawerSearchQuery by remember { mutableStateOf("") }
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background) {
@@ -2836,7 +2824,6 @@ private fun ConzyxDrawer(
             DrawerNavItem("Agents", Icons.Default.SmartToy, currentScreen == RootScreen.AGENT) { onNavigate(RootScreen.AGENT); onClose() }
             DrawerNavItem("Browser", Icons.Default.Language, false) { onOpenBrowser(); onClose() }
             DrawerNavItem("Skills", Icons.Default.Extension, currentScreen == RootScreen.SKILLS) { onNavigate(RootScreen.SKILLS); onClose() }
-            DrawerNavItem("My Tricks", Icons.Default.Bolt, currentScreen == RootScreen.TRICKS, badge = tricks.size.toString()) { onNavigate(RootScreen.TRICKS); onClose() }
             DrawerNavItem("Meta bridge", Icons.Default.SmartToy, false) { onOpenMetaBridge(); onClose() }
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(20.dp))
@@ -2888,61 +2875,6 @@ private fun ConzyxDrawer(
                         Spacer(Modifier.width(6.dp))
                         Surface(shape = RoundedCornerShape(10.dp), color = PocketOrange) {
                             Text(dailyHoursText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF241107), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("🔥 $streak day trick streak", fontSize = 14.sp, color = PocketOrange, modifier = Modifier.weight(1f))
-                    }
-                    Text(
-                        "Build a trick daily to grow it",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        week.forEachIndexed { index, day ->
-                            val done = day in runDays
-                            Surface(
-                                shape = CircleShape,
-                                color = if (done) PocketOrange else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(28.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        weekDayLetters[index],
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (done) Color(0xFF241107) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    // Trick of the day always renders: the first enabled trick,
-                    // else the first trick, else the spec's default name.
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Trick of the day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(trickOfDay?.name ?: "Repo watcher trick", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.clickable { onNavigate(RootScreen.TRICKS); onClose() },
-                            ) {
-                                Text("Try it", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), maxLines = 1, softWrap = false)
-                            }
                         }
                     }
                 }
@@ -3237,10 +3169,8 @@ private fun RootScreenHost(
                     onNewChat = viewModel::createQuickProject,
                 )
                 }
-                RootScreen.TRICKS -> TricksScreen(onOpenDrawer = onOpenDrawer)
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
-                    onOpenTricks = { onSelectScreen(RootScreen.TRICKS) },
                     onConnectGitHub = viewModel::startGitHubLogin,
                     onOpenGitHub = {
                         val project = state.activeProject

@@ -31,7 +31,6 @@ object NotificationCoordinator {
     const val REMOTE_GROUP_SUMMARY_ID = 44
     const val RESUME_REMINDER_NOTIFICATION_ID = 45
     const val APP_UPDATE_NOTIFICATION_ID = 46
-    const val TRICK_STREAK_REMINDER_NOTIFICATION_ID = 47
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -219,34 +218,6 @@ object NotificationCoordinator {
             NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Sessions waiting to resume")
-                .setContentText(detail)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
-                .setContentIntent(openAppIntent(context))
-                .setAutoCancel(true)
-                .setGroup(RESULT_GROUP_KEY)
-                .setSilent(silent)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_DEFAULT)
-                .build(),
-        )
-    }
-
-    /**
-     * Evening trick-streak nudge, fired by SessionWatchdogWorker only when
-     * no trick ran today and the "Trick streak reminder" toggle is on.
-     * A distinct id from the result slot (42), so it never overwrites the
-     * latest task result. Silent during quiet hours like any other
-     * non-failure result.
-     */
-    fun postTrickStreakReminder(context: Context) {
-        ensureChannels(context)
-        val silent = isQuietNow(context)
-        val detail = "No trick yet today. Build or run a trick to keep your trick streak going."
-        context.getSystemService(NotificationManager::class.java).notify(
-            TRICK_STREAK_REMINDER_NOTIFICATION_ID,
-            NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Trick streak reminder")
                 .setContentText(detail)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
                 .setContentIntent(openAppIntent(context))
