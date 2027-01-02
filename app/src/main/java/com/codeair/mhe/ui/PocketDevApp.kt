@@ -23,6 +23,7 @@ import com.codeair.mhe.BuildConfig
 import com.codeair.mhe.R
 import com.codeair.mhe.agent.AgentChatController
 import com.codeair.mhe.browser.AgentBrowserAttachState
+import com.codeair.mhe.browser.BrowserControlState
 import com.codeair.mhe.ui.navigation.OverlayScreen
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -6094,6 +6095,8 @@ private fun WorkspaceScreen(
     // the bottom Browser nav both land on the attached tab through this.
     val agentDrive by (viewModel?.agentBrowserDrive?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf<AgentBrowserAttachState?>(null) })
+    val browserControl by (viewModel?.browserControl?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf<BrowserControlState?>(null) })
     // Bumped every time the user asks to jump to the live browser tab; the
     // browser screen focuses the tab whose URL matches agentDrive.tabUrl.
     var focusAttachedTabTick by remember { mutableIntStateOf(0) }
@@ -6660,6 +6663,12 @@ private fun WorkspaceScreen(
                         .count { it != state.activeProject?.id },
                     onTerminalInput = { viewModel?.sendAgentTerminalInput(it) },
                     onTerminalStop = { viewModel?.stopAgentTerminal() },
+                    liveBrowserAttach = agentDrive,
+                    liveBrowserControl = browserControl,
+                    onTakeOverBrowser = { viewModel?.takeOverBrowserTab() },
+                    onStopBrowser = { viewModel?.stopBrowserTab() },
+                    onResumeBrowser = { viewModel?.resumeBrowserTab() },
+                    onOpenFullBrowser = openLiveBrowserTab,
                 )
                 WorkspaceTab.COMMAND -> CommandCenterScreen(
                     state = state,
@@ -6844,6 +6853,9 @@ private fun WorkspaceScreen(
                     agentDrive = viewModel?.agentBrowserDrive?.collectAsStateWithLifecycle()?.value,
                     focusAttachedTabTick = focusAttachedTabTick,
                     onTakeOverBrowserTab = { viewModel?.takeOverBrowserTab() },
+                    browserControl = browserControl,
+                    onStopBrowserTab = { viewModel?.stopBrowserTab() },
+                    onResumeBrowserTab = { viewModel?.resumeBrowserTab() },
                     // Meta Automation login flow: navigate once to the login
                     // page, then clear the request.
                     openUrlRequest = metaAutomationUrlRequest,
@@ -6855,7 +6867,7 @@ private fun WorkspaceScreen(
                 // tab content while the agent drives a browser tab. Tap jumps
                 // straight to the live tab. Hidden on PREVIEW itself, where
                 // the attached tab is already showing.
-                if (agentDrive != null && selectedTab != WorkspaceTab.PREVIEW) {
+                if ((agentDrive != null || browserControl != null) && selectedTab != WorkspaceTab.PREVIEW && selectedTab != WorkspaceTab.CHAT) {
                     Surface(
                         onClick = openLiveBrowserTab,
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
@@ -7977,6 +7989,12 @@ private fun ChatTab(
     otherTerminalRunning: Int = 0,
     onTerminalInput: (String) -> Unit = {},
     onTerminalStop: () -> Unit = {},
+    liveBrowserAttach: AgentBrowserAttachState? = null,
+    liveBrowserControl: BrowserControlState? = null,
+    onTakeOverBrowser: () -> Unit = {},
+    onStopBrowser: () -> Unit = {},
+    onResumeBrowser: () -> Unit = {},
+    onOpenFullBrowser: () -> Unit = {},
 ) {
     val view = LocalView.current
     // Keep the screen on while the selected agent is working in this chat. Released automatically
@@ -8306,7 +8324,7 @@ private fun ChatTab(
                 // to throw IllegalArgumentException and kill the app). The index
                 // suffix guarantees uniqueness; the id prefix keeps item identity
                 // stable for the append-only chat list.
-                if (messages.isEmpty() && !isRunning && liveProcess.isEmpty() && !thinkingActive && approval == null) {
+                if (messages.isEmpty() && !isRunning && liveProcess.isEmpty() && !thinkingActive && approval == null && liveBrowserAttach == null && liveBrowserControl == null) {
                     item {
                         // Artifact Home empty state: title plus starter chips
                         // that fill the composer when tapped.
@@ -8451,6 +8469,18 @@ private fun ChatTab(
                                 ) { Text("Stop run", color = MaterialTheme.colorScheme.error) }
                             }
                         }
+                    }
+                }
+                if (liveBrowserAttach != null || liveBrowserControl != null) {
+                    item(key = "live-browser-card") {
+                        LiveBrowserCard(
+                            attach = liveBrowserAttach,
+                            control = liveBrowserControl,
+                            onTakeOver = onTakeOverBrowser,
+                            onStop = onStopBrowser,
+                            onResume = onResumeBrowser,
+                            onOpenFullBrowser = onOpenFullBrowser,
+                        )
                     }
                 }
                 // A recorded task outcome means the task is finished: a stale

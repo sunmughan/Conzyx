@@ -64,6 +64,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
 import com.codeair.mhe.browser.AgentBrowserAttachState
+import com.codeair.mhe.browser.BrowserControlMode
+import com.codeair.mhe.browser.BrowserControlState
+import com.codeair.mhe.browser.BrowserRamProbe
+import com.codeair.mhe.browser.BrowserWindowManager
+import com.codeair.mhe.browser.VaultAutofill
+import com.codeair.mhe.browser.VaultPromptKind
+import com.codeair.mhe.browser.buildMaskScript
+import com.codeair.mhe.browser.canOpenBrowserWindow
+import com.codeair.mhe.data.WebVault
 import com.codeair.mhe.data.AppPreferences
 import com.codeair.mhe.visual.*
 import com.codeair.mhe.visual.ui.VisualComparisonViewer
@@ -205,7 +214,13 @@ private val UnsetSaveVisualSnapshot: (android.graphics.Bitmap, String, String, (
     { _, _, _, _ -> }
 
 @Composable
-private fun AgentDriveBanner(tabLabel: String, onTakeOver: () -> Unit) {
+private fun AgentDriveBanner(
+    tabLabel: String,
+    mode: BrowserControlMode,
+    onTakeOver: () -> Unit,
+    onStop: () -> Unit,
+    onResume: () -> Unit,
+) {
     Surface(
         color = PocketOrange.copy(alpha = 0.16f),
         border = BorderStroke(1.dp, PocketOrange.copy(alpha = 0.65f)),
@@ -226,32 +241,60 @@ private fun AgentDriveBanner(tabLabel: String, onTakeOver: () -> Unit) {
             )
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Agent is controlling this tab",
+                    when (mode) {
+                        BrowserControlMode.AGENT -> "Agent is controlling this tab"
+                        BrowserControlMode.USER -> "You took over this tab"
+                        BrowserControlMode.STOPPED -> "Agent stopped"
+                    },
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     color = PocketOrange,
                 )
                 Text(
-                    tabLabel.ifBlank { "Watching live. Tap anywhere or Take over to reclaim control." },
+                    tabLabel.ifBlank {
+                        when (mode) {
+                            BrowserControlMode.AGENT -> "Watching live. Tap anywhere or Take Over to reclaim control."
+                            BrowserControlMode.USER -> "Agent is paused. Resume hands the tab back."
+                            BrowserControlMode.STOPPED -> "Resume to allow the agent to attach again."
+                        }
+                    },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Button(
-                onClick = onTakeOver,
-                colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            ) {
-                Text("Take over", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            if (mode == BrowserControlMode.AGENT) {
+                Button(
+                    onClick = onTakeOver,
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text("Take Over", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = onStop) {
+                    Text("Stop", fontSize = 12.sp)
+                }
+            } else {
+                Button(
+                    onClick = onResume,
+                    colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text("Resume", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                if (mode == BrowserControlMode.USER) {
+                    TextButton(onClick = onStop) {
+                        Text("Stop", fontSize = 12.sp)
+                    }
+                }
             }
         }
     }
 }
 
 /** Browser sub-screens: one focused screen at a time, back always returns to BROWSER. */
-private enum class BrowserSubScreen { BROWSER, TABS, HISTORY, VIEWPORT, PAGE_TOOLS }
+private enum class BrowserSubScreen { BROWSER, TABS, HISTORY, VIEWPORT, PAGE_TOOLS, VAULT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -288,6 +331,9 @@ fun PreviewTab(
     // agentDrive.tabUrl; it never navigates the attached page itself.
     focusAttachedTabTick: Int = 0,
     onTakeOverBrowserTab: () -> Unit = {},
+    browserControl: BrowserControlState? = null,
+    onStopBrowserTab: () -> Unit = {},
+    onResumeBrowserTab: () -> Unit = {},
     // Meta Automation login flow: a one-shot URL to open in the active tab
     // (e.g. the Threads / Freelancer login page). Consumed exactly once.
     openUrlRequest: String? = null,
@@ -331,7 +377,6 @@ fun PreviewTab(
     var webView by remember { mutableStateOf<WebView?>(null) }
     val canGoBack = remember { mutableStateOf(false) }
     val canGoForward = remember { mutableStateOf(false) }
-    var lastLoadedUrl by remember(activeTabId) { mutableStateOf<String?>(null) }
 
     // UI overlays & sheets
     var subScreen by rememberSaveable { mutableStateOf(BrowserSubScreen.BROWSER) }
@@ -347,9 +392,38 @@ fun PreviewTab(
 
     val appPrefs = remember { AppPreferences(context) }
     val agentDriveAllowed = remember { appPrefs.agentBrowserDriveEnabled }
+    val controlMode = browserControl?.mode ?: BrowserControlMode.AGENT
+    // Guards block the user only while the agent is actually driving.
+    // After Take Over the same tab is fully the user's again.
+    val agentDriving = agentDrive != null && controlMode == BrowserControlMode.AGENT
     val takeOverBrowserTab: () -> Unit = {
         onTakeOverBrowserTab()
         Toast.makeText(context, "You took over the browser tab", Toast.LENGTH_SHORT).show()
+    }
+    val vaultPrompt by BrowserWindowManager.vaultPrompt.collectAsState()
+
+    LaunchedEffect(tabs, activeTabId) {
+        BrowserWindowManager.syncInfos(
+            tabs.map { tab ->
+                BrowserWindowManager.WindowInfo(
+                    id = tab.id,
+                    url = tab.activeUrl ?: tab.url,
+                    title = tab.title,
+                    isActive = tab.id == activeTabId,
+                )
+            },
+        )
+    }
+
+    // Vault prompt probe: booleans only, exact domain, no value readback.
+    LaunchedEffect(currentTab.id, currentTab.activeUrl) {
+        while (true) {
+            val view = BrowserWindowManager.peekWebView(currentTab.id)
+            if (view != null) {
+                VaultAutofill.probe(context, currentTab.id, view, view.url)
+            }
+            kotlinx.coroutines.delay(3_000L)
+        }
     }
 
     // Find in Page state
@@ -366,7 +440,16 @@ fun PreviewTab(
     var customScriptText by remember { mutableStateOf("") }
     var scriptOutputText by remember { mutableStateOf<String?>(null) }
 
-    val openNewTab: (String?) -> Unit = { initialUrl ->
+    val openNewTab: (String?) -> Unit = openTab@{ initialUrl ->
+        val maxWindows = BrowserRamProbe.maxWindows(context)
+        if (!canOpenBrowserWindow(tabs.size, maxWindows)) {
+            Toast.makeText(
+                context,
+                "Window limit $maxWindows reached for this device RAM",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return@openTab
+        }
         val newId = java.util.UUID.randomUUID().toString()
         val normalized = initialUrl?.let { normalizePreviewUrl(it) }
         val newTab = BrowserTab(
@@ -383,6 +466,7 @@ fun PreviewTab(
     }
 
     val closeTab: (String) -> Unit = { tabIdToClose ->
+        BrowserWindowManager.closeWindow(tabIdToClose)
         if (tabs.size <= 1) {
             val resetId = java.util.UUID.randomUUID().toString()
             tabs = listOf(BrowserTab(id = resetId))
@@ -405,7 +489,7 @@ fun PreviewTab(
     // switching, closing or opening a tab navigates the live page away.
     val selectTab: (BrowserTab) -> Unit = { tab ->
         val attachedUrl = agentDrive?.tabUrl.orEmpty()
-        if (agentDrive != null && !isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
+        if (agentDriving && !isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
             Toast.makeText(context, "Agent is driving the live tab — take over first to switch tabs", Toast.LENGTH_SHORT).show()
         } else {
             activeTabId = tab.id
@@ -417,7 +501,7 @@ fun PreviewTab(
     val requestCloseTab: (String) -> Unit = { tabIdToClose ->
         val tab = tabs.find { it.id == tabIdToClose }
         val attachedUrl = agentDrive?.tabUrl.orEmpty()
-        if (agentDrive != null && tab != null && isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
+        if (agentDriving && tab != null && isAttachedTab(tab.url, tab.activeUrl, attachedUrl)) {
             Toast.makeText(context, "Agent is driving this tab — take over first to close it", Toast.LENGTH_SHORT).show()
         } else {
             closeTab(tabIdToClose)
@@ -425,7 +509,7 @@ fun PreviewTab(
     }
 
     val requestNewTab: () -> Unit = {
-        if (agentDrive != null) {
+        if (agentDriving) {
             Toast.makeText(context, "Agent is driving the live tab — take over first to open a new tab", Toast.LENGTH_SHORT).show()
         } else {
             openNewTab(null)
@@ -435,7 +519,7 @@ fun PreviewTab(
     val navigateTo: (String) -> Unit = nav@{ targetInput ->
         // Guard: while the agent drives the live tab, no navigation away
         // from it. The user takes over from the banner first, then drives.
-        if (agentDrive != null) {
+        if (agentDriving) {
             Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
             return@nav
         }
@@ -473,8 +557,8 @@ fun PreviewTab(
     // The request is consumed only after a navigation actually happened:
     // consuming it on the refused path would lose the login URL. Keyed on
     // agentDrive too, so taking over the tab re-runs the pending request.
-    LaunchedEffect(openUrlRequest, agentDrive) {
-        if (!openUrlRequest.isNullOrBlank() && agentDrive == null) {
+    LaunchedEffect(openUrlRequest, agentDrive, controlMode) {
+        if (!openUrlRequest.isNullOrBlank() && !agentDriving) {
             navigateTo(openUrlRequest!!)
             onOpenUrlRequestConsumed()
         }
@@ -499,17 +583,31 @@ fun PreviewTab(
         Toast.makeText(context, if (isInspectorActive) "DOM Inspector enabled: Tap element" else "DOM Inspector disabled", Toast.LENGTH_SHORT).show()
     }
 
+    // Mask first, snapshot second: a vault password must never land in a
+    // capture, even if the site revealed it with a show-password toggle.
+    val captureMasked: ((android.graphics.Bitmap?) -> Unit) -> Unit = { onCaptured ->
+        val view = webView
+        if (view == null) {
+            onCaptured(null)
+        } else {
+            view.evaluateJavascript(buildMaskScript()) {
+                onCaptured(VisualCaptureEngine.captureWebView(view))
+            }
+        }
+    }
+
     // Snapshot first, then the AI Visual Debugger dialog.
     val openAiDebugger: () -> Unit = {
         val targetUrl = currentTab.activeUrl.orEmpty().ifBlank { address }
-        val bmp = webView?.let { VisualCaptureEngine.captureWebView(it) }
-        if (bmp != null) {
-            effectiveOnSaveVisualSnapshot(bmp, "Visual Bug Snapshot", targetUrl) { snap ->
-                aiDebuggerSnapshot = snap
+        captureMasked { bmp ->
+            if (bmp != null) {
+                effectiveOnSaveVisualSnapshot(bmp, "Visual Bug Snapshot", targetUrl) { snap ->
+                    aiDebuggerSnapshot = snap
+                    showAiDebuggerDialog = true
+                }
+            } else {
                 showAiDebuggerDialog = true
             }
-        } else {
-            showAiDebuggerDialog = true
         }
     }
 
@@ -538,6 +636,189 @@ fun PreviewTab(
         }
     }
 
+
+    // One retained WebView per window, owned by BrowserWindowManager so
+    // the chat card previews the same live page and windows keep their
+    // state across tab switches. Configure runs once per window.
+    val windowWebView: (android.content.Context, BrowserTab) -> WebView = { ctx, tab ->
+        if (agentDriveAllowed) {
+            runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+        }
+        BrowserWindowManager.webViewFor(tab.id, ctx) { created ->
+            created.apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
+                    // Hardened: the browser has no legitimate use for
+                    // file:// URLs or http subresources on https pages.
+                    // (allowContentAccess stays on: the file chooser
+                    // hands the WebView content:// URIs for uploads.)
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
+                    settings.javaScriptCanOpenWindowsAutomatically = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+
+                    val initialUserAgent = if (tab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
+                    settings.userAgentString = initialUserAgent
+
+                    val cookieManager = CookieManager.getInstance()
+                    cookieManager.setAcceptCookie(true)
+                    cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                    setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+                        findMatchCurrent = activeMatchOrdinal + 1
+                        findMatchTotal = numberOfMatches
+                    }
+
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            loading = newProgress < 100
+                        }
+
+                        override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                            val msg = consoleMessage?.message() ?: return super.onConsoleMessage(consoleMessage)
+                            val domElement = DomInspectorEngine.parseDomElementMessage(msg)
+                            if (domElement != null) {
+                                onSetInspectedDomElement(domElement)
+                                Toast.makeText(context, "Selected ${domElement.displayName}", Toast.LENGTH_SHORT).show()
+                                return true
+                            }
+                            val consoleLog = DomInspectorEngine.parseConsoleMessage(msg)
+                            if (consoleLog != null) {
+                                onRecordConsoleLog(consoleLog)
+                                return true
+                            }
+                            val networkLog = DomInspectorEngine.parseNetworkMessage(msg)
+                            if (networkLog != null) {
+                                onRecordNetworkLog(networkLog)
+                                return true
+                            }
+                            if (msg.startsWith("MH_DOM_INSPECT:")) {
+                                val inspected = msg.removePrefix("MH_DOM_INSPECT:").trim()
+                                Toast.makeText(context, inspected, Toast.LENGTH_SHORT).show()
+                                return true
+                            }
+                            return super.onConsoleMessage(consoleMessage)
+                        }
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val target = request?.url ?: return false
+                            val scheme = target.scheme?.lowercase()
+                            if (scheme == "http" || scheme == "https" || scheme == "about") {
+                                val targetStr = target.toString()
+                                if (tab.id == activeTabId) address = targetStr
+                                BrowserWindowManager.markLoaded(tab.id, targetStr)
+                                tabs = tabs.map {
+                                    if (it.id == tab.id) it.copy(url = targetStr, activeUrl = targetStr) else it
+                                }
+                                return false
+                            }
+                            // Only well-known safe schemes may leave the
+                            // WebView. intent:// and other exotic schemes
+                            // used to fire ACTION_VIEW at arbitrary app
+                            // components; they are now blocked.
+                            if (scheme == "tel" || scheme == "mailto" || scheme == "sms") {
+                                return try {
+                                    val intent = Intent(Intent.ACTION_VIEW, target)
+                                    context.startActivity(intent)
+                                    true
+                                } catch (_: Exception) {
+                                    false
+                                }
+                            }
+                            return true
+                        }
+
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            super.onPageStarted(view, url, favicon)
+                            pageError = null
+                        }
+
+                        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                            super.onReceivedError(view, request, error)
+                            // Main-frame failures only: a broken image or
+                            // tracker must not blank the page with a banner.
+                            if (request?.isForMainFrame == true) {
+                                pageError = "Could not load this page: ${error?.description ?: "Network error"}"
+                            }
+                            if (request?.url != null) {
+                                onRecordNetworkLog(
+                                    NetworkLogEntry(
+                                        url = request.url.toString(),
+                                        method = request.method ?: "GET",
+                                        error = error?.description?.toString() ?: "Network error",
+                                        isFailed = true,
+                                    )
+                                )
+                            }
+                        }
+
+                        override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: android.webkit.WebResourceResponse?) {
+                            super.onReceivedHttpError(view, request, errorResponse)
+                            if (request?.isForMainFrame == true) {
+                                pageError = "Page failed to load (HTTP ${errorResponse?.statusCode ?: "error"})"
+                            }
+                            if (request?.url != null) {
+                                onRecordNetworkLog(
+                                    NetworkLogEntry(
+                                        url = request.url.toString(),
+                                        method = request.method ?: "GET",
+                                        statusCode = errorResponse?.statusCode,
+                                        statusText = errorResponse?.reasonPhrase,
+                                        isFailed = true,
+                                    )
+                                )
+                            }
+                        }
+
+                        override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                            super.onPageFinished(view, finishedUrl)
+                            view?.evaluateJavascript(DomInspectorEngine.buildDiagnosticsInterceptorScript(), null)
+                            if (isInspectorActive) {
+                                view?.evaluateJavascript(DomInspectorEngine.buildInspectorScript(true), null)
+                            }
+                            if (!finishedUrl.isNullOrBlank() && finishedUrl != "about:blank") {
+                                if (tab.id == activeTabId) address = finishedUrl
+                                BrowserWindowManager.markLoaded(tab.id, finishedUrl)
+                                val title = view?.title.orEmpty().ifBlank { finishedUrl }
+                                tabs = tabs.map {
+                                    if (it.id == tab.id) it.copy(
+                                        url = finishedUrl,
+                                        activeUrl = finishedUrl,
+                                        title = title.take(28),
+                                        canGoBack = view?.canGoBack() == true,
+                                        canGoForward = view?.canGoForward() == true,
+                                    ) else it
+                                }
+                                if (historyList.firstOrNull()?.url != finishedUrl) {
+                                    historyList = (listOf(BrowserHistoryItem(title, finishedUrl)) + historyList).take(50)
+                                }
+                            }
+                            if (tab.id == activeTabId) {
+                                canGoBack.value = view?.canGoBack() == true
+                                canGoForward.value = view?.canGoForward() == true
+                            }
+                        }
+                    }
+                val initialUrl = tab.activeUrl
+                if (!initialUrl.isNullOrBlank()) {
+                    BrowserWindowManager.markLoaded(tab.id, initialUrl)
+                    loadUrl(initialUrl)
+                } else {
+                    loadUrl("about:blank")
+                }
+            }
+        }
+    }
+
     BackHandler(enabled = canGoBack.value) {
         webView?.goBack()
     }
@@ -559,6 +840,7 @@ fun PreviewTab(
                     BrowserSubScreen.HISTORY -> "History"
                     BrowserSubScreen.VIEWPORT -> "Viewport"
                     BrowserSubScreen.PAGE_TOOLS -> "Page Tools"
+                    BrowserSubScreen.VAULT -> "Vault"
                 },
                 menuItems = listOf(
                     HeaderMenuItem("Tabs (${tabs.size})") { subScreen = BrowserSubScreen.TABS },
@@ -569,6 +851,7 @@ fun PreviewTab(
                     },
                     HeaderMenuItem("Viewport") { subScreen = BrowserSubScreen.VIEWPORT },
                     HeaderMenuItem("Page Tools") { subScreen = BrowserSubScreen.PAGE_TOOLS },
+                    HeaderMenuItem("Vault") { subScreen = BrowserSubScreen.VAULT },
                     HeaderMenuItem("Desktop site") { toggleDesktopSite() },
                     HeaderMenuItem(if (isBookmarked) "Remove bookmark" else "Bookmark page") { toggleBookmark() },
                     HeaderMenuItem("Zoom in") { webView?.zoomIn() },
@@ -630,7 +913,7 @@ fun PreviewTab(
                                     // reload would reset the page it is working on.
                                     IconButton(
                                         onClick = {
-                                            if (agentDrive != null) {
+                                            if (agentDriving) {
                                                 Toast.makeText(context, "Agent is driving this tab — take over first to reload", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 webView?.reload() ?: navigate()
@@ -750,7 +1033,7 @@ fun PreviewTab(
                             // while the agent drives the live tab, like Reload.
                             IconButton(
                                 onClick = {
-                                    if (agentDrive != null) {
+                                    if (agentDriving) {
                                         Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
                                     } else {
                                         webView?.goBack()
@@ -768,7 +1051,7 @@ fun PreviewTab(
                             }
                             IconButton(
                                 onClick = {
-                                    if (agentDrive != null) {
+                                    if (agentDriving) {
                                         Toast.makeText(context, "Agent is driving this tab — take over first to navigate", Toast.LENGTH_SHORT).show()
                                     } else {
                                         webView?.goForward()
@@ -876,6 +1159,20 @@ fun PreviewTab(
                                         onClick = {
                                             showMoreMenu = false
                                             subScreen = BrowserSubScreen.VIEWPORT
+                                        },
+                                    )
+
+                                    // Vault
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Text("Vault")
+                                            }
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            subScreen = BrowserSubScreen.VAULT
                                         },
                                     )
 
@@ -1180,18 +1477,13 @@ fun PreviewTab(
                         // devtools socket to attach to: keep a 1px WebView on
                         // about:blank behind the start page. The socket is
                         // per-process, so it exists as long as any WebView is alive.
-                        AndroidView(
-                            factory = { ctx ->
-                                if (agentDriveAllowed) {
-                                    runCatching { WebView.setWebContentsDebuggingEnabled(true) }
-                                }
-                                WebView(ctx).apply {
-                                    settings.javaScriptEnabled = true
-                                    loadUrl("about:blank")
-                                }
-                            },
-                            modifier = Modifier.size(1.dp),
-                        )
+                        key(currentTab.id) {
+                            AndroidView(
+                                factory = { ctx -> windowWebView(ctx, currentTab) },
+                                update = { current -> webView = current },
+                                modifier = Modifier.size(1.dp),
+                            )
+                        }
                     }
                 } else {
                     val isCustomViewport = activeViewportPreset.widthDp > 0
@@ -1199,11 +1491,72 @@ fun PreviewTab(
                     // composition; it is only attached below for custom viewports.
                     val customViewportScrollState = rememberScrollState()
                     Column(Modifier.weight(1f).fillMaxWidth()) {
-                        if (agentDrive != null) {
+                        if (agentDrive != null || browserControl != null) {
                             AgentDriveBanner(
-                                tabLabel = agentDrive?.tabTitle?.ifBlank { null } ?: agentDrive?.tabUrl.orEmpty(),
+                                tabLabel = agentDrive?.tabTitle?.ifBlank { null }
+                                    ?: browserControl?.tabTitle?.ifBlank { null }
+                                    ?: agentDrive?.tabUrl
+                                    ?: browserControl?.tabUrl.orEmpty(),
+                                mode = controlMode,
                                 onTakeOver = takeOverBrowserTab,
+                                onStop = onStopBrowserTab,
+                                onResume = onResumeBrowserTab,
                             )
+                        }
+                        vaultPrompt?.takeIf { it.windowId == currentTab.id }?.let { prompt ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        when (prompt.kind) {
+                                            VaultPromptKind.FILL -> "Saved login for ${prompt.domain}"
+                                            VaultPromptKind.SIGNUP -> "Generate password for ${prompt.domain}?"
+                                            VaultPromptKind.SAVE -> "Save login for ${prompt.domain}?"
+                                        },
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Button(
+                                        onClick = {
+                                            VaultAutofill.accept(
+                                                context,
+                                                prompt,
+                                                pauseAgent = { if (agentDrive != null) takeOverBrowserTab() },
+                                            )
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PocketOrange,
+                                            contentColor = Color.White,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            when (prompt.kind) {
+                                                VaultPromptKind.FILL -> "Fill"
+                                                VaultPromptKind.SIGNUP -> "Generate"
+                                                VaultPromptKind.SAVE -> "Save"
+                                            },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    TextButton(onClick = { VaultAutofill.skip() }) {
+                                        Text("Skip", fontSize = 12.sp)
+                                    }
+                                }
+                            }
                         }
                         pageError?.let { error ->
                             Surface(
@@ -1257,192 +1610,25 @@ fun PreviewTab(
                                 Modifier.fillMaxSize()
                             },
                         ) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    if (agentDriveAllowed) {
-                                        runCatching { WebView.setWebContentsDebuggingEnabled(true) }
-                                    }
-                                    WebView(ctx).apply {
-                                webView = this
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.databaseEnabled = true
-                                // Hardened: the browser has no legitimate use for
-                                // file:// URLs or http subresources on https pages.
-                                // (allowContentAccess stays on: the file chooser
-                                // hands the WebView content:// URIs for uploads.)
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = true
-                                settings.loadWithOverviewMode = true
-                                settings.useWideViewPort = true
-                                settings.setSupportZoom(true)
-                                settings.builtInZoomControls = true
-                                settings.displayZoomControls = false
-                                settings.javaScriptCanOpenWindowsAutomatically = true
-                                settings.mediaPlaybackRequiresUserGesture = false
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                settings.cacheMode = WebSettings.LOAD_DEFAULT
-
-                                val initialUserAgent = if (currentTab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
-                                settings.userAgentString = initialUserAgent
-
-                                val cookieManager = CookieManager.getInstance()
-                                cookieManager.setAcceptCookie(true)
-                                cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                                setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
-                                    findMatchCurrent = activeMatchOrdinal + 1
-                                    findMatchTotal = numberOfMatches
-                                }
-
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        loading = newProgress < 100
-                                    }
-
-                                    override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
-                                        val msg = consoleMessage?.message() ?: return super.onConsoleMessage(consoleMessage)
-                                        val domElement = DomInspectorEngine.parseDomElementMessage(msg)
-                                        if (domElement != null) {
-                                            onSetInspectedDomElement(domElement)
-                                            Toast.makeText(context, "Selected ${domElement.displayName}", Toast.LENGTH_SHORT).show()
-                                            return true
+                            key(currentTab.id) {
+                                AndroidView(
+                                    factory = { ctx -> windowWebView(ctx, currentTab) },
+                                    update = { current ->
+                                        webView = current
+                                        val desiredUserAgent = if (currentTab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
+                                        if (current.settings.userAgentString != desiredUserAgent) {
+                                            current.settings.userAgentString = desiredUserAgent
                                         }
-                                        val consoleLog = DomInspectorEngine.parseConsoleMessage(msg)
-                                        if (consoleLog != null) {
-                                            onRecordConsoleLog(consoleLog)
-                                            return true
+                                        if (targetUrl != BrowserWindowManager.lastLoadedUrl(currentTab.id)) {
+                                            BrowserWindowManager.markLoaded(currentTab.id, targetUrl)
+                                            current.loadUrl(targetUrl)
                                         }
-                                        val networkLog = DomInspectorEngine.parseNetworkMessage(msg)
-                                        if (networkLog != null) {
-                                            onRecordNetworkLog(networkLog)
-                                            return true
-                                        }
-                                        if (msg.startsWith("MH_DOM_INSPECT:")) {
-                                            val inspected = msg.removePrefix("MH_DOM_INSPECT:").trim()
-                                            Toast.makeText(context, inspected, Toast.LENGTH_SHORT).show()
-                                            return true
-                                        }
-                                        return super.onConsoleMessage(consoleMessage)
-                                    }
-                                }
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                        val target = request?.url ?: return false
-                                        val scheme = target.scheme?.lowercase()
-                                        if (scheme == "http" || scheme == "https" || scheme == "about") {
-                                            val targetStr = target.toString()
-                                            address = targetStr
-                                            lastLoadedUrl = targetStr
-                                            tabs = tabs.map {
-                                                if (it.id == activeTabId) it.copy(url = targetStr, activeUrl = targetStr) else it
-                                            }
-                                            return false
-                                        }
-                                        // Only well-known safe schemes may leave the
-                                        // WebView. intent:// and other exotic schemes
-                                        // used to fire ACTION_VIEW at arbitrary app
-                                        // components; they are now blocked.
-                                        if (scheme == "tel" || scheme == "mailto" || scheme == "sms") {
-                                            return try {
-                                                val intent = Intent(Intent.ACTION_VIEW, target)
-                                                context.startActivity(intent)
-                                                true
-                                            } catch (_: Exception) {
-                                                false
-                                            }
-                                        }
-                                        return true
-                                    }
-
-                                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                        super.onPageStarted(view, url, favicon)
-                                        pageError = null
-                                    }
-
-                                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
-                                        super.onReceivedError(view, request, error)
-                                        // Main-frame failures only: a broken image or
-                                        // tracker must not blank the page with a banner.
-                                        if (request?.isForMainFrame == true) {
-                                            pageError = "Could not load this page: ${error?.description ?: "Network error"}"
-                                        }
-                                        if (request?.url != null) {
-                                            onRecordNetworkLog(
-                                                NetworkLogEntry(
-                                                    url = request.url.toString(),
-                                                    method = request.method ?: "GET",
-                                                    error = error?.description?.toString() ?: "Network error",
-                                                    isFailed = true,
-                                                )
-                                            )
-                                        }
-                                    }
-
-                                    override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: android.webkit.WebResourceResponse?) {
-                                        super.onReceivedHttpError(view, request, errorResponse)
-                                        if (request?.isForMainFrame == true) {
-                                            pageError = "Page failed to load (HTTP ${errorResponse?.statusCode ?: "error"})"
-                                        }
-                                        if (request?.url != null) {
-                                            onRecordNetworkLog(
-                                                NetworkLogEntry(
-                                                    url = request.url.toString(),
-                                                    method = request.method ?: "GET",
-                                                    statusCode = errorResponse?.statusCode,
-                                                    statusText = errorResponse?.reasonPhrase,
-                                                    isFailed = true,
-                                                )
-                                            )
-                                        }
-                                    }
-
-                                    override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                        super.onPageFinished(view, finishedUrl)
-                                        view?.evaluateJavascript(DomInspectorEngine.buildDiagnosticsInterceptorScript(), null)
-                                        if (isInspectorActive) {
-                                            view?.evaluateJavascript(DomInspectorEngine.buildInspectorScript(true), null)
-                                        }
-                                        if (!finishedUrl.isNullOrBlank() && finishedUrl != "about:blank") {
-                                            address = finishedUrl
-                                            lastLoadedUrl = finishedUrl
-                                            val title = view?.title.orEmpty().ifBlank { finishedUrl }
-                                            tabs = tabs.map {
-                                                if (it.id == activeTabId) it.copy(
-                                                    url = finishedUrl,
-                                                    activeUrl = finishedUrl,
-                                                    title = title.take(28),
-                                                    canGoBack = view?.canGoBack() == true,
-                                                    canGoForward = view?.canGoForward() == true,
-                                                ) else it
-                                            }
-                                            if (historyList.firstOrNull()?.url != finishedUrl) {
-                                                historyList = (listOf(BrowserHistoryItem(title, finishedUrl)) + historyList).take(50)
-                                            }
-                                        }
-                                        canGoBack.value = view?.canGoBack() == true
-                                        canGoForward.value = view?.canGoForward() == true
-                                    }
-                                }
-                                lastLoadedUrl = targetUrl
-                                loadUrl(targetUrl)
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
-                        },
-                        update = { current ->
-                            webView = current
-                            val desiredUserAgent = if (currentTab.isDesktopMode) DESKTOP_USER_AGENT else MOBILE_CHROME_USER_AGENT
-                            if (current.settings.userAgentString != desiredUserAgent) {
-                                current.settings.userAgentString = desiredUserAgent
-                            }
-                            if (targetUrl != lastLoadedUrl) {
-                                lastLoadedUrl = targetUrl
-                                current.loadUrl(targetUrl)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
                         }
-                        if (agentDrive != null) {
+                        if (agentDriving) {
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
@@ -1477,6 +1663,9 @@ fun PreviewTab(
             BrowserSubScreen.VIEWPORT -> BrowserViewportScreen(
                 activePreset = activeViewportPreset,
                 onSelectPreset = { preset -> onSetViewportPreset(preset); subScreen = BrowserSubScreen.BROWSER },
+                onBack = { subScreen = BrowserSubScreen.BROWSER },
+            )
+            BrowserSubScreen.VAULT -> BrowserVaultScreen(
                 onBack = { subScreen = BrowserSubScreen.BROWSER },
             )
             BrowserSubScreen.PAGE_TOOLS -> BrowserPageToolsScreen(
@@ -1686,10 +1875,11 @@ fun PreviewTab(
             comparisonPair = visualComparisonPair,
             onCaptureSnapshot = { title ->
                 val targetUrl = currentTab.activeUrl.orEmpty().ifBlank { address }
-                val bmp = webView?.let { VisualCaptureEngine.captureWebView(it) }
-                if (bmp != null) {
-                    effectiveOnSaveVisualSnapshot(bmp, title, targetUrl) { snap ->
-                        Toast.makeText(context, "Captured snapshot: ${snap.title}", Toast.LENGTH_SHORT).show()
+                captureMasked { bmp ->
+                    if (bmp != null) {
+                        effectiveOnSaveVisualSnapshot(bmp, title, targetUrl) { snap ->
+                            Toast.makeText(context, "Captured snapshot: ${snap.title}", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             },
@@ -1855,6 +2045,126 @@ private fun BrowserNavRow(title: String, onClick: () -> Unit, trailing: (@Compos
 
 /** Tabs as a screen: list, switch, new, close. Tab state stays in PreviewTab. */
 @Composable
+
+/**
+ * Vault: logins stored only on this device (Android Keystore AES-GCM).
+ * Passwords are never shown here and never reach the agent.
+ */
+@Composable
+private fun BrowserVaultScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val vault = remember { WebVault(context) }
+    var entries by remember { mutableStateOf(vault.listEntries()) }
+    var domain by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "Stored only on this device. Agent never sees passwords. Autofill matches the exact domain only.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LazyColumn(
+            Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (entries.isEmpty()) {
+                item {
+                    Text(
+                        "No saved logins yet",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(entries, key = { "${it.domain}|${it.username}" }) { entry ->
+                Surface(
+                    shape = RoundedCornerShape(AstryxRadiusContainer),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = PocketOrange,
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.domain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            if (entry.username.isNotBlank()) {
+                                Text(
+                                    entry.username,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                vault.delete(entry.domain, entry.username)
+                                entries = vault.listEntries()
+                            },
+                        ) {
+                            Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = domain,
+            onValueChange = { domain = it },
+            label = { Text("Domain") },
+            placeholder = { Text("example.com") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = username,
+            onValueChange = { username = it },
+            label = { Text("Username") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Password") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = {
+                if (vault.save(domain, username, password)) {
+                    entries = vault.listEntries()
+                    domain = ""
+                    username = ""
+                    password = ""
+                    Toast.makeText(context, "Login saved", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Enter exact domain and password", Toast.LENGTH_SHORT).show()
+                }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.White),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Save login", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
 private fun BrowserTabsScreen(
     tabs: List<BrowserTab>,
     activeTabId: String,
@@ -1863,6 +2173,8 @@ private fun BrowserTabsScreen(
     onNewTab: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val tabsContext = LocalContext.current
+    val maxWindows = remember(tabs.size) { BrowserRamProbe.maxWindows(tabsContext) }
     Column(
         Modifier
             .fillMaxSize()
@@ -1921,6 +2233,11 @@ private fun BrowserTabsScreen(
                 }
             }
         }
+        Text(
+            "Windows ${tabs.size} of $maxWindows, set by device RAM",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Button(
             onClick = onNewTab,
             colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.White),

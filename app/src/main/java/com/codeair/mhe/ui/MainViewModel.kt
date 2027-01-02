@@ -21,9 +21,17 @@ import androidx.documentfile.provider.DocumentFile
 import com.codeair.mhe.files.SharedExport
 import com.codeair.mhe.agent.AgentChatController
 import com.codeair.mhe.browser.AgentBrowserAttachState
+import com.codeair.mhe.browser.BrowserControlState
+import com.codeair.mhe.browser.BrowserRamProbe
+import com.codeair.mhe.browser.BrowserWindowManager
 import com.codeair.mhe.browser.clearAgentBrowserAttachState
+import com.codeair.mhe.browser.clearBrowserControlState
+import com.codeair.mhe.browser.controlAfterStop
+import com.codeair.mhe.browser.controlAfterTakeOver
 import com.codeair.mhe.browser.readAgentBrowserAttachState
+import com.codeair.mhe.browser.readBrowserControlState
 import com.codeair.mhe.browser.refreshWebViewTargetFile
+import com.codeair.mhe.browser.writeBrowserControlState
 import com.codeair.mhe.agent.SharedContent
 import com.codeair.mhe.agent.ShareIntentParser
 import com.codeair.mhe.BuildConfig
@@ -1074,6 +1082,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _agentBrowserDrive = MutableStateFlow<AgentBrowserAttachState?>(null)
     val agentBrowserDrive: StateFlow<AgentBrowserAttachState?> = _agentBrowserDrive.asStateFlow()
 
+    /** Take Over / Stop state; null means the agent may drive. */
+    private val _browserControl = MutableStateFlow<BrowserControlState?>(null)
+    val browserControl: StateFlow<BrowserControlState?> = _browserControl.asStateFlow()
+
     private var agentBrowserRootfsTmp: java.io.File? = null
 
     private fun agentBrowserTmpDir(): java.io.File? {
@@ -1091,12 +1103,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (preferences.agentBrowserDriveEnabled) {
                     withContext(Dispatchers.IO) {
                         agentBrowserTmpDir()?.let { tmp ->
-                            refreshWebViewTargetFile(tmp, null, projectKey)
+                            refreshWebViewTargetFile(
+                                tmp,
+                                BrowserWindowManager.activeUrl(),
+                                projectKey,
+                                BrowserRamProbe.maxWindows(getApplication<Application>()),
+                            )
                             _agentBrowserDrive.value = readAgentBrowserAttachState(tmp, projectKey)
+                            _browserControl.value = readBrowserControlState(tmp, projectKey)
                         }
                     }
                 } else {
                     _agentBrowserDrive.value = null
+                    _browserControl.value = null
                 }
             } catch (_: Exception) {
             }
@@ -1104,16 +1123,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** User takes the browser tab back: clear this project's attach state so the agent lets go. */
+    /**
+     * User takes over: pause the agent via the control file the guest CLI
+     * checks before every command. The attach state stays, so Resume
+     * hands the same tab straight back.
+     */
     fun takeOverBrowserTab() {
+        if (_agentBrowserDrive.value == null && _browserControl.value == null) return
         val projectKey = _state.value.activeProject?.slug
+        val control = controlAfterTakeOver(_agentBrowserDrive.value, System.currentTimeMillis())
         runCatching {
             agentBrowserTmpDir()?.let { tmp ->
+                writeBrowserControlState(tmp, projectKey, control)
+                if (projectKey != null) writeBrowserControlState(tmp, null, control)
+            }
+        }
+        BrowserWindowManager.stopAllLoading()
+        _browserControl.value = control
+    }
+
+    /** Stop: detach the agent and refuse even a fresh attach until Resume. */
+    fun stopBrowserTab() {
+        val projectKey = _state.value.activeProject?.slug
+        val control = controlAfterStop(
+            _agentBrowserDrive.value,
+            _browserControl.value,
+            System.currentTimeMillis(),
+        )
+        runCatching {
+            agentBrowserTmpDir()?.let { tmp ->
+                writeBrowserControlState(tmp, projectKey, control)
+                if (projectKey != null) writeBrowserControlState(tmp, null, control)
                 clearAgentBrowserAttachState(tmp, projectKey)
                 clearAgentBrowserAttachState(tmp, null)
             }
         }
+        BrowserWindowManager.stopAllLoading()
         _agentBrowserDrive.value = null
+        _browserControl.value = control
+    }
+
+    /** Resume: clear the control file so agent commands run again. */
+    fun resumeBrowserTab() {
+        val projectKey = _state.value.activeProject?.slug
+        runCatching {
+            agentBrowserTmpDir()?.let { tmp ->
+                clearBrowserControlState(tmp, projectKey)
+                clearBrowserControlState(tmp, null)
+            }
+        }
+        _browserControl.value = null
     }
 
     // ---- Milestone 1: domain coordinators extracted from this ViewModel. ----
