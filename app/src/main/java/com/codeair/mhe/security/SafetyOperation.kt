@@ -21,10 +21,17 @@ sealed class SafetyOperation {
         override fun describe(): String = "File ${kind.name.lowercase()}: $path"
     }
 
-    /** Shell command execution. */
+    /**
+     * Shell command execution. [fullAccess] marks a whole-agent launch
+     * (the guest agent then holds every tool at once), as opposed to one
+     * model shell command: the gateway checks every tool category for a
+     * full-access launch, because denying Edit alone cannot stop an agent
+     * that was already handed a shell.
+     */
     data class ShellExec(
         val command: String,
-        val workingDir: String? = null
+        val workingDir: String? = null,
+        val fullAccess: Boolean = false
     ) : SafetyOperation() {
         override fun describe(): String =
             "Shell exec: $command" + (workingDir?.let { " (in $it)" } ?: "")
@@ -55,6 +62,22 @@ sealed class SafetyOperation {
     ) : SafetyOperation() {
         override fun describe(): String =
             "APK install: $apkPath" + (packageName?.let { " ($it)" } ?: "")
+    }
+
+    /**
+     * Browser use by the agent: opening, reading or driving a page.
+     * [readOnly] is true only for fetch/search/read tools that cannot
+     * submit, click or type. [command] carries the shell command when the
+     * browser is driven from the guest shell, so dangerous-command checks
+     * still see the real payload.
+     */
+    data class BrowserOp(
+        val target: String,
+        val readOnly: Boolean = false,
+        val command: String? = null
+    ) : SafetyOperation() {
+        override fun describe(): String =
+            "Browser ${if (readOnly) "read" else "action"}: $target"
     }
 
     /** Remote/cloud worker execution. */

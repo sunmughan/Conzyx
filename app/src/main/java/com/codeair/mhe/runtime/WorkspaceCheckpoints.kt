@@ -105,8 +105,15 @@ class WorkspaceCheckpoints(private val filesDir: File) {
         }
     }
 
-    fun buildChangeDetails(projectId: String, workspace: File, paths: List<String>): List<ChangeItem> {
-        val backup = File(checkpointDir(projectId), "project")
+    fun buildChangeDetails(projectId: String, workspace: File, paths: List<String>): List<ChangeItem> =
+        buildChangeDetailsFrom(File(checkpointDir(projectId), "project"), workspace, paths)
+
+    /**
+     * Same per-file diff as [buildChangeDetails], against any snapshot
+     * directory (per-step checkpoints reuse this instead of a second diff
+     * engine, so Changes-tab undo and step diffs always agree).
+     */
+    fun buildChangeDetailsFrom(backup: File, workspace: File, paths: List<String>): List<ChangeItem> {
         return paths.map { path ->
             val beforeFile = safeWorkspaceFile(backup, path).takeIf(File::isFile)
             val afterFile = safeWorkspaceFile(workspace, path).takeIf(File::isFile)

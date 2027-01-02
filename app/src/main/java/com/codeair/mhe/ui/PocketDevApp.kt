@@ -3335,6 +3335,7 @@ private fun RootScreenHost(
                     onBackupWorkspaces = { viewModel.backupAllWorkspaces() },
                     onRestoreWorkspaces = { viewModel.restoreAllWorkspaces() },
                     onTogglePermissionPolicy = viewModel::updatePermissionPolicy,
+                    onUpdateToolPermission = viewModel::updateToolPermission,
                     onClearSecurityAuditLogs = viewModel::clearSecurityAuditLogs,
                     onReplayAppTour = viewModel::replayAppTour,
                     onOpenDrawer = onOpenDrawer,
@@ -6763,6 +6764,7 @@ private fun WorkspaceScreen(
                         checkpoints = state.gitCheckpoints,
                         onRestoreCheckpoint = { viewModel?.restoreGitCheckpoint(it) },
                         onCreateCheckpoint = { viewModel?.createWorkspaceCheckpoint(it) },
+                        onUndoStep = { viewModel?.undoLastStep() },
                         prStats = state.gitPrStats,
                         onOpenUrl = { url ->
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

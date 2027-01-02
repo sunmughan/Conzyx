@@ -39,6 +39,7 @@ data class AuthorizationPrompt(
             is SafetyOperation.GitOp -> "Allow git ${operation.kind.name.lowercase()}?"
             is SafetyOperation.NetworkRequest -> "Allow network request?"
             is SafetyOperation.ApkInstall -> "Allow APK install?"
+            is SafetyOperation.BrowserOp -> "Allow browser use?"
             is SafetyOperation.RemoteExec -> "Allow remote execution?"
         }
 
@@ -79,6 +80,10 @@ data class AuthorizationPrompt(
                     "The app will send a ${operation.method} request to '${operation.url}'."
                 is SafetyOperation.ApkInstall -> PromptRisk.HIGH to
                     "The app will install '${operation.apkPath}' on this device. Installed apps can access device capabilities."
+                is SafetyOperation.BrowserOp ->
+                    (if (operation.readOnly) PromptRisk.LOW else PromptRisk.MEDIUM) to
+                        "The agent will use the browser on '${operation.target}'" +
+                        (if (operation.readOnly) " to read it. Nothing is submitted." else ", which can click, type and submit.")
                 is SafetyOperation.RemoteExec -> PromptRisk.HIGH to
                     "The app will run '${operation.command}' on remote worker '${operation.target}'. You will be billed for remote compute."
             }

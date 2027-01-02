@@ -185,6 +185,7 @@ fun GitHubStudioScreen(
     checkpoints: List<WorkspaceCheckpoint> = emptyList(),
     onRestoreCheckpoint: (String) -> Unit = {},
     onCreateCheckpoint: (String) -> Unit = {},
+    onUndoStep: () -> Unit = {},
     // §6.13: live diff/checks stats per PR number.
     prStats: Map<Int, GitHubPrStats> = emptyMap(),
     onOpenUrl: (String) -> Unit = {},
@@ -353,6 +354,7 @@ fun GitHubStudioScreen(
                             checkpoints = checkpoints,
                             onRestoreCheckpoint = onRestoreCheckpoint,
                             onCreateCheckpoint = onCreateCheckpoint,
+                            onUndoStep = onUndoStep,
                         )
                     }
                     GitHubSubScreen.RELEASES -> Column(Modifier.fillMaxSize()) {
@@ -1194,6 +1196,7 @@ private fun CheckpointsTab(
     checkpoints: List<WorkspaceCheckpoint>,
     onRestoreCheckpoint: (String) -> Unit,
     onCreateCheckpoint: (String) -> Unit,
+    onUndoStep: () -> Unit = {},
 ) {
     var restoringId by remember { mutableStateOf<String?>(null) }
     val total = checkpoints.size
@@ -1212,15 +1215,28 @@ private fun CheckpointsTab(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Checkpoints ($total)", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
                     Text(
-                        "A checkpoint saves the full project state. Restore brings every file back to that point.",
+                        "A checkpoint saves the full project state. Step checkpoints save after each agent change batch. Restore brings every file back to that point.",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = { onCreateCheckpoint("Manual checkpoint") },
-                        colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("New checkpoint", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Button(
+                            onClick = { onCreateCheckpoint("Manual checkpoint") },
+                            colors = ButtonDefaults.buttonColors(containerColor = PocketOrange, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("New checkpoint", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onUndoStep,
+                            enabled = checkpoints.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Undo step", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -1251,6 +1267,15 @@ private fun CheckpointsTab(
                     }
                     Text(checkpoint.label, fontSize = 12.sp, maxLines = 2)
                     Text("${checkpoint.fileCount} files", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    if (checkpoint.isStepCheckpoint && checkpoint.modifiedFiles.isNotEmpty()) {
+                        Text(
+                            checkpoint.modifiedFiles.take(4).joinToString(", ") +
+                                if (checkpoint.modifiedFiles.size > 4) " +${checkpoint.modifiedFiles.size - 4} more" else "",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End

@@ -24,7 +24,8 @@ enum class PermissionCategory {
     GIT_BRANCH,
     INSTALL_APK,
     SECRETS,
-    ACCESS_ENV
+    ACCESS_ENV,
+    BROWSER
 }
 
 enum class PermissionLevel {
@@ -105,6 +106,18 @@ class PermissionPolicyEngine(
 
     private val policyFile: File? = policyDir?.let { File(it, "permission_policies.json") }
     private val lock = Any()
+
+    // User-facing per-tool Allow/Ask/Deny (Read/Edit/Command/Browser).
+    // Persisted in the same policy file; defaults preserve prior behaviour.
+    @Volatile
+    private var toolPermissions: ToolPermissionSettings = ToolPermissionSettings()
+
+    fun getToolPermissions(): ToolPermissionSettings = toolPermissions
+
+    fun setToolPermission(category: ToolCategory, permission: ToolPermission) {
+        toolPermissions = toolPermissions.with(category, permission)
+        persistPolicies()
+    }
 
     init {
         loadPersistedPolicies()
@@ -417,6 +430,10 @@ class PermissionPolicyEngine(
             PermissionCategory.INSTALL_APK -> PermissionDecision(allowed = false, requiresPrompt = true, reason = "Device APK installation requires user consent")
             PermissionCategory.SECRETS -> PermissionDecision(allowed = false, requiresPrompt = true, reason = "Access to secrets requires authorization")
             PermissionCategory.ACCESS_ENV -> PermissionDecision(allowed = false, requiresPrompt = true, reason = "Reading environment variables requires user authorization")
+            // Browser baseline stays allowed: the existing browser-drive
+            // toggle gates the bridge, and the user's Browser Allow/Ask/Deny
+            // setting is enforced by SafetyGateway on top of this baseline.
+            PermissionCategory.BROWSER -> PermissionDecision(allowed = true, reason = "Browser use allowed")
         }
     }
 
@@ -523,6 +540,7 @@ class PermissionPolicyEngine(
         chatGrants.clear()
         projectPolicies.clear()
         globalPolicies.clear()
+        toolPermissions = ToolPermissionSettings()
         killSwitchEngaged.set(false)
         policyFile?.let { if (it.exists()) it.delete() }
     }
@@ -584,6 +602,14 @@ class PermissionPolicyEngine(
                             }
                         }
                     }
+                    val storedTools = root.optJSONObject("toolPermissions")
+                    if (storedTools != null) {
+                        val map = mutableMapOf<String, String>()
+                        storedTools.keys().forEach { key ->
+                            runCatching { storedTools.getString(key) }.getOrNull()?.let { map[key] = it }
+                        }
+                        toolPermissions = ToolPermissionSettings.fromStoredMap(map)
+                    }
                     val chats = root.optJSONObject("chats")
                     chats?.keys()?.forEach { chatKey ->
                         val chatObj = chats.getJSONObject(chatKey)
@@ -632,6 +658,10 @@ class PermissionPolicyEngine(
                     chats.put(chatKey, chatObj)
                 }
                 root.put("chats", chats)
+
+                val tools = JSONObject()
+                toolPermissions.toStoredMap().forEach { (key, value) -> tools.put(key, value) }
+                root.put("toolPermissions", tools)
 
                 SafeFileOps.atomicWriteText(file, root.toString())
             }

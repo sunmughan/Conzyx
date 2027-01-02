@@ -102,8 +102,11 @@ internal object CodexEventParser {
 class CodexRuntimeBridge(
     private val context: Context,
     private val secretFor: (ProviderProfile) -> String?,
+    /** Shared safety gateway: per-tool Allow/Ask/Deny + Plan mode at launch. */
+    private val safetyGateway: com.codeair.mhe.security.SafetyGateway? = null,
 ) : RuntimeBridge {
     private val installer = RuntimeInstaller(context)
+    private val launchGate = safetyGateway?.let { FullAccessLaunchGate(it) }
     private val checkpoints = WorkspaceCheckpoints(context.filesDir)
     private val eventBus = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
     override val events: Flow<RuntimeEvent> = eventBus
@@ -142,6 +145,32 @@ class CodexRuntimeBridge(
             emitFailure(sessionId, "No API key is saved. Add your OpenAI API key in Agent → Codex.")
             return@withContext sessionId
         }
+        // Codex holds every tool once launched, so the launch answers to
+        // all four tool categories: a Deny refuses the launch, an Ask
+        // surfaces the approval card. Baseline Allow keeps the old
+        // no-card launch flow.
+        val planMode = safetyGateway?.sessionMode(sessionId) ==
+            com.codeair.mhe.model.ExecutionMode.PLAN
+        if (launchGate != null) {
+            val acknowledged = launchGate.authorizeLaunch(
+                agentLabel = "Codex",
+                sessionId = sessionId,
+                projectId = projectSlug,
+                operation = com.codeair.mhe.security.SafetyOperation.ShellExec(
+                    "codex exec",
+                    "/workspace/$projectSlug",
+                    fullAccess = true,
+                ),
+                explanation = "Codex can run shell commands and read, write or delete " +
+                    "files in the project workspace. Approve only if you trust this task.",
+                affectedPaths = listOf("/workspace/$projectSlug"),
+                interactive = true,
+                emit = { eventBus.emit(it) },
+                chatId = com.codeair.mhe.security.chatGrantKey(projectSlug, chatId),
+                promptOnBaselineAllow = false,
+            )
+            if (!acknowledged) return@withContext sessionId
+        }
 
         runCatching {
             RuntimeTaskController.registerStop(sessionId) {
@@ -161,7 +190,12 @@ class CodexRuntimeBridge(
                     put("OPENAI_BASE_URL", it)
                 }
             }
-            val command = codexCommand(provider.model.trim(), guestWorkspacePath, codexWorkspacePrompt(projectSlug, prompt))
+            val command = codexCommand(
+                provider.model.trim(),
+                guestWorkspacePath,
+                codexWorkspacePrompt(projectSlug, prompt),
+                planMode = planMode,
+            )
             val process = installer.process(
                 installed.proot,
                 installed.rootfs,
@@ -292,8 +326,17 @@ class CodexRuntimeBridge(
     }
 
     override suspend fun respondToApproval(request: ToolRequest, approved: Boolean) {
-        // codex exec runs headless with no approval-response channel wired in
-        // this driver, so no Codex approval can be pending here.
+        // Only the launch card can be pending (Ask setting); codex exec
+        // itself has no per-tool approval channel in this driver.
+        launchGate?.respondToApproval(request.approvalId, approved)
+    }
+
+    override suspend fun respondToApprovalWithLevel(
+        request: ToolRequest,
+        approved: Boolean,
+        level: com.codeair.mhe.security.PermissionLevel,
+    ) {
+        launchGate?.respondToApproval(request.approvalId, approved, level)
     }
 
     override suspend fun stopSession(sessionId: String) {
@@ -443,12 +486,19 @@ class CodexRuntimeBridge(
 
 private class CodexSessionException(message: String) : IllegalStateException(message)
 
-internal fun codexCommand(model: String, workspacePath: String, prompt: String): List<String> = buildList {
+internal fun codexCommand(
+    model: String,
+    workspacePath: String,
+    prompt: String,
+    planMode: Boolean = false,
+): List<String> = buildList {
     add(RuntimeInstaller.CODEX_GUEST_PATH)
     add("exec")
     add("--json")
     // Project workspaces are not always git repositories; do not fail a task for that.
     add("--skip-git-repo-check")
+    // Plan mode edit fully off: the CLI's own read-only sandbox.
+    if (planMode) addAll(listOf("--sandbox", "read-only"))
     addAll(listOf("-C", workspacePath))
     if (model.isNotBlank()) {
         addAll(listOf("-m", model))

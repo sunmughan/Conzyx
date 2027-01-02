@@ -34,13 +34,19 @@ internal class FullAccessLaunchGate(
         interactive: Boolean,
         emit: suspend (RuntimeEvent) -> Unit,
         chatId: String? = null,
+        // Bridges that historically launched without a card (Codex) keep
+        // that flow: only an Ask/Deny verdict surfaces here. Full-access
+        // bridges keep the explicit acknowledgment card on baseline allow.
+        promptOnBaselineAllow: Boolean = true,
     ): Boolean {
         val decision = safetyGateway.authorize(operation, sessionId = sessionId, projectId = projectId, chatId = chatId)
         if (decision.verdict == SafetyVerdict.DENY) {
             emit(RuntimeEvent.SessionFailed(sessionId, "$agentLabel launch refused: ${decision.reason}"))
             return false
         }
-        if (decision.verdict == SafetyVerdict.ALLOW && decision.level != null) {
+        if (decision.verdict == SafetyVerdict.ALLOW &&
+            (decision.level != null || !promptOnBaselineAllow)
+        ) {
             return true
         }
         if (!interactive) {
@@ -105,7 +111,7 @@ internal class FullAccessLaunchGate(
     }
 
     private data class PendingCommand(
-        val operation: SafetyOperation.ShellExec,
+        val operation: SafetyOperation,
         val sessionId: String,
         val projectId: String?,
         val chatId: String?,
@@ -128,6 +134,30 @@ internal class FullAccessLaunchGate(
         emit: suspend (RuntimeEvent) -> Unit,
         chatId: String? = null,
         interactive: Boolean = true,
+    ): Boolean = authorizeOperation(
+        operation = operation,
+        toolName = "run_shell",
+        sessionId = sessionId,
+        projectId = projectId,
+        emit = emit,
+        chatId = chatId,
+        interactive = interactive,
+    )
+
+    /**
+     * Per-tool approval for any gated operation (read/edit/command/browser):
+     * ALLOW runs, DENY never runs, PROMPT (Ask setting or a prompt baseline)
+     * surfaces the approval card and waits for the user's answer. A
+     * non-interactive session fails closed instead of executing.
+     */
+    suspend fun authorizeOperation(
+        operation: SafetyOperation,
+        toolName: String,
+        sessionId: String,
+        projectId: String?,
+        emit: suspend (RuntimeEvent) -> Unit,
+        chatId: String? = null,
+        interactive: Boolean = true,
     ): Boolean {
         val decision = safetyGateway.authorize(operation, sessionId = sessionId, projectId = projectId, chatId = chatId)
         if (decision.verdict == SafetyVerdict.DENY) return false
@@ -135,10 +165,18 @@ internal class FullAccessLaunchGate(
         if (!interactive) return false
         val request = ToolRequest(
             sessionId = sessionId,
-            toolName = "run_shell",
+            toolName = toolName,
             explanation = decision.reason,
-            affectedPaths = emptyList(),
-            commandPreview = operation.describe(),
+            affectedPaths = when (operation) {
+                is SafetyOperation.FileOp -> listOf(operation.path)
+                is SafetyOperation.BrowserOp -> listOf(operation.target)
+                else -> emptyList()
+            },
+            commandPreview = when (operation) {
+                is SafetyOperation.ShellExec -> operation.command
+                is SafetyOperation.BrowserOp -> operation.command ?: operation.target
+                else -> operation.describe()
+            },
             risk = RiskLevel.HIGH,
         )
         val gate = CompletableDeferred<Boolean>()
