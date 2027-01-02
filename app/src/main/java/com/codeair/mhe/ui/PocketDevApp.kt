@@ -47,6 +47,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,7 +63,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -260,8 +260,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -2611,8 +2609,9 @@ data class HeaderMenuItem(
  * three-dot menu, so the scratchpad pill and working spinner sit in
  * the left cluster beside the page name. Workspace destinations live
  * in the three-dot menu. On other screens existing actions sit before
- * the three-dot menu. A long page name shrinks to fit in full; it is
- * never cut with an ellipsis.
+ * the three-dot menu. A long page name never shrinks: it stays at
+ * normal size in a capped width beside the hamburger and scrolls
+ * slowly as a marquee, one word or so visible at a time.
  */
 @Composable
 fun ConzyxHeader(
@@ -2777,35 +2776,37 @@ fun ConzyxHeader(
     }
 }
 
-/** Page name beside the hamburger. Font shrinks until the full name fits. */
+/**
+ * Page name beside the hamburger. Papa order 2 Jan 2027: never show
+ * the full chat name squeezed in tiny text wasting header space.
+ * Normal 18sp size in a capped 120dp width, about one word visible;
+ * a longer name scrolls slowly as a marquee instead of shrinking.
+ * A short name that fits does not scroll. Ellipsis is the fallback
+ * if the marquee is not running.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HeaderPageTitle(title: String, modifier: Modifier = Modifier) {
-    val textMeasurer = rememberTextMeasurer()
-    BoxWithConstraints(modifier = modifier.padding(end = 6.dp), contentAlignment = Alignment.CenterStart) {
-        val maxWidthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
-        val fontSize = remember(title, maxWidthPx) {
-            val baseSize = 18f
-            val measured = textMeasurer.measure(
-                text = title,
-                style = TextStyle(fontSize = baseSize.sp, fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-                softWrap = false,
-                constraints = Constraints(maxWidth = Int.MAX_VALUE),
-            ).size.width
-            if (measured <= maxWidthPx || measured == 0) {
-                baseSize.sp
-            } else {
-                (baseSize * maxWidthPx / measured).coerceAtLeast(6f).sp
-            }
-        }
+    Box(
+        modifier = modifier.padding(end = 6.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Text(
             text = title,
-            fontSize = fontSize,
+            modifier = Modifier
+                .widthIn(max = 120.dp)
+                .basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    initialDelayMillis = 1_200,
+                    delayMillis = 1_200,
+                    velocity = 20.dp,
+                ),
+            fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Visible,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

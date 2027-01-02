@@ -74,6 +74,28 @@ class HeaderOrderAuditTest {
     }
 
     @Test
+    fun `header title is capped marquee at normal size never squeezed`() {
+        // Papa order 2 Jan 2027: full chat name squeezed tiny beside
+        // the burger wasted space. One word or so visible at normal
+        // size, the rest scrolls slowly as a marquee.
+        val start = pocket.indexOf("private fun HeaderPageTitle(")
+        val end = pocket.indexOf("private fun ConzyxDrawer(", start)
+        assertTrue(start >= 0 && end > start)
+        val title = pocket.substring(start, end)
+        assertTrue(title.contains("widthIn(max = 120.dp)"))
+        assertTrue(title.contains("basicMarquee("))
+        assertTrue(title.contains("iterations = Int.MAX_VALUE"))
+        assertTrue(title.contains("velocity = 20.dp"))
+        assertTrue(title.contains("fontSize = 18.sp"))
+        assertTrue(title.contains("maxLines = 1"))
+        assertTrue(title.contains("overflow = TextOverflow.Ellipsis"))
+        // The old shrink to fit logic must never come back.
+        assertFalse(title.contains("rememberTextMeasurer"))
+        assertFalse(title.contains("coerceAtLeast(6f)"))
+        assertFalse(pocket.contains("Font shrinks until the full name fits"))
+    }
+
+    @Test
     fun `every ConzyxHeader call site uses the audited shared header`() {
         val root = File("src/main/java")
         var callSites = 0
